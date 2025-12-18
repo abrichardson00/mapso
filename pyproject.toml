@@ -1,0 +1,18 @@
+[project]
+name = "duckdb-tile-server"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "duckdb>=1.4.3",
+    "fastapi[standard]>=0.120.3",
+    "mapbox-vector-tile>=2.2.0",
+    "maplibre[all]>=0.3.5",
+    "marimo[recommended]>=0.18.4",
+    "matplotlib>=3.10.7",
+    "nest-asyncio>=1.6.0",
+    "pypalettes>=0.2.1",
+    "uvicorn>=0.38.0",
+]
+

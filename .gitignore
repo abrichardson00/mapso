@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+.tmp
+
+# Virtual environments
+.venv
+venv
+
+# the duckdb database that gets created
+tiles
+
+# example data for loading in
+test_data/
