@@ -1,0 +1,45 @@
+import numpy as np
+from map.sources.source import Source
+from map.layers.layer import Layer
+
+
+class LineLayer(Layer):
+    
+    def __init__(self, source: Source, name: str):
+        super().__init__(source, name)
+
+        self.properties['width'] = {
+            'value': 4,
+            'by': None,
+            'maplibre-paint-property': self.make_maplibre_width_property(4)
+        }
+
+    def make_maplibre_width_property(self, width, width_by_col=None):   
+
+        if width_by_col is None or width_by_col not in self.source.columns:
+            return width
+        
+        min_value, max_value = None, None
+        if 'min' in self.source.columns[width_by_col] and 'max' in self.source.columns[width_by_col]:
+            min_value = self.source.columns[width_by_col]['min']
+            max_value = self.source.columns[width_by_col]['max']
+
+        if min_value is None or max_value is None:
+            return width
+        elif max_value - min_value < 0.00000001:
+            return width
+    
+        paired_list = [
+            [float(val), float(((val - min_value) / (max_value - min_value)) * width)]
+            for val in np.linspace(
+                min_value,
+                max_value,
+                10
+            )
+        ]
+
+        return [
+            'interpolate', 
+            ['linear'],
+            ['get', width_by_col]
+        ] + [item for pair in paired_list for item in pair]

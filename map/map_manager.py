@@ -10,31 +10,13 @@ import numpy as np
 from time import sleep
 
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
-from map_widget.layer import make_layer_config, detect_layer_type, possible_layer_types
+from map.layer import make_layer_config, detect_layer_type, possible_layer_types
 from map_widget.filter import make_filter_config
 from map_widget.update_handlers import handle_click_update, handle_bounds_update
 from map_widget.helpers import render_cmap_png, maplibre_bounds_to_wkt, remove_multi_from_geom_type
 from config import COLORMAPS, LAYER_TYPES_DICT, LAYER_TYPES, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 from map_widget.components.layer_options import color_dropdown, color_by_dropdown, layer_options
 from map_widget.components.filter_options import filter_options
-
-
-# def unwrap_polygon(polygon):
-#     """ChatGPT's finest"""
-#     coords = list(polygon.exterior.coords)
-#     unwrapped = []
-#     prev_lon = None
-#     offset = 0
-#     for lon, lat in coords:
-#         if prev_lon is not None:
-#             delta = lon + offset - prev_lon
-#             if delta > 180:
-#                 offset -= 360
-#             elif delta < -180:
-#                 offset += 360
-#         prev_lon = lon + offset
-#         unwrapped.append((lon + offset, lat))
-#     return type(polygon)(unwrapped)
 
 
 class MapWidget:

@@ -1,6 +1,8 @@
 import numpy as np
 import matplotlib.colors as mcolors
 from pypalettes import load_cmap
+from abc import ABC
+from map.sources.source import Source
 from config import (
     COLORMAPS, 
     DUCKDB_NUMERIC_TYPES, 
@@ -8,6 +10,74 @@ from config import (
     DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, 
     LAYERS_SUPPORTING_COLOR_BY,
 )
+
+
+class Layer(ABC):
+
+    def __init__(self, source: Source, name: str):
+
+        self.source = source
+        self.name = name
+
+        # TODO: replace with a helper function that picks default column here
+        colormap = COLORMAPS[0]
+        if len(source.cols) > 0:
+            color_by_col = sorted(list(source.cols.keys()))[0]
+        else:
+            color_by_col = None
+
+        self.properties = {}  # maplibre paint properties
+        self.properties['color'] = {
+            'value' : colormap,
+            'by' : color_by_col,
+            'maplibre-paint-property' : self.make_maplibre_color_property(colormap, color_by_col)
+        }
+
+    def make_maplibre_color_property(self, colormap, color_by_col):
+        """
+        Some layer classes (eg.g. Heatmap) will overwrite this method for 
+        more specific color properties. Otherwise this base method applies
+        for most layers.
+        
+        :param colormap: Description
+        :param color_by_col: Description
+        """
+
+        color_property = mcolors.to_hex(load_cmap(colormap)(0), keep_alpha=False) 
+
+        if color_by_col in self.source.cols:
+            color_by_col_dict = self.source.cols[color_by_col]
+        else:
+            return color_property
+
+        cmap = load_cmap(colormap)
+        if color_by_col_dict['data_type'] == 'VARCHAR':
+            paired_list = [
+                [val, mcolors.to_hex(cmap(color_by_col_dict['colormap'][val]), keep_alpha=False)]
+                for val in color_by_col_dict['distinct_values'] 
+            ]
+            color_property = [
+                "match",
+                ["get" , color_by_col]
+            ] + [item for pair in paired_list for item in pair] + ['#000000']
+        elif color_by_col_dict['data_type'] in DUCKDB_NUMERIC_TYPES and 'colormap' in color_by_col_dict:
+            color_property = {
+                "property" : color_by_col, 
+                "stops": [ 
+                    [float(val), mcolors.to_hex(cmap(color_by_col_dict['colormap'](val)), keep_alpha=False)]
+                    for val in np.linspace(
+                        color_by_col_dict['min'],
+                        color_by_col_dict['max'],
+                        10
+                    )
+                ]
+            }
+
+        return color_property
+
+
+
+
 
 
 def make_layer_config(source, layer_type, source_config, layer_configs, name=None):
