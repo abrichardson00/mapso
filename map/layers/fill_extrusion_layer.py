@@ -1,3 +1,4 @@
+from maplibre import LayerType
 from map.sources.source import Source
 from map.layers.fill_layer import FillLayer
 
@@ -6,6 +7,7 @@ class FillExtrusionLayer(FillLayer):
 
     def __init__(self, source: Source, name: str):
         super().__init__(source, name)
+        self.maplibre_layer_type = LayerType.FILL_EXTRUSION
 
         self.properties['height'] = {
             'value': ..., 

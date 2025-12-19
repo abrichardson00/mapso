@@ -8,6 +8,7 @@ class PointLayer(Layer, ABC):
 
     def __init__(self, source: Source, name: str):
         super().__init__(source, name)
+        self.maplibre_source = source.maplibre_centroid_source
 
         self.properties['radius'] = {
             'value' : 4,

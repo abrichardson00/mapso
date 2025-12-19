@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from abc import ABC
+from maplibre.layer import Layer as MaplibreLayer
 from map.sources.source import Source
 from config import (
     COLORMAPS, 
@@ -18,6 +19,8 @@ class Layer(ABC):
 
         self.source = source
         self.name = name
+        self.maplibre_source_to_use = source.maplibre_source  # (Source also has 'maplibre_centroid_source' - see PointLayer)
+        self.maplibre_layer_type = None
 
         # TODO: replace with a helper function that picks default column here
         colormap = COLORMAPS[0]
@@ -26,22 +29,46 @@ class Layer(ABC):
         else:
             color_by_col = None
 
-        self.properties = {}  # maplibre paint properties
-        self.properties['color'] = {
-            'value' : colormap,
-            'by' : color_by_col,
-            'maplibre-paint-property' : self.make_maplibre_color_property(colormap, color_by_col)
+        self.properties = { 
+            'color' : {
+                'value' : colormap,
+                'by' : color_by_col,
+                'to_maplibre_property' : self.make_maplibre_color_property  # (colormap, color_by_col)
+            },
+            'opacity' : {
+                'value' : 0.8, 
+                'by' : None, 
+                'to_maplibre_property' : self.make_maplibre_opacity_property  # (0.8)
+            }
         }
 
-    def make_maplibre_color_property(self, colormap, color_by_col):
+    def to_maplibre(self):
+        return MaplibreLayer(
+            id=self.name,
+            type=self.maplibre_layer_type,
+            source=self.maplibre_source_to_use,
+            source_layer=self.source.name,
+            paint={self.to_maplibre_property_name(p): self.properties[p]['to_maplibre_function']() for p in self.properties}
+        )
+    
+    def to_maplibre_property_name(self, property): 
+        return f"{self.maplibre_layer_type}-{property}"
+    
+    def update_property(self, property, value, by=None):
+        self.properties[property]['value'] = value
+        self.properties[property]['by'] = by
+
+    def make_maplibre_color_property(self):
         """
-        Some layer classes (eg.g. Heatmap) will overwrite this method for 
+        Some layer classes (e.g. Heatmap) will overwrite this method for 
         more specific color properties. Otherwise this base method applies
         for most layers.
         
         :param colormap: Description
         :param color_by_col: Description
         """
+        colormap = self.properties['color']['value']
+        color_by_col = self.properties['color']['by']
 
         color_property = mcolors.to_hex(load_cmap(colormap)(0), keep_alpha=False) 
 
@@ -75,8 +102,8 @@ class Layer(ABC):
 
         return color_property
 
-
-
+    def make_maplibre_opacity_property(self):
+        return self.properties['opacity']['value']
 
 
 
@@ -130,7 +157,7 @@ def make_layer_config(source, layer_type, source_config, layer_configs, name=Non
     return name, new_layer_config
 
 
-### TODO: 3 functions below are almost copies, refactor?
+# TODO: 3 functions below are almost copies, refactor?
 
 def make_radius_property(source_config, layer_config):
 

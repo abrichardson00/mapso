@@ -1,10 +1,3 @@
-from maplibre import LayerType
-
-COLORMAPS = ["Amethyst", "Andri", "Anemone", "Antique", "Apricot", "Archambault"]
-
-LAYER_TYPES_DICT = {'fill' : LayerType.FILL, 'line' : LayerType.LINE, 'circle' : LayerType.CIRCLE, 'heatmap' : LayerType.HEATMAP}
-LAYER_TYPES = sorted(list(LAYER_TYPES_DICT.keys()))
-
 DUCKDB_NUMERIC_TYPES = [
     "DOUBLE",
     "FLOAT",

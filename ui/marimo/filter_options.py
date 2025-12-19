@@ -1,23 +1,24 @@
 import marimo as mo
 import altair as alt
 from config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
-from map_widget.update_handlers import set_range_filter
+from map.map import Map
+from map.filters.range_filter import RangeFilter
 
 alt.renderers.set_embed_options(actions=False)
 
 
-def handle_filter_change(map_widget, value_dict):
+def handle_filter_option_changes(map: Map, value_dict):
 
     for source_name in value_dict:
-        source_config = map_widget.source_configs[source_name]
+        source = map.sources[source_name]
         for filter_name in value_dict[source_name]:
-            filter_config = map_widget.filter_configs[source_name][filter_name]
+            filter = map.filters[source_name][filter_name]
             new_filter_options = value_dict[source_name][filter_name]
 
             # having an initial selection in the colormap isnt working, so handle this initial case here
             if new_filter_options["range_selector"].height == 0:
-                range_lower = source_config['cols'][filter_config['col']]['min']
-                range_upper = source_config['cols'][filter_config['col']]['max']
+                range_lower = source.columns[filter.column]['min']
+                range_upper = source.columns[filter.column]['max']
             else:
                 range_lower = new_filter_options["range_selector"][filter_config["col"]].min()
                 range_upper = new_filter_options["range_selector"][filter_config["col"]].max()
@@ -27,29 +28,23 @@ def handle_filter_change(map_widget, value_dict):
                 set_range_filter(map_widget, source_name, filter_name, range_lower, range_upper)
 
 
-def filter_options(map_widget):
-    print("legend getting created!")
-    filters_dict = {}
+def filter_options(map: Map):
+    filters_components = {}
 
-    for source in map_widget.source_configs:
-        if source in map_widget.filter_configs:
+    for source_name, source in map.sources.items():
+        if source_name in map.filter:
+            filters_components[source_name] = {}
+            for filter_name, filter in map.filters[source_name].items():
+                filter_component = {}
+                if isinstance(filter, RangeFilter):
+                    filter_component = {"range_selector": range_selector(source, filter)}
 
-            source_config = map_widget.source_configs[source]
-            filters_dict[source] = {}
-
-            for filter_name in map_widget.filter_configs[source]:
-
-                filter_config = map_widget.filter_configs[source][filter_name]
-
-                if filter_config["type"] == "range":
-                    filter_dict = {"range_selector": range_selector(source_config, filter_config)}
-
-                filters_dict[source][filter_name] = mo.ui.dictionary(filter_dict, label=filter_config["col"])
+                filters_components[source][filter_name] = mo.ui.dictionary(filter_component, label=filter_config["col"])
 
     return mo.ui.dictionary(
-        {key: mo.ui.dictionary(filters_dict[key], label=key) for key in filters_dict},
+        {key: mo.ui.dictionary(filters_components[key], label=key) for key in filters_components},
         label="Layers",
-        on_change=lambda value: handle_filter_change(map_widget, value),
+        on_change=lambda value: handle_filter_option_changes(map, value),
     )
 
 
