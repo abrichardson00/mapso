@@ -21,7 +21,7 @@ from config import COLORMAPS, LAYER_TYPES_DICT, LAYER_TYPES, DUCKDB_NUMERIC_TYPE
 from map_widget.components.layer_options import color_dropdown, color_by_dropdown, layer_options
 from map_widget.components.filter_options import filter_options
 
-from map.map_base import MapBase
+from map.map import MapBase
 
 class MarimoMap(MapBase):
     """
