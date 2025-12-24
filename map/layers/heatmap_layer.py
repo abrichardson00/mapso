@@ -10,6 +10,8 @@ class HeatmapLayer(PointLayer):
     
     def __init__(self, source: Source, name: str):
         super().__init__(source, name)
+
+        self.maplibre_layer_name = LayerType.HEATMAP.value
         self.maplibre_layer_type = LayerType.HEATMAP
 
         self.properties['color']['to_maplibre_property'] = self.make_maplibre_color_property

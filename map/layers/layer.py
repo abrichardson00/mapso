@@ -24,6 +24,7 @@ class Layer(ABC):
         self.maplibre_source_to_use = source.maplibre_source 
         self.use_centroid = False 
         
+        self.maplibre_layer_name = None
         self.maplibre_layer_type = None
 
         # TODO: replace with a helper function that picks default column here
@@ -93,11 +94,11 @@ class Layer(ABC):
                 "match",
                 ["get" , color_by_col]
             ] + [item for pair in paired_list for item in pair] + ['#000000']
-        elif color_by_col_dict['data_type'] in DUCKDB_NUMERIC_TYPES and 'colormap' in color_by_col_dict:
+        elif color_by_col_dict['data_type'] in DUCKDB_NUMERIC_TYPES and 'normalize_mapping' in color_by_col_dict:
             color_property = {
                 "property" : color_by_col, 
                 "stops": [ 
-                    [float(val), mcolors.to_hex(cmap(color_by_col_dict['colormap'](val)), keep_alpha=False)]
+                    [float(val), mcolors.to_hex(cmap(color_by_col_dict['normalize_mapping'](val)), keep_alpha=False)]
                     for val in np.linspace(
                         color_by_col_dict['min'],
                         color_by_col_dict['max'],

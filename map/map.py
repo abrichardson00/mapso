@@ -1,7 +1,7 @@
 import marimo as mo
 import polars as pl
 from maplibre import Layer, MapOptions
-from maplibre.basemaps import Carto
+from maplibre.basemaps import Carto, MAPLIBRE_DEMO_TILES
 from maplibre.controls import FullscreenControl
 from maplibre.ipywidget import MapWidget as MaplibreMap
 
@@ -26,7 +26,7 @@ class Map:
         self.layers: dict[str, dict[str, Layer]] = {}  # DYNAMIC, changed by the UI
         self.filters: dict[str, Filter] = {}
 
-        self.selectable_sources = ['population']
+        self.selectable_sources = []
         self.data_in_bounds = {}
         # self.get_legend, self.set_legend = mo.state({})
 
@@ -34,11 +34,12 @@ class Map:
 
         self.tile_server: DuckDBTileServer = DuckDBTileServer()
 
-    def add_data(self, name: str, df: pl.DataFrame):
+    def add_data(self, name: str, df: pl.DataFrame, selectable: bool = False):
 
         self.tile_server.add_data(name, df)
 
         self.sources[name] = StaticSource(self.tile_server, name)
+        self.selectable_sources.append(name)
 
         if name not in self.layers:
             self.layers[name] = {}
@@ -53,7 +54,7 @@ class Map:
             layer_name = f"{source_name}_{layer_type}_layer"
 
         # if the name already exists, add _N suffix
-        i = 1
+        i = 2
         name_unadjusted = layer_name
         while layer_name in self.layers[source_name]:
             layer_name = f"{name_unadjusted}_{i}"
@@ -75,7 +76,7 @@ class Map:
             filter_name = f"{source_name}_{filter_type}_filter"
 
         # if the name already exists, add _N suffix
-        i = 1
+        i = 2
         name_unadjusted = filter_name
         while filter_name in self.filters[source_name]:
             filter_name = f"{name_unadjusted}_{i}"
@@ -89,7 +90,8 @@ class Map:
 
         self.m: MaplibreMap = MaplibreMap(
             MapOptions(
-                style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS
+                style=MAPLIBRE_DEMO_TILES
+                # style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS
             ), 
             height=500
         )
@@ -127,35 +129,57 @@ class Map:
             )
 
         for layer_name in self.layers[source_name]:
-                # TODO: handle multiple filters per source here too
-                self.m.set_filter(
-                    layer_name, 
-                    maplibre_filters
-                    # self.filters[source_name][filter_name].to_maplibre_property()
-                )
+            # TODO: handle multiple filters per source here too
+            self.m.set_filter(
+                layer_name, 
+                maplibre_filters
+                # self.filters[source_name][filter_name].to_maplibre_property()
+            )
+
+        self.update_data_in_bounds(source_name=source_name)
+        
 
     def show(self):
         self.create_maplibre_map()
         return self.m
 
-    def update_data_in_bounds(self, new_bounds_wkt, zoom):
-        self.data_in_bounds = {}
-        for source in self.selectable_sources:
-            table_to_fetch = self.tile_server.table_to_fetch(source, zoom)
+    def update_data_in_bounds(self, new_bounds_wkt: str = None, zoom: int = None, source_name: str = None):
+        # self.data_in_bounds = {}
+
+
+        sources_to_update = self.selectable_sources
+        if source_name is not None:
+            if source_name not in self.selectable_sources: 
+                return 
+            sources_to_update = [source_name]
+
+        if new_bounds_wkt is not None:
+            self.current_bounds = new_bounds_wkt
+        if zoom is not None: 
+            self.current_zoom = zoom
+
+        for source in sources_to_update:
+            table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
+
+            sql_filter_string = ""
+            for filter in self.filters[source].values():
+                sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+
             with self.tile_server.connect() as con:
-                print(f"fetching {source} within {new_bounds_wkt}")
                 result = con.sql(f"""
                     SELECT 
                         * EXCLUDE (geom, centroid), 
-                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS geom,
-                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS centroid
+                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{self.current_bounds}'))) AS geom,
+                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{self.current_bounds}'))) AS centroid
                     FROM {table_to_fetch} 
-                    WHERE ST_Intersects(geom, ST_GeomFromText('{new_bounds_wkt}'))""").pl()
+                    WHERE ST_Intersects(geom, ST_GeomFromText('{self.current_bounds}'))
+                    {sql_filter_string}""").pl()
                 self.data_in_bounds[source] = result
 
-    def get_data_in_bounds(self, source: str = None):
-        if source is not None and source in self.data_in_bounds: 
-            return self.data_in_bounds[source]
+
+    def get_data_in_bounds(self, source_name: str = None):
+        if source_name is not None and source_name in self.data_in_bounds: 
+            return self.data_in_bounds[source_name]
         else:
             return self.data_in_bounds
 

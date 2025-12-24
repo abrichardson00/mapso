@@ -8,6 +8,8 @@ class LineLayer(Layer):
     
     def __init__(self, source: Source, name: str):
         super().__init__(source, name)
+
+        self.maplibre_layer_name = LayerType.LINE.value
         self.maplibre_layer_type = LayerType.LINE
 
         self.properties['width'] = {

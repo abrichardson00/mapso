@@ -54,16 +54,16 @@ wheels = [
 
 [[package]]
 name = "anywidget"
-version = "0.9.21"
+version = "0.9.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ipywidgets" },
     { name = "psygnal" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/be/5e/cbea445bf062b81e4d366ca29dae4f0aedc7a64f384afc24670e07bec560/anywidget-0.9.21.tar.gz", hash = "sha256:b8d0172029ac426573053c416c6a587838661612208bb390fa0607862e594b27", size = 390517, upload-time = "2025-11-12T17:06:03.035Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/3e/c15178c70554955be437c236f0539e66a0e846b1e908f6c141468fac74ed/anywidget-0.9.19.tar.gz", hash = "sha256:a868b3c92f9b083737628fc43dca53cceca6eac327c489282b9ceca445aa6037", size = 358669, upload-time = "2025-11-10T20:58:29.885Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5b/03/c17464bbf682ea87e7e3de2ddc63395e359a78ae9c01f55fc78759ecbd79/anywidget-0.9.21-py3-none-any.whl", hash = "sha256:78c268e0fbdb1dfd15da37fb578f9cf0a0df58a430e68d9156942b7a9391a761", size = 231797, upload-time = "2025-11-12T17:06:01.564Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/80/c1084779795b64755b750102f41564ff6150ca8bd15efe01ff6b1afcb9d8/anywidget-0.9.19-py3-none-any.whl", hash = "sha256:72d3fc458aceeea3144e9951d9ab770d1b31fdf477d7191004dffe8b128a7f0c", size = 189717, upload-time = "2025-11-10T20:58:26.549Z" },
 ]
 
 [[package]]
@@ -345,6 +345,7 @@ name = "duckdb-tile-server"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "anywidget" },
     { name = "duckdb" },
     { name = "fastapi", extra = ["standard"] },
     { name = "mapbox-vector-tile" },
@@ -358,10 +359,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anywidget", specifier = "==0.9.19" },
     { name = "duckdb", specifier = ">=1.4.3" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.120.3" },
     { name = "mapbox-vector-tile", specifier = ">=2.2.0" },
-    { name = "maplibre", extras = ["all"], specifier = ">=0.3.5" },
+    { name = "maplibre", extras = ["all"], specifier = "==0.3.5" },
     { name = "marimo", extras = ["recommended"], specifier = ">=0.18.4" },
     { name = "matplotlib", specifier = ">=3.10.7" },
     { name = "nest-asyncio", specifier = ">=1.6.0" },
@@ -1037,7 +1039,7 @@ wheels = [
 
 [[package]]
 name = "maplibre"
-version = "0.3.6"
+version = "0.3.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "branca" },
@@ -1045,9 +1047,9 @@ dependencies = [
     { name = "jinja2" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/33/68e9378eef4feda7666af71c169ac598e405d30df03489c3544953a52b79/maplibre-0.3.6.tar.gz", hash = "sha256:10d3b80e15a71a029ac152a4094b699ef5b256155ca09d4a0fd2cfb2a8d8dbb1", size = 1359517, upload-time = "2025-12-13T17:45:39.33Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/0b/06afcd6fc90456a89da5ac2e0f9c9d94665fcc9b8720973fca0c784a3bd4/maplibre-0.3.5.tar.gz", hash = "sha256:00b02f7f11abe0f9b7053a3528debd70c25d01718bbd9fcf0750961e167aa4ce", size = 1359381, upload-time = "2025-07-23T11:12:42.183Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/e8/d0e506ebf78554e6d6670101ccb562448fd959d70527a11cb380f6c3de77/maplibre-0.3.6-py3-none-any.whl", hash = "sha256:eeafab617d4a1b71c0c174c71405f67c4b4e494fe1b27968d4d2359bc160e277", size = 1374309, upload-time = "2025-12-13T17:45:37.297Z" },
+    { url = "https://files.pythonhosted.org/packages/91/eb/45b75f12bcbd4866160749d97d47e69921d4e3d5ffd800a3b7c092efa93a/maplibre-0.3.5-py3-none-any.whl", hash = "sha256:bbff166f6569b05e92bfb9e3cac628f6f7d32463dae1ff4d335c372f2306b3f7", size = 1374236, upload-time = "2025-07-23T11:12:39.688Z" },
 ]
 
 [package.optional-dependencies]

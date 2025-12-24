@@ -19,3 +19,6 @@ class RangeFilter(Filter):
             
     def to_maplibre_property(self):
         return ["all", [">=", ["get", self.column], self.range_lower], ["<=", ["get", self.column], self.range_upper]]
+
+    def to_sql_condition(self):
+        return f"({self.column} BETWEEN {self.range_lower} AND {self.range_upper})"

@@ -32,11 +32,12 @@ class PointLayer(Layer, ABC):
             return radius
 
         paired_list = [
-            [float(val), float(((val - min_value) / (max_value - min_value)) * radius)]
+            [float(val), float((((val - min_value) / (max_value - min_value)) + (1.0 / min(max_value, 10))) * radius)]
             for val in np.linspace(
                 min_value,
                 max_value,
-                10
+                min(max_value, 10), 
+                endpoint=False
             )
         ]
 

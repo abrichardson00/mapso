@@ -5,6 +5,7 @@ import marimo as mo
 import numpy as np
 from map.helpers import maplibre_bounds_to_wkt
 from map.map import Map
+from time import sleep
 
 class MarimoMap(Map):
     """
@@ -27,11 +28,14 @@ class MarimoMap(Map):
         
 
         self.create_maplibre_map()
+
+        # sleep(2.0)
         self.widget = mo.ui.anywidget(self.m)
         self.widget.observe(self.handle_update, names=["view_state", "clicked"])
+        
+        # self.m._on_rendered('yo')
 
-
-        return self.widget 
+        return self.widget
     
     def handle_update(self, widget_state):
         """

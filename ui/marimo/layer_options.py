@@ -180,7 +180,7 @@ def layer_options(map: Map):
                     layer_dict['width_by_col'] = width_by_dropdown(source, layer)
                     layer_dict['width'] = mo.ui.slider(0.1, 10, step=0.1, value=layer.properties['width']['value'])
 
-                layer_options_dict[source_name][layer_name] = mo.ui.dictionary(layer_dict, label=str(type(layer)))
+                layer_options_dict[source_name][layer_name] = mo.ui.dictionary(layer_dict, label=layer.maplibre_layer_name)
 
     return mo.ui.dictionary({
             key: mo.ui.dictionary(

@@ -5,10 +5,11 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "anywidget==0.9.19",
     "duckdb>=1.4.3",
     "fastapi[standard]>=0.120.3",
     "mapbox-vector-tile>=2.2.0",
-    "maplibre[all]>=0.3.5",
+    "maplibre[all]==0.3.5",
     "marimo[recommended]>=0.18.4",
     "matplotlib>=3.10.7",
     "nest-asyncio>=1.6.0",

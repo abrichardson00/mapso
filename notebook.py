@@ -11,7 +11,7 @@ def _():
     from map.map import Map
     import polars as pl
     import numpy as np
-    return MarimoMap, mo, pl
+    return MarimoMap, mo, np, pl
 
 
 @app.cell
@@ -27,12 +27,16 @@ def _():
 @app.cell
 def _(MarimoMap, pl):
     map = MarimoMap()
-    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
-    #map.add_data('fields', fields)
+    # map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
+    # map.add_data('fields', fields)
     # map.add_data('pipelines', pipelines)
-    map.add_layer('population', 'heatmap')
-    map.add_filter('population', 'longitude')
-    map.add_filter('population', 'latitude')
+
+    # map.add_layer('population', 'circle')
+    # map.add_filter('population', 'longitude')
+    # map.add_filter('population', 'latitude')
+    map.add_data('countries', pl.read_csv('test_data/countries.csv'))
+    map.add_layer('countries', 'circle')
+
     #map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
     # map.add_layer('pipelines', 'line')
@@ -53,17 +57,19 @@ def _():
 
 
 @app.cell
-def _():
+def _(map):
     from ui.marimo.layer_options import layer_options
     from ui.marimo.filter_options import filter_options
-    return filter_options, layer_options
 
-
-@app.cell
-def _(filter_options, layer_options, map, mo):
     widget = map.show()
     layer_menu = layer_options(map)
     filter_menu = filter_options(map)
+    return filter_menu, layer_menu, widget
+
+
+@app.cell(hide_code=True)
+def _(filter_menu, layer_menu, mo, widget):
+    update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} 
     mo.hstack([
         mo.vstack([
             mo.md("### Layers"),
@@ -77,18 +83,13 @@ def _(filter_options, layer_options, map, mo):
             ]), 
         widget
         ], widths=[1, 3])
-    return (widget,)
+    return (update_watcher,)
 
 
 @app.cell
-def _():
-    return
-
-
-@app.cell
-def _(map, widget):
-    widget.value
-    map.get_data_in_bounds('population')
+def _(map, update_watcher):
+    update_watcher
+    map.get_data_in_bounds('countries')
     return
 
 
@@ -99,8 +100,16 @@ def _(map):
 
 
 @app.cell
-def _():
-    #map.m.observe(yo, names=['view_state', 'clicked'])
+def _(mo):
+    button = mo.ui.refresh(default_interval='0.1s')
+    button
+    return (button,)
+
+
+@app.cell
+def _(button, np):
+    button.value 
+    np.random.rand()
     return
 
 
