@@ -87,3 +87,7 @@ symbol
 
 marker = not a maplibre layer
 
+
+
+Add init to sources and filters to simplify imports. 
+First, try out pyrefly / ruff

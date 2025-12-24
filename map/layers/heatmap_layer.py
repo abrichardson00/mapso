@@ -12,11 +12,14 @@ class HeatmapLayer(PointLayer):
         super().__init__(source, name)
         self.maplibre_layer_type = LayerType.HEATMAP
 
-        base_colormap = self.properties['color']['value']
-        base_color_by = self.properties['color']['by']
+        self.properties['color']['to_maplibre_property'] = self.make_maplibre_color_property
         
-        self.properties['color']['maplibre-paint-property'] = self.make_maplibre_color_property(base_colormap, base_color_by)
-        
+        self.properties['weight'] =  {
+            'value' : 4,
+            'by' : None,
+            'to_maplibre_property' : self.make_heatmap_weight_property  # (colormap, color_by_col)
+        }
+
     def make_maplibre_color_property(self, colormap, color_by_col):
 
         cmap = load_cmap(colormap)
@@ -37,3 +40,31 @@ class HeatmapLayer(PointLayer):
             item for pair in paired_list for item in pair
         ]
         return color_property
+    
+    def make_heatmap_weight_property(self, weight, weight_by_col):
+        if weight_by_col not in self.source.columns:
+            return weight
+
+        min_value = self.source.columns[weight_by_col]['min']
+        max_value = self.source.columns[weight_by_col]['max']
+
+        if min_value is None or max_value is None:
+            return weight
+        elif max_value - min_value < 0.00000001:
+            return weight
+
+        paired_list = [
+            [float(val), float(((val - min_value) / (max_value - min_value)) * weight)]
+            for val in np.linspace(
+                min_value,
+                max_value,
+                10
+            )
+        ]
+
+        return [
+            'interpolate', 
+            ['linear'],
+            ['get', weight_by_col]
+        ] + [item for pair in paired_list for item in pair]
+            

@@ -7,24 +7,6 @@ def handle_click_update(map_widget, new_lng, new_lat):
     pass
 
 
-def handle_bounds_update(map_widget, new_bounds_wkt, zoom):
-    # map_widget.data_in_bounds = {'yo' : np.random.rand()}
-
-    map_widget.data_in_bounds = {}
-    for source in map_widget.selectable_sources:
-        table_to_fetch = map_widget.tile_server.table_to_fetch(source, zoom)
-        with map_widget.tile_server.connect() as con:
-            print(f"fetching {source} within {new_bounds_wkt}")
-            result = con.sql(f"""
-                SELECT 
-                    * EXCLUDE (geom, centroid), 
-                    ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS geom,
-                    ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS centroid
-                FROM {table_to_fetch} 
-                WHERE ST_Intersects(geom, ST_GeomFromText('{new_bounds_wkt}')) """).pl()  # .execute()
-            map_widget.data_in_bounds[source] = result
-
-    # print(map_widget.widget.current_view_data)
 
 
 def handle_selection_update(map_widget):

@@ -11,11 +11,11 @@ class StaticSource(Source):
         super().__init__(name)
 
         self.maplibre_source = VectorTileSource(
-            tiles=[f"http://127.0.0.1:{self.tile_server.port}/tiles/{name}/{'{z}'}/{'{x}'}/{'{y}'}.mvt"]
+            tiles=[f"http://127.0.0.1:{tile_server.port}/tiles/{name}/{'{z}'}/{'{x}'}/{'{y}'}.mvt"]
         )
 
         self.maplibre_centroid_source = VectorTileSource(
-            tiles=[f"http://127.0.0.1:{self.tile_server.port}/tiles/centroids/{name}/{'{z}'}/{'{x}'}/{'{y}'}.mvt"]
+            tiles=[f"http://127.0.0.1:{tile_server.port}/tiles/centroids/{name}/{'{z}'}/{'{x}'}/{'{y}'}.mvt"]
         )
 
         with tile_server.connect() as con:

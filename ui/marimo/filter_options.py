@@ -2,6 +2,7 @@ import marimo as mo
 import altair as alt
 from config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 from map.map import Map
+from map.sources.source import Source
 from map.filters.range_filter import RangeFilter
 
 alt.renderers.set_embed_options(actions=False)
@@ -20,26 +21,26 @@ def handle_filter_option_changes(map: Map, value_dict):
                 range_lower = source.columns[filter.column]['min']
                 range_upper = source.columns[filter.column]['max']
             else:
-                range_lower = new_filter_options["range_selector"][filter_config["col"]].min()
-                range_upper = new_filter_options["range_selector"][filter_config["col"]].max()
+                range_lower = new_filter_options["range_selector"][filter.column].min()
+                range_upper = new_filter_options["range_selector"][filter.column].max()
 
-            if (range_lower != filter_config["range_lower"]) or (range_upper != filter_config["range_upper"]):
-
-                set_range_filter(map_widget, source_name, filter_name, range_lower, range_upper)
+            if (range_lower != filter.range_lower) or (range_upper != filter.range_upper):
+                map.update_filter_property(source_name, filter_name, {'range_lower' : range_lower, 'range_upper' : range_upper})
+                # set_range_filter(map_widget, source_name, filter_name, range_lower, range_upper)
 
 
 def filter_options(map: Map):
     filters_components = {}
 
     for source_name, source in map.sources.items():
-        if source_name in map.filter:
+        if source_name in map.filters:
             filters_components[source_name] = {}
             for filter_name, filter in map.filters[source_name].items():
                 filter_component = {}
                 if isinstance(filter, RangeFilter):
                     filter_component = {"range_selector": range_selector(source, filter)}
 
-                filters_components[source][filter_name] = mo.ui.dictionary(filter_component, label=filter_config["col"])
+                filters_components[source_name][filter_name] = mo.ui.dictionary(filter_component, label=filter.column)
 
     return mo.ui.dictionary(
         {key: mo.ui.dictionary(filters_components[key], label=key) for key in filters_components},
@@ -48,17 +49,18 @@ def filter_options(map: Map):
     )
 
 
-def range_selector(source_config, filter_config):
+def range_selector(source: Source, filter: RangeFilter):
 
-    if source_config['cols'][filter_config["col"]]["data_type"] in DUCKDB_TIMESTAMP_TYPES:
+    col = filter.column
+    if source.columns[col]["data_type"] in DUCKDB_TIMESTAMP_TYPES:
         is_timestamp = True
-    elif source_config['cols'][filter_config["col"]]["data_type"] in DUCKDB_NUMERIC_TYPES:
+    elif  source.columns[col]["data_type"] in DUCKDB_NUMERIC_TYPES:
         is_timestamp = False
     else:
         raise ValueError("Trying to add a range filter on a non numeric / timestamp value...")
     
-    col = filter_config['col']
-    histogram = source_config["cols"][col]["histogram"]
+    
+    histogram = source.columns[col]["histogram"]
     
     chart = (
         alt.Chart(histogram)

@@ -15,7 +15,7 @@ class RangeFilter(Filter):
         if 'range_lower' in filter_properties: 
             self.range_lower = filter_properties['range_lower']
         if 'range_upper' in filter_properties:
-            self.range_upper = filter_properties['range_upped']
+            self.range_upper = filter_properties['range_upper']
             
     def to_maplibre_property(self):
         return ["all", [">=", ["get", self.column], self.range_lower], ["<=", ["get", self.column], self.range_upper]]

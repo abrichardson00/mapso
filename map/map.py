@@ -1,26 +1,17 @@
 import marimo as mo
 import polars as pl
-from maplibre import Layer, LayerType, MapOptions
+from maplibre import Layer, MapOptions
 from maplibre.basemaps import Carto
-from maplibre.controls import Marker, MarkerOptions
 from maplibre.controls import FullscreenControl
 from maplibre.ipywidget import MapWidget as MaplibreMap
-from maplibre.sources import GeoJSONSource, VectorTileSource
-import numpy as np
-from time import sleep
 
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
-from map.layer import make_layer_config, detect_layer_type, possible_layer_types
-from map_widget.filter import make_filter_config
-from map_widget.update_handlers import handle_click_update, handle_bounds_update
-from map_widget.helpers import render_cmap_png, maplibre_bounds_to_wkt, remove_multi_from_geom_type
-from map_widget.components.layer_options import color_dropdown, color_by_dropdown, layer_options
-from map_widget.components.filter_options import filter_options
-
-from map.config import LAYER_TYPES_DICT, FILTER_TYPES_DICT
+from map.config import FILTER_TYPES_DICT # LAYER_TYPES_DICT
+from map.layers import LAYERS
 from map.sources.source import Source
 from map.sources.static_source import StaticSource
 from map.layers.layer import Layer
+from map.filters.filter import Filter
 
 
 class Map:
@@ -33,7 +24,7 @@ class Map:
         self.widget = None
         self.sources: dict[str, Source] = {}  # STATIC, generated when data uploaded
         self.layers: dict[str, dict[str, Layer]] = {}  # DYNAMIC, changed by the UI
-        self.filters = {}
+        self.filters: dict[str, Filter] = {}
 
         self.selectable_sources = ['population']
         self.data_in_bounds = {}
@@ -52,8 +43,8 @@ class Map:
         if name not in self.layers:
             self.layers[name] = {}
 
-        if name not in self.filter_configs:
-            self.filter_configs[name] = {}
+        if name not in self.filters:
+            self.filters[name] = {}
 
     def add_layer(self, source_name, layer_type, layer_name=None):
 
@@ -68,7 +59,7 @@ class Map:
             layer_name = f"{name_unadjusted}_{i}"
             i += 1
 
-        layer = LAYER_TYPES_DICT[layer_type](self.sources[source_name], layer_name)
+        layer = LAYERS[layer_type](self.sources[source_name], layer_name)
 
         self.layers[source_name][layer_name] = layer
 
@@ -86,7 +77,7 @@ class Map:
         # if the name already exists, add _N suffix
         i = 1
         name_unadjusted = filter_name
-        while filter_name in self.filters:
+        while filter_name in self.filters[source_name]:
             filter_name = f"{name_unadjusted}_{i}"
             i += 1
 
@@ -115,32 +106,56 @@ class Map:
                 )
 
     def update_layer_property(self, source_name, layer_name, property, value, by=None):
+        """Update the properties of a layer, also updating the maplibre map itself 
+        via 'set_paint_properties' to actually change colors etc"""
+
         layer = self.layers[source_name][layer_name]
         layer.update_property(property, value, by)
         self.m.set_paint_property(
             layer_name, 
             layer.to_maplibre_property_name(property), 
-            layer.properties[property]['to_maplibre_property']()
+            layer.properties[property]['to_maplibre_property'](value, by)
         )
 
     def update_filter_property(self, source_name, filter_name, filter_properties: dict):
         self.filters[source_name][filter_name].update_properties(filter_properties)
 
+        maplibre_filters = ['all'] 
         for filter_name in self.filters[source_name]:
-            for layer_name in self.layers[source_name]:
+            maplibre_filters.append(
+                self.filters[source_name][filter_name].to_maplibre_property()
+            )
+
+        for layer_name in self.layers[source_name]:
                 # TODO: handle multiple filters per source here too
                 self.m.set_filter(
                     layer_name, 
-                    self.filters[source_name][filter_name].to_maplibre_property()
+                    maplibre_filters
+                    # self.filters[source_name][filter_name].to_maplibre_property()
                 )
 
-    def get_data_in_bounds(self, widget_value, source: str = None):
+    def show(self):
+        self.create_maplibre_map()
+        return self.m
+
+    def update_data_in_bounds(self, new_bounds_wkt, zoom):
+        self.data_in_bounds = {}
+        for source in self.selectable_sources:
+            table_to_fetch = self.tile_server.table_to_fetch(source, zoom)
+            with self.tile_server.connect() as con:
+                print(f"fetching {source} within {new_bounds_wkt}")
+                result = con.sql(f"""
+                    SELECT 
+                        * EXCLUDE (geom, centroid), 
+                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS geom,
+                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{new_bounds_wkt}'))) AS centroid
+                    FROM {table_to_fetch} 
+                    WHERE ST_Intersects(geom, ST_GeomFromText('{new_bounds_wkt}'))""").pl()
+                self.data_in_bounds[source] = result
+
+    def get_data_in_bounds(self, source: str = None):
         if source is not None and source in self.data_in_bounds: 
             return self.data_in_bounds[source]
         else:
             return self.data_in_bounds
 
-    def show(self):
-
-        self.create_maplibre_map()
-        return self.m

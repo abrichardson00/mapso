@@ -1,5 +1,4 @@
 from abc import ABC
-from map.layers.layer import Layer
 from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID
 
 
@@ -7,6 +6,7 @@ class Source(ABC):
 
     def __init__(self, name: str):
         self.name = name 
+        self.centroid_name = f"centroid_{name}"
         self.columns = {}  # will be populated by child class __init__ methods
         self.geometry_types = {}  # will be populated by child class __init__ methods
 
@@ -14,7 +14,7 @@ class Source(ABC):
         most_common_geom_type = max(self.geometry_types, key=self.geometry_types.get)
         return DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER[most_common_geom_type]
 
-    def possible_layer_types(self) -> list[Layer]:
+    def possible_layer_types(self) -> list:
         """        
         Returns list of possible layer types, starting with the proposed layer type
         """

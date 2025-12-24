@@ -8,21 +8,23 @@ class PointLayer(Layer, ABC):
 
     def __init__(self, source: Source, name: str):
         super().__init__(source, name)
+
         self.maplibre_source = source.maplibre_centroid_source
+        self.use_centroid = True
 
         self.properties['radius'] = {
             'value' : 4,
             'by' : 'n_geoms_aggregated', 
-            'maplibre-paint-property' : self.make_radius_property(4, 'n_geoms_aggregated')
+            'to_maplibre_property' : self.make_maplibre_radius_property
         }
 
     def make_maplibre_radius_property(self, radius, radius_by_col) -> list:
         
-        if radius_by_col not in self.source.cols:
+        if radius_by_col not in self.source.columns:
             return radius
 
-        min_value = self.source.cols[radius_by_col]['min']
-        max_value = self.source.cols[radius_by_col]['max']
+        min_value = self.source.columns[radius_by_col]['min']
+        max_value = self.source.columns[radius_by_col]['max']
 
         if min_value is None or max_value is None:
             return radius

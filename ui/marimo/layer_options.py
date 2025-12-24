@@ -1,10 +1,11 @@
 import marimo as mo
 import polars as pl
-# from map_widget.map_widget import MapWidget
-from map_widget.update_handlers import apply_colormap, set_opacity, set_radius, set_heatmap_weight, set_line_width
-from config import COLORMAPS, LAYER_TYPES
-from map_widget.helpers import render_cmap_png
-
+# from map.map import MapWidget
+from map.config import COLORMAPS
+from map.helpers import render_cmap_png
+from map.layers import Layer, PointLayer, HeatmapLayer, LineLayer, CircleLayer, FillLayer
+from map.sources.source import Source
+from map.map import Map
 
 def color_dropdown():
 
@@ -22,36 +23,36 @@ def color_dropdown():
     return color_table
 
 
-def color_by_dropdown(source_config, layer_config):
+def color_by_dropdown(source: Source, layer: Layer):
 
     color_by_dropdown = mo.ui.dropdown(
-        sorted([key for key in source_config['cols']]), 
-        value=layer_config['color_by_col'],
+        sorted([key for key in source.columns]), 
+        value=layer.properties['color']['by'],
         allow_select_none=True
     )
     return color_by_dropdown
 
 
-def radius_by_dropdown(source_config, layer_config):
+def radius_by_dropdown(source: Source, layer: Layer):
     return mo.ui.dropdown(
-        sorted([key for key in source_config['cols']]), 
-        value=layer_config['radius_by_col'],
+        sorted([key for key in source.columns]), 
+        value=layer.properties['radius']['by'],
         allow_select_none=True
     )
 
 
-def weight_by_dropdown(source_config, layer_config):
+def weight_by_dropdown(source: Source, layer: Layer):
     return mo.ui.dropdown(
-        sorted([key for key in source_config['cols']]), 
-        value=layer_config['weight_by_col'],
+        sorted([key for key in source.columns]), 
+        value=layer.properties['weight']['by'],
         allow_select_none=True
     )
 
 
-def width_by_dropdown(source_config, layer_config):
+def width_by_dropdown(source: Source, layer: Layer):
     return mo.ui.dropdown(
-        sorted([key for key in source_config['cols']]), 
-        value=layer_config['width_by_col'],
+        sorted([key for key in source.columns]), 
+        value=layer.properties['width']['by'],
         allow_select_none=True
     )
 
@@ -59,66 +60,85 @@ def width_by_dropdown(source_config, layer_config):
 def opacity_slider():
     return mo.ui.slider(0, 1, step=0.05, value=0.8)
 
-   
-def layer_type_dropdown(map_widget, source, layer):
-    return mo.ui.dropdown(
-        map_widget.source_configs[source]['possible_layer_types'], 
-        value=map_widget.layer_configs[source][layer]['type'],
-        on_change=lambda value: map_widget.update_layer_type(source, layer, value)
-    )
 
 
-def handle_layer_options_change(map_widget, value_dict):
+def handle_layer_options_change(map: Map, value_dict):
 
-    for source in value_dict:
-        for layer in value_dict[source]:
-            layer_config = map_widget.layer_configs[source][layer]
-            layer_options = value_dict[source][layer]
+    for source_name in value_dict:
+        for layer_name in value_dict[source_name]:
+
+            source: Source = map.sources[source_name]
+            layer: Layer = map.layers[source_name][layer_name]
+            layer_options = value_dict[source_name][layer_name]
 
             # having an initial selection in the colormap isnt working, so handle this initial case here
             if layer_options['color'].height == 0:
-                selected_colormap = layer_config['colormap']
+                selected_colormap = layer.properties['color']['value']
             else: 
                 selected_colormap = layer_options['color']["name"].item(0)
 
             # color and opacity info always in layer_option - for every layer type
-            if selected_colormap != layer_config['colormap'] \
-               or layer_options['color_by_col'] != layer_config['color_by_col']:
+            if selected_colormap != layer.properties['color']['value'] \
+               or layer_options['color_by_col'] != layer.properties['color']['by']:
+                map.update_layer_property(
+                    source_name, 
+                    layer_name, 
+                    'color', 
+                    selected_colormap, 
+                    layer_options['color_by_col']
+                )
+                # layer.properties['color']['value'] = selected_colormap
+                # layer.properties['color']['by'] = layer_options['color_by_col']
+                # map.m.set_paint_property()
+                # apply_colormap(
+                #     map, 
+                #     source, 
+                #     layer, 
+                #     colormap=selected_colormap, 
+                #     color_by_col=layer_options['color_by_col'])          
 
-                apply_colormap(
-                    map_widget, 
-                    source, 
-                    layer, 
-                    colormap=selected_colormap, 
-                    color_by_col=layer_options['color_by_col'])          
-
-            if layer_options['opacity'] != layer_config['opacity']:
-                set_opacity(map_widget, source, layer, layer_options['opacity'])
-
+            if layer_options['opacity'] != layer.properties['opacity']['value']:
+                # set_opacity(map, source, layer, layer_options['opacity'])
+                map.update_layer_property(
+                    source_name, 
+                    layer_name, 
+                    'opacity',
+                    layer_options['opacity'] 
+                )
+                
             # all of these aren't necessarily in the layer_option - depends on the layer type
             if 'radius' in layer_options:
-                if layer_options['radius'] != layer_config['radius']:
-                    set_radius(map_widget, source, layer, layer_options['radius'], layer_config['radius_by_col'])
-        
+                if layer_options['radius'] != layer.properties['radius']['value']:
+                    # set_radius(map, source, layer, layer_options['radius'], layer_config['radius_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'radius', layer_options['radius'], layer.properties['radius']['by'])
+
+
             if 'radius_by_col' in layer_options:
-                if layer_options['radius_by_col'] != layer_config['radius_by_col']:
-                    set_radius(map_widget, source, layer, layer_config['radius'], layer_options['radius_by_col'])
+                if layer_options['radius_by_col'] != layer.properties['radius']['by']:
+                    #set_radius(map, source, layer, layer_config['radius'], layer_options['radius_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'radius', layer.properties['radius']['value'], layer_options['radius_by_col'])
 
             if 'weight' in layer_options:
-                if layer_options['weight'] != layer_config['weight']:
-                    set_heatmap_weight(map_widget, source, layer, layer_options['weight'], layer_config['weight_by_col'])
-        
+                if layer_options['weight'] != layer.properties['weight']['value']:
+                    # set_heatmap_weight(map, source, layer, layer_options['weight'], layer_config['weight_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'weight', layer_options['weight'], layer.properties['weight']['by'])
+
+
             if 'weight_by_col' in layer_options:
-                if layer_options['weight_by_col'] != layer_config['weight_by_col']:
-                    set_heatmap_weight(map_widget, source, layer, layer_config['weight'], layer_options['weight_by_col'])
+                if layer_options['weight_by_col'] != layer.properties['weight']['by']:
+                    # set_heatmap_weight(map, source, layer, layer_config['weight'], layer_options['weight_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'weight', layer.properties['weight']['value'], layer_options['weight_by_col'])
 
             if 'width' in layer_options:
-                if layer_options['width'] != layer_config['width']:
-                    set_line_width(map_widget, source, layer, layer_options['width'], layer_config['width_by_col'])
-        
+                if layer_options['width'] != layer.properties['width']['value']:
+                    # set_line_width(map, source, layer, layer_options['width'], layer_config['width_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'width', layer_options['width'], layer.properties['width']['by'])
+
+
             if 'width_by_col' in layer_options:
-                if layer_options['width_by_col'] != layer_config['width_by_col']:
-                    set_line_width(map_widget, source, layer, layer_config['width'], layer_options['width_by_col'])
+                if layer_options['width_by_col'] != layer.properties['width']['by']:
+                    # set_line_width(map, source, layer, layer_config['width'], layer_options['width_by_col'])
+                    map.update_layer_property(source_name, layer_name, 'width', layer.properties['width']['value'], layer_options['width_by_col'])
 
             if 'height' in layer_options:
                 ...
@@ -127,42 +147,40 @@ def handle_layer_options_change(map_widget, value_dict):
                 ...
             
 
-def layer_options(map_widget):
+def layer_options(map: Map):
     print("layer_options getting created!")
     layer_options_dict = {}
 
-    for source in map_widget.source_configs:
-        if source in map_widget.layer_configs:
+    for source_name, source in map.sources.items():
+        if source_name in map.layers:
 
-            source_config = map_widget.source_configs[source]
-            layer_options_dict[source] = {}
 
-            for layer in map_widget.layer_configs[source]:
+            layer_options_dict[source_name] = {}
 
-                layer_config = map_widget.layer_configs[source][layer]
+            for layer_name, layer in map.layers[source_name].items():
 
                 layer_dict = {"color": color_dropdown()}
 
-                if layer_config['type'] == 'heatmap':
+                if isinstance(layer, HeatmapLayer):
                     layer_dict["color_by_col"] = mo.ui.dropdown(['heatmap-density'], value='heatmap-density', allow_select_none=False)
                 else:
-                    layer_dict["color_by_col"] = color_by_dropdown(source_config, layer_config)
+                    layer_dict["color_by_col"] = color_by_dropdown(source, layer)
 
                 layer_dict["opacity"] = opacity_slider()
 
-                if layer_config['type'] in ('circle', 'heatmap'):
-                    layer_dict['radius_by_col'] = radius_by_dropdown(source_config, layer_config)
-                    layer_dict['radius'] = mo.ui.slider(0.1, 20, step=0.1, value=layer_config['radius'])
+                if isinstance(layer, CircleLayer) or isinstance(layer, HeatmapLayer):
+                    layer_dict['radius_by_col'] = radius_by_dropdown(source, layer)
+                    layer_dict['radius'] = mo.ui.slider(0.1, 20, step=0.1, value=layer.properties['radius']['value'])
 
-                if layer_config['type'] == 'heatmap':
-                    layer_dict['weight_by_col'] = weight_by_dropdown(source_config, layer_config)
-                    layer_dict['weight'] = mo.ui.slider(0.001, 4, step=0.001, value=layer_config['weight'])
+                if isinstance(layer, HeatmapLayer):
+                    layer_dict['weight_by_col'] = weight_by_dropdown(source, layer)
+                    layer_dict['weight'] = mo.ui.slider(0.001, 4, step=0.001, value=layer.properties['weight']['value'])
 
-                if layer_config['type'] == 'line':
-                    layer_dict['width_by_col'] = width_by_dropdown(source_config, layer_config)
-                    layer_dict['width'] = mo.ui.slider(0.1, 10, step=0.1, value=layer_config['width'])
+                if isinstance(layer, LineLayer):
+                    layer_dict['width_by_col'] = width_by_dropdown(source, layer)
+                    layer_dict['width'] = mo.ui.slider(0.1, 10, step=0.1, value=layer.properties['width']['value'])
 
-                layer_options_dict[source][layer] = mo.ui.dictionary(layer_dict, label=layer_config['type'])
+                layer_options_dict[source_name][layer_name] = mo.ui.dictionary(layer_dict, label=str(type(layer)))
 
     return mo.ui.dictionary({
             key: mo.ui.dictionary(
@@ -170,4 +188,4 @@ def layer_options(map_widget):
             label=key
         ) for key in layer_options_dict}, 
         label='Layers',
-        on_change=lambda value: handle_layer_options_change(map_widget, value))  # [layer_options_dict[key] for key in layer_options_dict])
+        on_change=lambda value: handle_layer_options_change(map, value))  # [layer_options_dict[key] for key in layer_options_dict])

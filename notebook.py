@@ -7,10 +7,11 @@ app = marimo.App(width="medium", css_file="", sql_output="polars")
 @app.cell
 def _():
     import marimo as mo
-    from map_widget.map_widget import MapWidget
+    from ui.marimo.marimo_map import MarimoMap
+    from map.map import Map
     import polars as pl
     import numpy as np
-    return MapWidget, mo, pl
+    return MarimoMap, mo, pl
 
 
 @app.cell
@@ -24,13 +25,14 @@ def _():
 
 
 @app.cell
-def _(MapWidget, pl):
-    map = MapWidget()
+def _(MarimoMap, pl):
+    map = MarimoMap()
     map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
     #map.add_data('fields', fields)
     # map.add_data('pipelines', pipelines)
     map.add_layer('population', 'heatmap')
     map.add_filter('population', 'longitude')
+    map.add_filter('population', 'latitude')
     #map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
     # map.add_layer('pipelines', 'line')
@@ -52,24 +54,26 @@ def _():
 
 @app.cell
 def _():
-    return
+    from ui.marimo.layer_options import layer_options
+    from ui.marimo.filter_options import filter_options
+    return filter_options, layer_options
 
 
 @app.cell
-def _(map, mo):
+def _(filter_options, layer_options, map, mo):
     widget = map.show()
-    layer_options = map.layer_options()
-    filter_options = map.filter_options()
+    layer_menu = layer_options(map)
+    filter_menu = filter_options(map)
     mo.hstack([
         mo.vstack([
             mo.md("### Layers"),
             mo.ui.tabs({key: mo.accordion(
-                {key_2 : layer_options.elements[key][key_2] for key_2 in layer_options.elements[key]}
-            ) for key in layer_options.elements}), 
+                {key_2 : layer_menu.elements[key][key_2] for key_2 in layer_menu.elements[key]}
+            ) for key in layer_menu.elements}), 
             mo.md("### Filters"),
             mo.ui.tabs({key: mo.accordion(
-                {key_2 : filter_options.elements[key][key_2] for key_2 in filter_options.elements[key]}
-            ) for key in layer_options.elements})
+                {key_2 : filter_menu.elements[key][key_2] for key_2 in filter_menu.elements[key]}
+            ) for key in filter_menu.elements})
             ]), 
         widget
         ], widths=[1, 3])
@@ -77,9 +81,14 @@ def _(map, mo):
 
 
 @app.cell
+def _():
+    return
+
+
+@app.cell
 def _(map, widget):
     widget.value
-    map.get_data_in_bounds("", 'population')
+    map.get_data_in_bounds('population')
     return
 
 
