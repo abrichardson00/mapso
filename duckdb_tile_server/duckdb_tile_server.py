@@ -18,7 +18,32 @@ MAX_ZOOM_SIMPLIFIED = 12  # from this zoom onwards we just show the full resolut
 MIN_ZOOM_SIMPLIFIED = 2
 ZOOM_SIMPLIFICATION_STEP = 2  # from zoom MAX_ZOOM_SIMPLIFIED -> generate incremental simplifications in steps
 
+def preprocess_df(con: DuckDBPyConnection, df: pl.DataFrame):
+    """
+    TODO: make this more complete
+    """
 
+    c = df.columns
+    if "geom" in c:
+        return df
+
+    lat_col = None
+    lon_col = None
+    if "latitude" in c and "longitude" in c:
+        lat_col = "latitude"
+        lon_col = "longitude"
+    elif "lat" in c and "lon" in c:
+        lat_col = "lat"
+        lon_col = "lon"
+    elif "lat" in c and "lng" in c:
+        lat_col = "lat"
+        lon_col = "lng"
+
+    if lat_col is not None and lon_col is not None:
+        with con:
+            return con.sql(f"""SELECT *, ST_AsText(ST_Point({lon_col}, {lat_col})) AS geom FROM df""").pl()
+
+    raise ValueError("No valid geometry detected")
 class DuckDBTileServer:
 
     def __init__(self):
@@ -179,39 +204,15 @@ class DuckDBTileServer:
             """
             return JSONResponse({"name": name, "description": ""})
 
-    def preprocess_df(self, df: pl.DataFrame):
-        """
-        TODO: make this more complete
-        """
 
-        c = df.columns
-        if "geom" in c:
-            return df
-
-        lat_col = None
-        lon_col = None
-        if "latitude" in c and "longitude" in c:
-            lat_col = "latitude"
-            lon_col = "longitude"
-        elif "lat" in c and "lon" in c:
-            lat_col = "lat"
-            lon_col = "lon"
-        elif "lat" in c and "lng" in c:
-            lat_col = "lat"
-            lon_col = "lng"
-
-        if lat_col is not None and lon_col is not None:
-            with self.connect() as con:
-                return con.sql(f"""SELECT *, ST_AsText(ST_Point({lon_col}, {lat_col})) AS geom FROM df""").pl()
-
-        raise ValueError("No valid geometry detected")
 
     def add_data(self, name: str, df: pl.DataFrame):
 
-        print("preprocessing dataframe")
-        df = self.preprocess_df(df)
-
         with self.connect() as con:
+
+            print("preprocessing dataframe")
+            df = preprocess_df(con, df)
+
             print("Creating DuckDB table...")
             con.execute(
                 f"""
