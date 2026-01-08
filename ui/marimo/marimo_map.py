@@ -33,6 +33,7 @@ class MarimoMap(Map):
         self.widget = mo.ui.anywidget(self.m)
         self.widget.observe(self.handle_update, names=["view_state", "clicked"])
         
+        # self.m._use_message_queue = True
         # self.m._on_rendered('yo')
 
         return self.widget

@@ -6,12 +6,15 @@ from maplibre.controls import FullscreenControl
 from maplibre.ipywidget import MapWidget as MaplibreMap
 
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
-from map.config import FILTER_TYPES_DICT # LAYER_TYPES_DICT
+from map.config import FILTER_TYPES_DICT  # LAYER_TYPES_DICT
 from map.layers import LAYERS
 from map.sources.source import Source
 from map.sources.static_source import StaticSource
+from map.sources.dynamic_source import DynamicSource
 from map.layers.layer import Layer
 from map.filters.filter import Filter
+
+MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
 
 
 class Map:
@@ -46,6 +49,18 @@ class Map:
 
         if name not in self.filters:
             self.filters[name] = {}
+
+    def add_dynamic_data(self, name:str):
+        self.sources[name] = DynamicSource(self.tile_server, name)
+
+    def set_data(self, name:str, df: pl.DataFrame):
+
+        if name not in self.sources:
+            raise ValueError(f"{name} not in self.sources...")
+        if not isinstance(self.sources[name], DynamicSource):
+            raise ValueError(f"{name} is not a dynamic source. You can't set it's data.")
+        
+        self.sources[name].set_data(df)
 
     def add_layer(self, source_name, layer_type, layer_name=None):
 
@@ -90,8 +105,7 @@ class Map:
 
         self.m: MaplibreMap = MaplibreMap(
             MapOptions(
-                style=MAPLIBRE_DEMO_TILES
-                # style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS
+                style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS
             ), 
             height=500
         )
@@ -108,16 +122,29 @@ class Map:
                 )
 
     def update_layer_property(self, source_name, layer_name, property, value, by=None):
-        """Update the properties of a layer, also updating the maplibre map itself 
-        via 'set_paint_properties' to actually change colors etc"""
+        """ 
+        Update the properties of a layer, also updating the maplibre map itself 
+        via 'set_paint_property' or 'set_layout_property' to actually change colors etc 
+        """
+
+        # self.m._use_message_queue = True
 
         layer = self.layers[source_name][layer_name]
         layer.update_property(property, value, by)
-        self.m.set_paint_property(
-            layer_name, 
-            layer.to_maplibre_property_name(property), 
-            layer.properties[property]['to_maplibre_property'](value, by)
-        )
+
+        if 'is_layout_property' in layer.properties[property] and layer.properties[property]['is_layout_property']:
+            print('updating a layout property!')
+            self.m.set_layout_property(
+                layer_name, 
+                layer.to_maplibre_property_name(property), 
+                layer.properties[property]['to_maplibre_property'](value, by)
+            )
+        else:
+            self.m.set_paint_property(
+                layer_name, 
+                layer.to_maplibre_property_name(property), 
+                layer.properties[property]['to_maplibre_property'](value, by)
+            )
 
     def update_filter_property(self, source_name, filter_name, filter_properties: dict):
         self.filters[source_name][filter_name].update_properties(filter_properties)

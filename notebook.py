@@ -11,7 +11,7 @@ def _():
     from map.map import Map
     import polars as pl
     import numpy as np
-    return MarimoMap, mo, np, pl
+    return MarimoMap, mo, pl
 
 
 @app.cell
@@ -35,8 +35,8 @@ def _(MarimoMap, pl):
     # map.add_filter('population', 'longitude')
     # map.add_filter('population', 'latitude')
     map.add_data('countries', pl.read_csv('test_data/countries.csv'))
-    map.add_layer('countries', 'circle')
-
+    map.add_layer('countries', 'text')
+    map.add_filter('countries', 'latitude')
     #map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
     # map.add_layer('pipelines', 'line')
@@ -96,20 +96,6 @@ def _(map, update_watcher):
 @app.cell
 def _(map):
     con = map.tile_server.connect()
-    return
-
-
-@app.cell
-def _(mo):
-    button = mo.ui.refresh(default_interval='0.1s')
-    button
-    return (button,)
-
-
-@app.cell
-def _(button, np):
-    button.value 
-    np.random.rand()
     return
 
 
