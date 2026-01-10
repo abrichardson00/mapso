@@ -1,10 +1,9 @@
 import marimo as mo
 import polars as pl
-from maplibre import Layer, MapOptions
-from maplibre.basemaps import Carto, MAPLIBRE_DEMO_TILES
-from maplibre.controls import FullscreenControl
 from maplibre.ipywidget import MapWidget as MaplibreMap
-
+from maplibre import MapOptions
+from maplibre.basemaps import Carto
+from maplibre.controls import FullscreenControl
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
 from map.config import FILTER_TYPES_DICT  # LAYER_TYPES_DICT
 from map.layers import LAYERS
@@ -33,6 +32,15 @@ class Map:
         self.data_in_bounds = {}
         # self.get_legend, self.set_legend = mo.state({})
 
+        self.prev_filter_string = ""
+        self.prev_bounds_string = ""
+        self.prev_selection_string = ""
+
+        self.new_bounds_wkt = ""
+        self.old_bounds_wkt = ""
+        self.new_click = None
+        self.old_click = None
+
         # self.get_prev_drawn_items, self.set_prev_drawn_items = mo.state({})
 
         self.tile_server: DuckDBTileServer = DuckDBTileServer()
@@ -50,21 +58,44 @@ class Map:
         if name not in self.filters:
             self.filters[name] = {}
 
-    def add_dynamic_data(self, name:str):
-        self.sources[name] = DynamicSource(self.tile_server, name)
+    def add_dynamic_data(self, name: str):
+        self.sources[name] = DynamicSource(name)
+        if name not in self.layers:
+            self.layers[name] = {}
+        if name not in self.filters:
+            self.filters[name] = {}
 
-    def set_data(self, name:str, df: pl.DataFrame):
+    def set_data(self, name: str, df: pl.DataFrame):
+        """
+        Set the data for a dynamic data source
+        
+        :param self: Description
+        :param name: Description
+        :type name: str
+        :param df: Description
+        :type df: pl.DataFrame
+        """
 
         if name not in self.sources:
             raise ValueError(f"{name} not in self.sources...")
         if not isinstance(self.sources[name], DynamicSource):
-            raise ValueError(f"{name} is not a dynamic source. You can't set it's data.")
+            raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
         
-        self.sources[name].set_data(df)
+        source: DynamicSource = self.sources[name]
+        source.set_data(df)
+
+        for layer_name, layer in self.layers[name].items():
+
+            if layer.use_centroid:
+                self.m.set_data(layer_name, source.data_centroid_geojson)
+            else: 
+                self.m.set_data(layer_name, source.data_geojson)
+
+            for property in layer.properties:
+                self.update_layer_property(name, layer_name, property)
 
     def add_layer(self, source_name, layer_type, layer_name=None):
 
-            
         if layer_name is None or layer_name == "":
             layer_name = f"{source_name}_{layer_type}_layer"
 
@@ -100,28 +131,41 @@ class Map:
         filter = FILTER_TYPES_DICT[filter_type](self.sources[source_name], col, filter_name)
         self.filters[source_name][filter_name] = filter
 
-        
     def create_maplibre_map(self):
+        """
+        Create the Maplibre map widget, and add the sources/layers according to our defined Source 
+        and Layer objects that we added to self.sources and self.layers
+        """
 
         self.m: MaplibreMap = MaplibreMap(
             MapOptions(
-                style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS
+                style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS  # TODO: move theme setting to marimo specific file
             ), 
             height=500
         )
+
+        # NOTE: Potential bug in py-maplibre, messages like set-projection sometimes dont get set
+        # when we create the map object, unless we set this to False:
+        self.m._use_message_queue = False
+
         self.m.set_projection(type="vertical-perspective")
         self.m.add_control(FullscreenControl())
         self.m.add_mapbox_draw()
 
         for source_name, source in self.sources.items():
-            self.m.add_source(source.name, source.maplibre_source)
-            self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
+            if isinstance(source, StaticSource):
+                self.m.add_source(source.name, source.maplibre_source)
+                self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
             for layer in self.layers[source_name].values():
                 self.m.add_layer(
                     layer.to_maplibre()
                 )
+        
+        # NOTE: Potential bug in py-maplibre, never gets set to True even after rendering
+        # So explicitly set to True here for now
+        self.m._rendered = True  
 
-    def update_layer_property(self, source_name, layer_name, property, value, by=None):
+    def update_layer_property(self, source_name, layer_name, property, value=None, by=None):
         """ 
         Update the properties of a layer, also updating the maplibre map itself 
         via 'set_paint_property' or 'set_layout_property' to actually change colors etc 
@@ -130,10 +174,15 @@ class Map:
         # self.m._use_message_queue = True
 
         layer = self.layers[source_name][layer_name]
+
+        if value is None:
+            value = layer.properties[property]['value']
+        if by is None:
+            by = layer.properties[property]['by']
+
         layer.update_property(property, value, by)
 
         if 'is_layout_property' in layer.properties[property] and layer.properties[property]['is_layout_property']:
-            print('updating a layout property!')
             self.m.set_layout_property(
                 layer_name, 
                 layer.to_maplibre_property_name(property), 
@@ -165,14 +214,11 @@ class Map:
 
         self.update_data_in_bounds(source_name=source_name)
         
-
     def show(self):
         self.create_maplibre_map()
         return self.m
 
     def update_data_in_bounds(self, new_bounds_wkt: str = None, zoom: int = None, source_name: str = None):
-        # self.data_in_bounds = {}
-
 
         sources_to_update = self.selectable_sources
         if source_name is not None:
@@ -203,10 +249,13 @@ class Map:
                     {sql_filter_string}""").pl()
                 self.data_in_bounds[source] = result
 
+    def bounds_have_updated(self):
+        have_updated = self.new_bounds_wkt != self.old_bounds_wkt
+        self.old_bounds_wkt = self.new_bounds_wkt
+        return have_updated
 
     def get_data_in_bounds(self, source_name: str = None):
         if source_name is not None and source_name in self.data_in_bounds: 
             return self.data_in_bounds[source_name]
         else:
             return self.data_in_bounds
-

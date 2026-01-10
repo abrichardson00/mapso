@@ -4,6 +4,7 @@ from pypalettes import load_cmap
 from abc import ABC
 from maplibre.layer import Layer as MaplibreLayer
 from map.sources.source import Source
+from map.sources.static_source import StaticSource
 from config import (
     DUCKDB_NUMERIC_TYPES,
     DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER,
@@ -49,21 +50,21 @@ class Layer(ABC):
             id=self.name,
             type=self.maplibre_layer_type,
             source=self.maplibre_source_to_use,
-            source_layer=self.source.name,
+            source_layer=self.source.maplibre_source_layer_name,
             paint={
                 self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
                     self.properties[p]["value"], self.properties[p]["by"]
                 )
                 for p in self.properties
                 if ("is_layout_property" not in self.properties[p]) or (not self.properties[p]["is_layout_property"])
-            },
+            } if isinstance(self.source, StaticSource) else None,
             layout={
                 self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
                     self.properties[p]["value"], self.properties[p]["by"]
                 )
                 for p in self.properties
                 if ("is_layout_property" in self.properties[p]) and (self.properties[p]["is_layout_property"])
-            },
+            } if isinstance(self.source, StaticSource) else None,
         )
 
     def to_maplibre_property_name(self, property):

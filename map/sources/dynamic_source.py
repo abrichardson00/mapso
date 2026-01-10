@@ -6,16 +6,9 @@ from duckdb import DuckDBPyConnection
 from datetime import datetime
 from maplibre.sources import GeoJSONSource
 from maplibre.utils import geopandas_to_geojson
+from shapely import wkt
 from map.sources.source import Source
-from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer, preprocess_df
-from config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
-
-
-# def preprocess_df(data: pd.DataFrame):
-#     c = data.columns
-#     if 'geom' not in c:
-#         if ('longitude' in c and 'latitude' in c) or ('lon' in c and 'lat' in c) or ('long' in c and 'lat' in c):
-#             data["geom"] = gpd.points_from_xy(data["longitude"], data["latitude"])
+from duckdb_tile_server.duckdb_tile_server import preprocess_df
 
 
 def preprocess_for_json(data: pd.DataFrame):
@@ -27,12 +20,14 @@ def preprocess_for_json(data: pd.DataFrame):
 
     object_cols = data.select_dtypes(include=["object"]).columns.tolist()
     for col in object_cols:
-        if col != "geom":
+        if col not in ["geom", "centroid"]:
             data[col] = data[col].apply(lambda x: str(x))
-
+        else: 
+            data[col] = data[col].apply(wkt.loads)
     return data
 
-def to_geojson_dict(data: pd.DataFrame, geom_col:str = 'geom'):
+
+def to_geojson_dict(data: pd.DataFrame, geom_col: str = 'geom'):
     data = preprocess_for_json(data.copy())
     data_gpd = gpd.GeoDataFrame(data, geometry="geom")
     data_gpd.set_crs(epsg=4326, inplace=True)
@@ -41,21 +36,21 @@ def to_geojson_dict(data: pd.DataFrame, geom_col:str = 'geom'):
 
 class DynamicSource(Source):
 
-    def __init__(self, df: pl.DataFrame | pd.DataFrame, name: str):
+    def __init__(self, name: str):
         super().__init__(name)
 
-        self.maplibre_source = GeoJSONSource({})
-        self.maplibre_centroid_source = GeoJSONSource({})
-        self.has_data = False
+        self.maplibre_source = GeoJSONSource(data={})
+        self.maplibre_centroid_source = GeoJSONSource(data={})
+
+        self.maplibre_source_layer_name = None
 
     def set_data(self, df: pl.DataFrame | pd.DataFrame):
 
-        self.run_scan(df=df)
+        df = preprocess_df(df)
 
         con: DuckDBPyConnection = duckdb.connect()
         con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
-        df = preprocess_df(con, df)
-
+        
         self.data = con.sql(f"""
             SELECT 
                 *, 
@@ -64,16 +59,17 @@ class DynamicSource(Source):
                 ST_Area_Spheroid(ST_GeomFromText(geom)) AS area, 
                 CAST(ST_GeometryType(ST_GeomFromText(geom)) AS VARCHAR) AS geom_type
             FROM df      
-            -- maybe need to filter for not empty geom???????????????   
-            )
+            -- maybe need to filter for not empty geom???????????????
         """).to_df()
 
-        df_for_json = preprocess_for_json(self.data)
+        self.run_scan(df=self.data)
 
-        self.data_gpd = gpd.GeoDataFrame(df_for_json, geometry="geom")
-        self.data_gpd.set_crs(epsg=4326, inplace=True)
+        df_for_json = preprocess_for_json(self.data)  # TODO: try removing this
 
-        self.data_centroid_gpd = gpd.GeoDataFrame(df_for_json, geometry="centroid")
-        self.data_centroid_gpd.set_crs(epsg=4326, inplace=True)
+        self.data_geojson = gpd.GeoDataFrame(df_for_json[[c for c in df_for_json.columns if c != 'centroid']], geometry="geom")
+        self.data_geojson.set_crs(epsg=4326, inplace=True)
+        self.data_geojson = geopandas_to_geojson(self.data_geojson)
 
-        self.has_data = True
+        self.data_centroid_geojson = gpd.GeoDataFrame(df_for_json[[c for c in df_for_json.columns if c != 'geom']], geometry="centroid")
+        self.data_centroid_geojson.set_crs(epsg=4326, inplace=True)
+        self.data_centroid_geojson = geopandas_to_geojson(self.data_centroid_geojson)

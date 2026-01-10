@@ -1,7 +1,6 @@
 import pandas as pd
 import polars as pl
 import duckdb
-from duckdb import DuckDBPyConnection
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
 from abc import ABC
 from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
@@ -12,6 +11,8 @@ class Source(ABC):
     def __init__(self, name: str):
         self.name = name 
         self.centroid_name = f"centroid_{name}"
+        self.maplibre_source_layer_name = name
+        
         self.columns = {}  # will be populated by child class __init__ methods
         self.geometry_types = {}  # will be populated by child class __init__ methods
 
@@ -20,14 +21,15 @@ class Source(ABC):
         if tile_server is None:
             if df is None:
                 raise ValueError('No data was provided')
-            con: DuckDBPyConnection = duckdb.connect()
+            con = duckdb.connect()
             con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
             name = "df"
         
         else:
-            con: DuckDBPyConnection = tile_server.connect()
+            con = tile_server.connect()
 
         with con:
+
             table_columns = con.sql(
                 f"""
                 SELECT column_name, data_type
@@ -126,6 +128,7 @@ class Source(ABC):
                                 )
                                 self.columns[col]["default_filter_type"] = "range"
 
+                        # TODO: 
                         # if row['data_type'] in DUCKDB_TIMESTAMP_TYPES:
                         #     ...
 

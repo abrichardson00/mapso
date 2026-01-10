@@ -18,7 +18,8 @@ MAX_ZOOM_SIMPLIFIED = 12  # from this zoom onwards we just show the full resolut
 MIN_ZOOM_SIMPLIFIED = 2
 ZOOM_SIMPLIFICATION_STEP = 2  # from zoom MAX_ZOOM_SIMPLIFIED -> generate incremental simplifications in steps
 
-def preprocess_df(con: DuckDBPyConnection, df: pl.DataFrame):
+
+def preprocess_df(df: pl.DataFrame):
     """
     TODO: make this more complete
     """
@@ -40,10 +41,13 @@ def preprocess_df(con: DuckDBPyConnection, df: pl.DataFrame):
         lon_col = "lng"
 
     if lat_col is not None and lon_col is not None:
-        with con:
+        with duckdb.connect() as con:
+            con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
             return con.sql(f"""SELECT *, ST_AsText(ST_Point({lon_col}, {lat_col})) AS geom FROM df""").pl()
 
     raise ValueError("No valid geometry detected")
+
+
 class DuckDBTileServer:
 
     def __init__(self):
@@ -204,14 +208,12 @@ class DuckDBTileServer:
             """
             return JSONResponse({"name": name, "description": ""})
 
-
-
     def add_data(self, name: str, df: pl.DataFrame):
 
-        with self.connect() as con:
+        print("preprocessing dataframe")
+        df = preprocess_df(df)
 
-            print("preprocessing dataframe")
-            df = preprocess_df(con, df)
+        with self.connect() as con:
 
             print("Creating DuckDB table...")
             con.execute(
@@ -233,13 +235,6 @@ class DuckDBTileServer:
                 );"""
             )
             con.execute(f"CREATE INDEX {name}_idx ON {name} USING RTREE (geom);")
-
-            # TODO: handle circles properly.
-            # Do aggregations within lat/lon divisions, where ST_XMin, ST_YMin falls into certain buckets based on zoom
-            # Then ST_Union_Agg, plus sum() area
-            # Then ST_Simplify
-            # maybe drop the bounding box area rank stuff?
-            # Then for every column, if numeric agg with mean, else use mode
 
             non_geom_col_agg_query = ""
             optional_time_col_group_by_suffix = ""

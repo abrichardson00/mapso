@@ -11,7 +11,8 @@ def _():
     from map.map import Map
     import polars as pl
     import numpy as np
-    return MarimoMap, mo, pl
+    import duckdb
+    return MarimoMap, duckdb, mo, pl
 
 
 @app.cell
@@ -27,7 +28,8 @@ def _():
 @app.cell
 def _(MarimoMap, pl):
     map = MarimoMap()
-    # map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
+
+    #map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
     # map.add_data('fields', fields)
     # map.add_data('pipelines', pipelines)
 
@@ -35,7 +37,11 @@ def _(MarimoMap, pl):
     # map.add_filter('population', 'longitude')
     # map.add_filter('population', 'latitude')
     map.add_data('countries', pl.read_csv('test_data/countries.csv'))
+    map.add_dynamic_data('test')
+    # map.set_data('countries', pl.read_csv('test_data/countries.csv').head(100))
     map.add_layer('countries', 'text')
+    map.add_layer('test', 'circle')
+
     map.add_filter('countries', 'latitude')
     #map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
@@ -67,9 +73,9 @@ def _(map):
     return filter_menu, layer_menu, widget
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(filter_menu, layer_menu, mo, widget):
-    update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} 
+    update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
     mo.hstack([
         mo.vstack([
             mo.md("### Layers"),
@@ -87,9 +93,25 @@ def _(filter_menu, layer_menu, mo, widget):
 
 
 @app.cell
-def _(map, update_watcher):
+def _(widget):
+    widget.value
+    return
+
+
+@app.cell
+def _(duckdb, map, update_watcher):
     update_watcher
-    map.get_data_in_bounds('countries')
+    if map.bounds_have_updated():
+        print('I did update')
+        data_in_bounds = map.get_data_in_bounds('countries')
+        with duckdb.connect() as con2:
+            new_data = con2.sql(f"""
+            INSTALL spatial; LOAD spatial; 
+            SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
+            --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_bounds""").pl()
+        map.set_data('test', new_data)
+    else:
+        print('I didnt update')
     return
 
 
