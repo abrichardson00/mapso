@@ -1,6 +1,6 @@
 import marimo as mo
 import numpy as np
-from map.helpers import maplibre_bounds_to_wkt
+from map.helpers import maplibre_bounds_to_wkt, geojson_polygon_to_wkt
 from map.map import Map
 
 
@@ -17,7 +17,14 @@ class MarimoMap(Map):
         
         self.create_maplibre_map()
         self.widget = mo.ui.anywidget(self.m)
-        self.widget.observe(self.handle_update, names=["view_state", "clicked"])
+        self.widget.observe(self.handle_update, names=[
+            "view_state", 
+            "clicked", 
+            "draw_features_created", 
+            "draw_features_updated",
+            "draw_features_deleted", 
+            "draw_features_selected"
+        ])
         return self.widget
     
     def handle_update(self, widget_state):
@@ -25,17 +32,25 @@ class MarimoMap(Map):
         Gets called automatically by the widget via 
         self.widget.observe(self.handle_update, names=['view_state'])
         """
+        # map view bounds ------------------------------------------------------------------------
         if widget_state["type"] == "change" and widget_state["name"] == "view_state":
-            self.new_bounds_wkt = maplibre_bounds_to_wkt(widget_state["new"]["bounds"])
+            self.bounds_wkt = maplibre_bounds_to_wkt(widget_state["new"]["bounds"])
 
+            # TODO: I THINK THIS CAN BE REMOVED?
             self.old_bounds_wkt = ""
             if "old" in widget_state:
                 if len(widget_state["old"]) > 0:
                     self.old_bounds_wkt = maplibre_bounds_to_wkt(widget_state["old"]["bounds"])
 
-            if self.new_bounds_wkt != self.old_bounds_wkt:
-                self.update_data_in_bounds(self.new_bounds_wkt, widget_state['new']['zoom'])
+            self.current_zoom = widget_state['new']['zoom']
 
+            if self.bounds_wkt != self.old_bounds_wkt:
+                self.update_selection_data()
+                for polygon_id in self.drawn_polygons:
+                    self.update_selection_data(polygon_id=polygon_id)
+
+
+        # clicks on the map -----------------------------------------------------------------------
         if widget_state["type"] == "change" and widget_state["name"] == "clicked":
             self.new_click = np.array([widget_state["new"]["lng"], widget_state["new"]["lat"]])
 
@@ -44,8 +59,46 @@ class MarimoMap(Map):
                 if len(widget_state["old"]) > 0:
                     self.old_click = np.array([widget_state["old"]["lng"], widget_state["old"]["lat"]])
 
-            # if not np.isclose(new_click, old_click, atol=0.000000001).all():
-            #     handle_click_update(self, new_click[0], new_click[1])
+        # drawing polygons ------------------------------------------------------------------------
+
+        # TODO: !!!!!!!!!!!!!!!!!!!!! move some of this to functions in map.py for adding/deleting polygons
+
+        if widget_state["type"] == "change" and (widget_state["name"] == "draw_features_created"):
+            print("SDpoSDfposdfjspodjf")
+            print(widget_state)
+            for created in widget_state["new"]:
+                if created["id"] not in self.drawn_polygons:
+                    self.drawn_polygons[created["id"]] = geojson_polygon_to_wkt(created["geometry"])
+                    self.update_selection_data(polygon_id=created["id"])
+
+        if widget_state["type"] == "change" and (widget_state["name"] == "draw_features_updated"):
+            for updated in widget_state["new"]:
+                self.drawn_polygons[updated["id"]] = geojson_polygon_to_wkt(updated["geometry"])
+                self.update_selection_data(polygon_id=updated["id"])
+
+        if widget_state["type"] == "change" and (widget_state["name"] == "draw_features_deleted"):
+            for deleted in widget_state["new"]:
+                if deleted["id"] in self.drawn_polygons:
+                    self.drawn_polygons.pop(deleted["id"])
+                    self.selected_polygon_ids.discard(deleted["id"])
+                    self.not_selected_polygon_ids.discard(deleted["id"])
+                    self.delete_polygon_selection_data(deleted["id"])
+
+        if widget_state["type"] == "change" and (widget_state["name"] == "draw_features_selected"):
+            self.selected_polygon_ids = set()
+            self.not_selected_polygon_ids = set()
+            for selected in widget_state["new"]:
+                self.selected_polygon_ids.add(selected["id"])
+                if selected["id"] not in self.drawn_polygons:
+                    self.drawn_polygons[selected["id"]] = geojson_polygon_to_wkt(selected["geometry"])
+                    self.update_selection_data(polygon_id=selected["id"])
+            for polygon_id in self.drawn_polygons:
+                if polygon_id not in self.selected_polygon_ids:
+                    self.not_selected_polygon_ids.add(polygon_id)
+
+        # if ...
+        # if not np.isclose(new_click, old_click, atol=0.000000001).all():
+        #     handle_click_update(self, new_click[0], new_click[1])
 
     # def check_for_update(self, drawn_items):
     #     # drawn_items = self.widget.get_state()["draw_feature_collection_all"]

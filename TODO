@@ -1,4 +1,6 @@
 
+Add logging level option when creating the map object, which then prints to console which updates are happening to the map
+
 
 automatically generate 'centroid' column to put next to geom. And an 'area' column
 

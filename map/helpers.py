@@ -58,3 +58,17 @@ def unwrap_polygon(polygon):
         prev_lon = lon + offset
         unwrapped.append((lon + offset, lat))
     return type(polygon)(unwrapped)
+
+
+def geojson_polygon_to_wkt(geometry: dict) -> str:
+    if geometry["type"] != "Polygon":
+        raise ValueError("Only Polygon geometries are supported")
+
+    rings = geometry["coordinates"]
+
+    wkt_rings = []
+    for ring in rings:
+        points = ", ".join(f"{x} {y}" for x, y in ring)
+        wkt_rings.append(f"({points})")
+
+    return f"POLYGON ({', '.join(wkt_rings)})"

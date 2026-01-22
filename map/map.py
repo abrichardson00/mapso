@@ -4,6 +4,8 @@ from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
 from maplibre.basemaps import Carto
 from maplibre.controls import FullscreenControl
+from typing import Literal
+from copy import deepcopy
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
 from map.config import FILTER_TYPES_DICT  # LAYER_TYPES_DICT
 from map.layers import LAYERS
@@ -28,29 +30,51 @@ class Map:
         self.layers: dict[str, dict[str, Layer]] = {}  # DYNAMIC, changed by the UI
         self.filters: dict[str, Filter] = {}
 
-        self.selectable_sources = []
+        self.source_polars_schemas: dict[str, dict] = {}
+        # self.selectable_sources = {'polygon' : [], 'bounds' : []}
+        # self.data_in_selection = {'polygon' : {}, 'bounds' : {}}
+        self.bound_selectable_sources = []
         self.data_in_bounds = {}
+        self.polygon_selectable_sources = []
+        self.data_in_drawn_polygons = {}
+        
         # self.get_legend, self.set_legend = mo.state({})
 
         self.prev_filter_string = ""
         self.prev_bounds_string = ""
         self.prev_selection_string = ""
 
-        self.new_bounds_wkt = ""
+        self.bounds_wkt = ""
         self.old_bounds_wkt = ""
         self.new_click = None
         self.old_click = None
+
+        self.drawn_polygons = {}
+        self.old_drawn_polygons = {}
+        self.selected_polygon_ids = set()
+        self.old_selected_polygon_ids = set()
+
+        self.not_selected_polygon_ids = set()
 
         # self.get_prev_drawn_items, self.set_prev_drawn_items = mo.state({})
 
         self.tile_server: DuckDBTileServer = DuckDBTileServer()
 
-    def add_data(self, name: str, df: pl.DataFrame, selectable: bool = False):
+    def add_data(self, name: str, df: pl.DataFrame, selected_by: Literal[None, 'bounds', 'polygon'] = None):
 
         self.tile_server.add_data(name, df)
-
         self.sources[name] = StaticSource(self.tile_server, name)
-        self.selectable_sources.append(name)
+        self.source_polars_schemas[name] = df.schema
+
+        if selected_by is not None: 
+            if selected_by == 'polygon':
+                self.polygon_selectable_sources.append(name)
+                self.data_in_drawn_polygons[name] = {}
+            elif selected_by == 'bounds':
+                self.bound_selectable_sources.append(name)
+                self.data_in_bounds[name] = df.head(0) # TODO: test this <-
+            else: 
+                raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
 
         if name not in self.layers:
             self.layers[name] = {}
@@ -60,6 +84,7 @@ class Map:
 
     def add_dynamic_data(self, name: str):
         self.sources[name] = DynamicSource(name)
+        self.source_polars_schemas[name] = {}
         if name not in self.layers:
             self.layers[name] = {}
         if name not in self.filters:
@@ -83,6 +108,7 @@ class Map:
         
         source: DynamicSource = self.sources[name]
         source.set_data(df)
+        self.source_polars_schemas[name] = df.schema
 
         for layer_name, layer in self.layers[name].items():
 
@@ -212,25 +238,33 @@ class Map:
                 # self.filters[source_name][filter_name].to_maplibre_property()
             )
 
-        self.update_data_in_bounds(source_name=source_name)
+        self.update_selection_data(source_name=source_name, bounds=False)
+        self.update_selection_data(source_name=source_name, bounds=True)
         
     def show(self):
         self.create_maplibre_map()
         return self.m
 
-    def update_data_in_bounds(self, new_bounds_wkt: str = None, zoom: int = None, source_name: str = None):
+    def update_selection_data(self, source_name: str = None, polygon_id: str = None):
 
-        sources_to_update = self.selectable_sources
-        if source_name is not None:
-            if source_name not in self.selectable_sources: 
-                return 
-            sources_to_update = [source_name]
+        if polygon_id is None:
+            sources_to_update = self.bound_selectable_sources
+            if source_name is not None:
+                if source_name not in self.bound_selectable_sources: 
+                    return 
+                sources_to_update = [source_name]
+            
+            intersection_geometry = f"ST_GeomFromText('{self.bounds_wkt}')"
+        else:
+            sources_to_update = self.polygon_selectable_sources
+            if source_name is not None: 
+                if source_name not in self.polygon_selectable_sources:
+                    return 
+                sources_to_update = [source_name]
 
-        if new_bounds_wkt is not None:
-            self.current_bounds = new_bounds_wkt
-        if zoom is not None: 
-            self.current_zoom = zoom
+            intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
 
+        print(f'updating sources: {sources_to_update}')
         for source in sources_to_update:
             table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
 
@@ -242,19 +276,94 @@ class Map:
                 result = con.sql(f"""
                     SELECT 
                         * EXCLUDE (geom, centroid), 
-                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{self.current_bounds}'))) AS geom,
-                        ST_AsText(ST_Intersection(geom, ST_GeomFromText('{self.current_bounds}'))) AS centroid
+                        ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
+                        ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
                     FROM {table_to_fetch} 
-                    WHERE ST_Intersects(geom, ST_GeomFromText('{self.current_bounds}'))
+                    WHERE ST_Intersects(geom, {intersection_geometry})
                     {sql_filter_string}""").pl()
+                
+            if polygon_id is None:
                 self.data_in_bounds[source] = result
+            else: 
+                self.data_in_drawn_polygons[source][polygon_id] = result
+
+    def delete_polygon_selection_data(self, polygon_id: str):
+        print('deleting polygon data')
+        for s in self.polygon_selectable_sources:
+            self.data_in_drawn_polygons[s].pop(polygon_id)
 
     def bounds_have_updated(self):
-        have_updated = self.new_bounds_wkt != self.old_bounds_wkt
-        self.old_bounds_wkt = self.new_bounds_wkt
+        """
+        A one time check, which returns true only if the map bounds have been updated 
+        since this last time this function was called. If returns true, perhaps this 
+        could be used to trigger a set_data() call, updating a DynamicLayer?
+        """
+        have_updated = self.bounds_wkt != self.old_bounds_wkt
+        self.old_bounds_wkt = self.bounds_wkt
         return have_updated
+    
+    def polygons_have_updated(self):
+        """
+        A one time check, which returns true only if the drawn polygons have been updated 
+        since this last time this function was called. If returns true, perhaps this 
+        could be used to trigger a set_data() call, updating a DynamicLayer?
+        """
+        print(self.drawn_polygons)
+        print(self.old_drawn_polygons)
+        have_updated = self.drawn_polygons != self.old_drawn_polygons
+        have_updated = have_updated or (self.selected_polygon_ids != self.old_selected_polygon_ids)
+        self.old_drawn_polygons = deepcopy(self.drawn_polygons)
+        self.old_selected_polygon_ids = deepcopy(self.selected_polygon_ids)
+        return have_updated
+        
+    def get_data_in_polygon(self, source_name: str, polygon_id: str):
+        if source_name not in self.polygon_selectable_sources:
+            raise ValueError(f'{source_name} was not set as a polygon-selectable source.')
+        if polygon_id not in self.data_in_drawn_polygons[source_name]:
+            raise ValueError(f'Missing data for the polygon id: {polygon_id}')
+        return self.data_in_drawn_polygons[source_name][polygon_id]
+    
+    def get_data_in_polygons(self, source_name: str = None, polygon_ids: set[str] = None) -> pl.DataFrame | dict[str, pl.DataFrame] | None:
+
+        if len(self.polygon_selectable_sources) == 0: 
+            raise ValueError(f"To use this function, you need to create at least 1 source via self.add_data(..., select_by='polygon')")
+
+        if polygon_ids is None:
+            polygon_ids = list(self.drawn_polygons.keys())
+            print(polygon_ids)
+            if len(polygon_ids) == 0: 
+                if source_name is not None: 
+                    return pl.DataFrame(schema=self.source_polars_schemas[source_name])
+                else: 
+                    return {s: pl.DataFrame(schema=self.source_polars_schemas[s]) for s in self.polygon_selectable_sources}
+        
+        print(polygon_ids)
+        if source_name is not None: 
+            df = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
+            self.source_polars_schemas[source_name] = df.schema
+            return df
+        else: 
+            selections = {}
+            for source_name in self.polygon_selectable_sources:
+                selections[source_name] = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
+                self.source_polars_schemas[source_name] = selections[source_name].schema
+
+            return selections
+
+    def get_data_in_selected_polygons(self, source_name: str = None):
+        return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids)
+    
+    def get_data_in_not_selected_polygons(self, source_name: str = None):
+        return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids)
+    
+    # def get_data_in_all_polygons(self, source_name: str = None):
+    #     return self.get_data_in_polygons(source_name)
 
     def get_data_in_bounds(self, source_name: str = None):
+
+        if source_name not in self.bound_selectable_sources:
+            raise ValueError(f'{source_name} was not set as a bound-selectable source.')
+        
         if source_name is not None and source_name in self.data_in_bounds: 
             return self.data_in_bounds[source_name]
         else:
