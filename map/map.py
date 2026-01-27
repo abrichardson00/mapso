@@ -56,24 +56,50 @@ class Map:
 
         self.not_selected_polygon_ids = set()
 
-        # self.get_prev_drawn_items, self.set_prev_drawn_items = mo.state({})
+        self.bound_updated_needed = False
+        self.polygon_selection_update_needed = False
 
         self.tile_server: DuckDBTileServer = DuckDBTileServer()
 
-    def add_data(self, name: str, df: pl.DataFrame, selected_by: Literal[None, 'bounds', 'polygon'] = None):
+    def add_data(
+            self, 
+            name: str, 
+            df: pl.DataFrame, 
+            selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None
+    ):
+        """
+        Add a polars dataframe as a 'static' data source that can be queried 
+        and served as vector tiles to the map. 
+        
+        :param name: A name for the data so that layers/filters etc to refer to it
+        :type name: str
+        :param df: The input data, a polars dataframe
+        :type df: pl.DataFrame
+        :param selected_by: Whether to query the dataset from the map using the bounds or drawn polygon selection.
+        :type selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']]
+        """
 
         self.tile_server.add_data(name, df)
         self.sources[name] = StaticSource(self.tile_server, name)
         self.source_polars_schemas[name] = df.schema
 
         if selected_by is not None: 
-            if selected_by == 'polygon':
+
+            if isinstance(selected_by, str):
+                if selected_by == 'polygon': 
+                    selected_by = ['polygon']
+                elif selected_by == 'bounds':
+                    selected_by = ['bounds']
+                else: 
+                    raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
+
+            if 'polygon' in selected_by:
                 self.polygon_selectable_sources.append(name)
                 self.data_in_drawn_polygons[name] = {}
-            elif selected_by == 'bounds':
+            if 'bounds' in selected_by:
                 self.bound_selectable_sources.append(name)
-                self.data_in_bounds[name] = df.head(0) # TODO: test this <-
-            else: 
+                self.data_in_bounds[name] = df.head(0)  # TODO: test this <-
+            if ('bounds' not in selected_by) and ('polygon' not in selected_by): 
                 raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
 
         if name not in self.layers:
@@ -83,6 +109,13 @@ class Map:
             self.filters[name] = {}
 
     def add_dynamic_data(self, name: str):
+        """
+        Create a 'dynamic' data source, who's data can be repeatedly updated via set_data(name, data).
+        If plotting a large dataset, you should create a static data source instead with add_data()
+        
+        :param name: name of the dynamic data source
+        :type name: str
+        """
         self.sources[name] = DynamicSource(name)
         self.source_polars_schemas[name] = {}
         if name not in self.layers:
@@ -94,10 +127,9 @@ class Map:
         """
         Set the data for a dynamic data source
         
-        :param self: Description
-        :param name: Description
+        :param name: name of dynamic data source
         :type name: str
-        :param df: Description
+        :param df: The data to set the 
         :type df: pl.DataFrame
         """
 
@@ -118,10 +150,10 @@ class Map:
                 self.m.set_data(layer_name, source.data_geojson)
 
             for property in layer.properties:
-                self.update_layer_property(name, layer_name, property)
+                self._update_layer_property(name, layer_name, property)
 
     def add_layer(self, source_name, layer_type, layer_name=None):
-
+        
         if layer_name is None or layer_name == "":
             layer_name = f"{source_name}_{layer_type}_layer"
 
@@ -157,7 +189,7 @@ class Map:
         filter = FILTER_TYPES_DICT[filter_type](self.sources[source_name], col, filter_name)
         self.filters[source_name][filter_name] = filter
 
-    def create_maplibre_map(self):
+    def _create_maplibre_map(self):
         """
         Create the Maplibre map widget, and add the sources/layers according to our defined Source 
         and Layer objects that we added to self.sources and self.layers
@@ -191,13 +223,18 @@ class Map:
         # So explicitly set to True here for now
         self.m._rendered = True  
 
-    def update_layer_property(self, source_name, layer_name, property, value=None, by=None):
-        """ 
+    def _update_layer_property(self, source_name, layer_name, property, value=None, by=None):
+        """
         Update the properties of a layer, also updating the maplibre map itself 
         via 'set_paint_property' or 'set_layout_property' to actually change colors etc 
-        """
 
-        # self.m._use_message_queue = True
+        :param self: Description
+        :param source_name: Description
+        :param layer_name: Description
+        :param property: Description
+        :param value: Description
+        :param by: Description
+        """
 
         layer = self.layers[source_name][layer_name]
 
@@ -221,7 +258,19 @@ class Map:
                 layer.properties[property]['to_maplibre_property'](value, by)
             )
 
-    def update_filter_property(self, source_name, filter_name, filter_properties: dict):
+    def _update_filter_property(self, source_name: str, filter_name: str, filter_properties: dict):
+        """
+        This function gets called by UI components to actually update the map when a filter property is 
+        updated. Updates our Filter objects, and reconverts and updates the Maplibre filter properties.
+        
+        :param self: Description
+        :param source_name: An existing source name
+        :type source_name: str
+        :param filter_name: An existing filter name
+        :type filter_name: str
+        :param filter_properties: Dictionary of filter properties recieved from the UI component
+        :type filter_properties: dict
+        """
         self.filters[source_name][filter_name].update_properties(filter_properties)
 
         maplibre_filters = ['all'] 
@@ -231,21 +280,25 @@ class Map:
             )
 
         for layer_name in self.layers[source_name]:
-            # TODO: handle multiple filters per source here too
-            self.m.set_filter(
-                layer_name, 
-                maplibre_filters
-                # self.filters[source_name][filter_name].to_maplibre_property()
-            )
+            self.m.set_filter(layer_name, maplibre_filters)
 
-        self.update_selection_data(source_name=source_name, bounds=False)
-        self.update_selection_data(source_name=source_name, bounds=True)
+        self._update_selection_data(source_name=source_name)
+        for polygon_id in self.drawn_polygons:
+            self._update_selection_data(source_name=source_name, polygon_id=polygon_id)
+
+        self.bound_updated_needed = True 
+        self.polygon_selection_update_needed = True
         
     def show(self):
-        self.create_maplibre_map()
+        """
+        Return the anywidget map for displaying.
+        
+        :param self: Description
+        """
+        self._create_maplibre_map()
         return self.m
 
-    def update_selection_data(self, source_name: str = None, polygon_id: str = None):
+    def _update_selection_data(self, source_name: str = None, polygon_id: str = None):
 
         if polygon_id is None:
             sources_to_update = self.bound_selectable_sources
@@ -264,7 +317,6 @@ class Map:
 
             intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
 
-        print(f'updating sources: {sources_to_update}')
         for source in sources_to_update:
             table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
 
@@ -287,10 +339,17 @@ class Map:
             else: 
                 self.data_in_drawn_polygons[source][polygon_id] = result
 
-    def delete_polygon_selection_data(self, polygon_id: str):
-        print('deleting polygon data')
+    def _delete_polygon_selection_data(self, polygon_id: str):
+
+        self.drawn_polygons.pop(polygon_id)
+        self.selected_polygon_ids.discard(polygon_id)
+        self.not_selected_polygon_ids.discard(polygon_id)
+
         for s in self.polygon_selectable_sources:
             self.data_in_drawn_polygons[s].pop(polygon_id)
+
+    # -----------------------------------------------------
+    # Functions for checking if bounds or drawn polygons have updated
 
     def bounds_have_updated(self):
         """
@@ -298,8 +357,9 @@ class Map:
         since this last time this function was called. If returns true, perhaps this 
         could be used to trigger a set_data() call, updating a DynamicLayer?
         """
-        have_updated = self.bounds_wkt != self.old_bounds_wkt
+        have_updated = (self.bounds_wkt != self.old_bounds_wkt) or self.bound_updated_needed
         self.old_bounds_wkt = self.bounds_wkt
+        self.bound_updated_needed = False
         return have_updated
     
     def polygons_have_updated(self):
@@ -308,13 +368,16 @@ class Map:
         since this last time this function was called. If returns true, perhaps this 
         could be used to trigger a set_data() call, updating a DynamicLayer?
         """
-        print(self.drawn_polygons)
-        print(self.old_drawn_polygons)
         have_updated = self.drawn_polygons != self.old_drawn_polygons
         have_updated = have_updated or (self.selected_polygon_ids != self.old_selected_polygon_ids)
+        have_updated = have_updated or self.polygon_selection_update_needed
         self.old_drawn_polygons = deepcopy(self.drawn_polygons)
         self.old_selected_polygon_ids = deepcopy(self.selected_polygon_ids)
+        self.polygon_selection_update_needed = False
         return have_updated
+    
+    # ---------------------------------------------------------------
+    # Functions for selecting data from the mapo
         
     def get_data_in_polygon(self, source_name: str, polygon_id: str):
         if source_name not in self.polygon_selectable_sources:
@@ -323,21 +386,20 @@ class Map:
             raise ValueError(f'Missing data for the polygon id: {polygon_id}')
         return self.data_in_drawn_polygons[source_name][polygon_id]
     
-    def get_data_in_polygons(self, source_name: str = None, polygon_ids: set[str] = None) -> pl.DataFrame | dict[str, pl.DataFrame] | None:
+    def get_data_in_polygons(self, source_name: str = None, polygon_ids: list[str] | set[str] = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
 
         if len(self.polygon_selectable_sources) == 0: 
             raise ValueError(f"To use this function, you need to create at least 1 source via self.add_data(..., select_by='polygon')")
 
         if polygon_ids is None:
             polygon_ids = list(self.drawn_polygons.keys())
-            print(polygon_ids)
-            if len(polygon_ids) == 0: 
-                if source_name is not None: 
-                    return pl.DataFrame(schema=self.source_polars_schemas[source_name])
-                else: 
-                    return {s: pl.DataFrame(schema=self.source_polars_schemas[s]) for s in self.polygon_selectable_sources}
+
+        if len(polygon_ids) == 0: 
+            if source_name is not None: 
+                return pl.DataFrame(schema=self.source_polars_schemas[source_name])
+            else: 
+                return {s: pl.DataFrame(schema=self.source_polars_schemas[s]) for s in self.polygon_selectable_sources}
         
-        print(polygon_ids)
         if source_name is not None: 
             df = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
             self.source_polars_schemas[source_name] = df.schema
@@ -347,19 +409,15 @@ class Map:
             for source_name in self.polygon_selectable_sources:
                 selections[source_name] = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
                 self.source_polars_schemas[source_name] = selections[source_name].schema
-
             return selections
 
-    def get_data_in_selected_polygons(self, source_name: str = None):
+    def get_data_in_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
         return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids)
     
-    def get_data_in_not_selected_polygons(self, source_name: str = None):
+    def get_data_in_not_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
         return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids)
-    
-    # def get_data_in_all_polygons(self, source_name: str = None):
-    #     return self.get_data_in_polygons(source_name)
 
-    def get_data_in_bounds(self, source_name: str = None):
+    def get_data_in_bounds(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
 
         if source_name not in self.bound_selectable_sources:
             raise ValueError(f'{source_name} was not set as a bound-selectable source.')

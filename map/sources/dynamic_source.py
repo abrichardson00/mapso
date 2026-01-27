@@ -46,6 +46,15 @@ class DynamicSource(Source):
 
     def set_data(self, df: pl.DataFrame | pd.DataFrame):
 
+        if 'geom' not in df.columns: 
+            raise ValueError('Input dataframe must have a geom column')
+
+        if len(df) == 0: 
+            df = pl.DataFrame({'geom' : ['POLYGON EMPTY']})
+        elif (len(df) == 1) and (df['geom'][0] is None):
+            df = pl.DataFrame(df)
+            df = df.with_columns([pl.lit('POLYGON EMPTY').alias('geom')])
+
         df = preprocess_df(df)
 
         con: DuckDBPyConnection = duckdb.connect()

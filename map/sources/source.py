@@ -120,7 +120,7 @@ class Source(ABC):
                                         )
                                                                                                                     
                                         SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
-                                    """
+                                        """
                                     ).pl()
 
                                 self.columns[col]["normalize_mapping"] = lambda x: (x - min_value) / (

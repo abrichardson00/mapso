@@ -36,13 +36,16 @@ def _(MarimoMap, pl):
     # map.add_layer('population', 'circle')
     # map.add_filter('population', 'longitude')
     # map.add_filter('population', 'latitude')
-    map.add_data('countries', pl.read_csv('test_data/countries.csv'), selected_by='polygon')
+    map.add_data('countries', pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
     map.add_dynamic_data('test')
+    map.add_dynamic_data('test2')
     # map.set_data('countries', pl.read_csv('test_data/countries.csv').head(100))
     map.add_layer('countries', 'text')
     map.add_layer('test', 'circle')
+    map.add_layer('test2', 'circle')
 
     map.add_filter('countries', 'latitude')
+    map.add_filter('countries', 'longitude')
     #map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
     # map.add_layer('pipelines', 'line')
@@ -121,33 +124,33 @@ def _(duckdb, map, update_watcher):
     update_watcher
     if map.polygons_have_updated():
         print('I did update')
-        data_in_bounds = map.get_data_in_polygons('countries')
-        if data_in_bounds is not None:
-            with duckdb.connect() as con2:
-                new_data = con2.sql(f"""
-                INSTALL spatial; LOAD spatial; 
-                SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
-                --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_bounds""").pl()
-            map.set_data('test', new_data)
+        data_in_polygons = map.get_data_in_selected_polygons('countries')
+        # if data_in_bounds is not None:
+        with duckdb.connect() as con2:
+            new_data_polygon = con2.sql(f"""
+            INSTALL spatial; LOAD spatial; 
+            SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_polygons
+            --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_polygons""").pl()
+        map.set_data('test', new_data_polygon)
     else:
         print('I didnt update')
     return
 
 
 @app.cell
-def _():
-    #update_watcher
-    #if map.bounds_have_updated():
-    #    print('I did update')
-    #    data_in_bounds = map.get_data_in_bounds('countries')
-    #    with duckdb.connect() as con2:
-    #        new_data = con2.sql(f"""
-    #        INSTALL spatial; LOAD spatial; 
-    #        SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
-    #        --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_bounds""").pl()
-    #    map.set_data('test', new_data)
-    #else:
-    #    print('I didnt update')
+def _(duckdb, map, update_watcher):
+    update_watcher
+    if map.bounds_have_updated():
+        print('I did update')
+        data_in_bounds = map.get_data_in_bounds('countries')
+        with duckdb.connect() as con3:
+            new_data_bounds = con3.sql(f"""
+            INSTALL spatial; LOAD spatial; 
+            SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
+            --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_bounds""").pl()
+        map.set_data('test2', new_data_bounds)
+    else:
+        print('I didnt update')
     return
 
 

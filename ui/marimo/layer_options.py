@@ -63,26 +63,26 @@ def handle_layer_options_change(map: Map, value_dict):
                 selected_colormap != layer.properties["color"]["value"]
                 or layer_options["color_by_col"] != layer.properties["color"]["by"]
             ):
-                map.update_layer_property(
+                map._update_layer_property(
                     source_name, layer_name, "color", selected_colormap, layer_options["color_by_col"]
                 )
 
             if layer_options["opacity"] != layer.properties["opacity"]["value"]:
                 # set_opacity(map, source, layer, layer_options['opacity'])
-                map.update_layer_property(source_name, layer_name, "opacity", layer_options["opacity"])
+                map._update_layer_property(source_name, layer_name, "opacity", layer_options["opacity"])
 
             # all of these aren't necessarily in the layer_option - depends on the layer type
             if "radius" in layer_options:
                 if layer_options["radius"] != layer.properties["radius"]["value"]:
                     # set_radius(map, source, layer, layer_options['radius'], layer_config['radius_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "radius", layer_options["radius"], layer.properties["radius"]["by"]
                     )
 
             if "radius_by_col" in layer_options:
                 if layer_options["radius_by_col"] != layer.properties["radius"]["by"]:
                     # set_radius(map, source, layer, layer_config['radius'], layer_options['radius_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name,
                         layer_name,
                         "radius",
@@ -93,14 +93,14 @@ def handle_layer_options_change(map: Map, value_dict):
             if "weight" in layer_options:
                 if layer_options["weight"] != layer.properties["weight"]["value"]:
                     # set_heatmap_weight(map, source, layer, layer_options['weight'], layer_config['weight_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "weight", layer_options["weight"], layer.properties["weight"]["by"]
                     )
 
             if "weight_by_col" in layer_options:
                 if layer_options["weight_by_col"] != layer.properties["weight"]["by"]:
                     # set_heatmap_weight(map, source, layer, layer_config['weight'], layer_options['weight_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name,
                         layer_name,
                         "weight",
@@ -111,14 +111,14 @@ def handle_layer_options_change(map: Map, value_dict):
             if "width" in layer_options:
                 if layer_options["width"] != layer.properties["width"]["value"]:
                     # set_line_width(map, source, layer, layer_options['width'], layer_config['width_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "width", layer_options["width"], layer.properties["width"]["by"]
                     )
 
             if "width_by_col" in layer_options:
                 if layer_options["width_by_col"] != layer.properties["width"]["by"]:
                     # set_line_width(map, source, layer, layer_config['width'], layer_options['width_by_col'])
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name,
                         layer_name,
                         "width",
@@ -134,25 +134,25 @@ def handle_layer_options_change(map: Map, value_dict):
 
             if "field" in layer_options:
                 if layer_options["field"] != layer.properties["field"]["by"]:
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "field", layer.properties["field"]["value"], layer_options["field"]
                     )
 
             if "size" in layer_options:
                 if layer_options["size"] != layer.properties["size"]["value"]:
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "size", layer_options["size"], layer.properties["size"]["by"]
                     )
 
             if "size_by_col" in layer_options:
                 if layer_options["size_by_col"] != layer.properties["size"]["by"]:
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name, layer_name, "size", layer.properties["size"]["value"], layer_options["size_by_col"]
                     )
 
             if "max_width" in layer_options:
                 if layer_options["max_width"] != layer.properties["max-width"]["value"]:
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name,
                         layer_name,
                         "max-width",
@@ -162,7 +162,7 @@ def handle_layer_options_change(map: Map, value_dict):
 
             if "max_width_by_col" in layer_options:
                 if layer_options["max_width_by_col"] != layer.properties["max-width"]["by"]:
-                    map.update_layer_property(
+                    map._update_layer_property(
                         source_name,
                         layer_name,
                         "max-width",
@@ -220,4 +220,4 @@ def layer_options(map: Map):
         {key: mo.ui.dictionary(layer_options_dict[key], label=key) for key in layer_options_dict},
         label="Layers",
         on_change=lambda value: handle_layer_options_change(map, value),
-    )  # [layer_options_dict[key] for key in layer_options_dict])
+    )

@@ -25,8 +25,7 @@ def handle_filter_option_changes(map: Map, value_dict):
                 range_upper = new_filter_options["range_selector"][filter.column].max()
 
             if (range_lower != filter.range_lower) or (range_upper != filter.range_upper):
-                map.update_filter_property(source_name, filter_name, {'range_lower' : range_lower, 'range_upper' : range_upper})
-                # set_range_filter(map_widget, source_name, filter_name, range_lower, range_upper)
+                map._update_filter_property(source_name, filter_name, {'range_lower' : range_lower, 'range_upper' : range_upper})
 
 
 def filter_options(map: Map):
@@ -54,11 +53,10 @@ def range_selector(source: Source, filter: RangeFilter):
     col = filter.column
     if source.columns[col]["data_type"] in DUCKDB_TIMESTAMP_TYPES:
         is_timestamp = True
-    elif  source.columns[col]["data_type"] in DUCKDB_NUMERIC_TYPES:
+    elif source.columns[col]["data_type"] in DUCKDB_NUMERIC_TYPES:
         is_timestamp = False
     else:
         raise ValueError("Trying to add a range filter on a non numeric / timestamp value...")
-    
     
     histogram = source.columns[col]["histogram"]
     
