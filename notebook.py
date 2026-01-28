@@ -7,12 +7,12 @@ app = marimo.App(width="medium", css_file="", sql_output="polars")
 @app.cell
 def _():
     import marimo as mo
-    from ui.marimo.marimo_map import MarimoMap
-    from map.map import Map
+    from ui.marimo import Map
+    # from map.map import Map
     import polars as pl
     import numpy as np
     import duckdb
-    return MarimoMap, duckdb, mo, pl
+    return Map, duckdb, mo, pl
 
 
 @app.cell
@@ -26,8 +26,8 @@ def _():
 
 
 @app.cell
-def _(MarimoMap, pl):
-    map = MarimoMap()
+def _(Map, pl):
+    map = Map()
 
     #map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
     # map.add_data('fields', fields)
@@ -98,6 +98,12 @@ def _(map):
 @app.cell
 def _(map):
     map.drawn_polygons
+    return
+
+
+@app.cell
+def _(map):
+    map.get_data_in_bounds('countries')
     return
 
 

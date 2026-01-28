@@ -215,7 +215,6 @@ class DuckDBTileServer:
 
         with self.connect() as con:
 
-            print("Creating DuckDB table...")
             con.execute(
                 f"""
                 CREATE TABLE {name} AS (
@@ -267,38 +266,17 @@ class DuckDBTileServer:
                         optional_time_col_group_by_suffix += f", {col}"
                     else:
                         non_geom_col_agg_query += f"MODE({col}) AS {col}, "
-            # non_geom_col_agg_query = non_geom_col_agg_query.removesuffix("")
-
-            print(f"generating simplified tables for zooms: {self.zooms_to_simplify}")
 
             for i in reversed(range(len(self.zooms_to_simplify))):
 
                 zoom = self.zooms_to_simplify[i]
-                print(f"zoom {zoom}")
+
                 if (i + 1) < len(self.zooms_to_simplify):
                     table_to_simplify = f"zooms.{name}_{self.zooms_to_simplify[i + 1]}"
                 else:
                     table_to_simplify = name
 
-                # ranks_to_keep = max(df.height // 10, ((zoom) / MAX_ZOOM_SIMPLIFIED) * df.height)
-
-                tolerance = 0.5 / (2 ** (zoom))  # // 2))
-
-                # con.execute(
-                #     f"""
-                #     CREATE TABLE zooms.{name}_{zoom} AS (
-                #         WITH simplified_geom AS (
-                #             SELECT * EXCLUDE geom, ST_Simplify(geom, {tolerance}) AS geom FROM {name}
-                #         )
-                #
-                #         SELECT * FROM simplified_geom
-                #         WHERE NOT ST_IsEmpty(geom)
-                #         --AND (geom IS NOT NULL)
-                #         AND bbox_rank <= {ranks_to_keep} --(bounding_box_area > (0.05 / {max(4, min(zoom, MAX_ZOOM_SIMPLIFIED))}))
-                #
-                #
-                # );"""
-                # )
+                tolerance = 0.5 / (2 ** (zoom)) 
 
                 agg_bin_length = 2 / (2 ** max(0, zoom - 1))
 

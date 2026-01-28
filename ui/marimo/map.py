@@ -1,10 +1,10 @@
 import marimo as mo
 import numpy as np
 from map.helpers import maplibre_bounds_to_wkt, geojson_polygon_to_wkt
-from map.map import Map
+from map import Map as MapBase
 
 
-class MarimoMap(Map):
+class Map(MapBase):
     """
     A map widget for Marimo notebooks.
     """

@@ -3,8 +3,8 @@ import polars as pl
 from map.config import COLORMAPS
 from map.helpers import render_cmap_png
 from map.layers import Layer, HeatmapLayer, LineLayer, CircleLayer, TextLayer
-from map.sources.source import Source
-from map.map import Map
+from map.sources import Source
+from ui.marimo.map import Map
 
 
 def color_dropdown():
@@ -171,7 +171,7 @@ def handle_layer_options_change(map: Map, value_dict):
                     )
 
 
-def layer_options(map: Map):
+def layer_options(map: Map) -> mo.ui.dictionary:
     print("layer_options getting created!")
     layer_options_dict = {}
 

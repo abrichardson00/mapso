@@ -35,6 +35,9 @@ def to_geojson_dict(data: pd.DataFrame, geom_col: str = 'geom'):
 
 
 class DynamicSource(Source):
+    """
+    A map data source whose data can be updated via its set_data() method
+    """
 
     def __init__(self, name: str):
         super().__init__(name)

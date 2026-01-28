@@ -1,5 +1,3 @@
-from abc import ABC
-from map.sources.source import Source
 from map.filters.filter import Filter
 
 

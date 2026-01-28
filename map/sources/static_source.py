@@ -4,6 +4,9 @@ from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
 
 
 class StaticSource(Source):
+    """
+    A map data source that connects to a DuckDB table being served as vector tiles
+    """
 
     def __init__(self, tile_server: DuckDBTileServer, name: str):
         super().__init__(name)

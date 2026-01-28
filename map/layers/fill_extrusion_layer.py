@@ -1,5 +1,5 @@
 from maplibre import LayerType
-from map.sources.source import Source
+from map.sources import Source
 from map.layers.fill_layer import FillLayer
 
 

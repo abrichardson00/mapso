@@ -7,6 +7,9 @@ from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSS
 
 
 class Source(ABC):
+    """
+    Base class for a data source on the map
+    """
 
     def __init__(self, name: str):
         self.name = name 
@@ -17,6 +20,17 @@ class Source(ABC):
         self.geometry_types = {}  # will be populated by child class __init__ methods
 
     def run_scan(self, tile_server: DuckDBTileServer = None, name: str = None, df: pl.DataFrame | pd.DataFrame = None):
+        """
+        Scan a source table - either a table added to a DuckDBTileServer if 'tile_server' and table 'name' are provided, 
+        or scan a dataframe if 'df' provided.
+        
+        :param tile_server: the maps internal tile server (optional)
+        :type tile_server: DuckDBTileServer
+        :param name: table name in the tile server to scan (optional)
+        :type name: str
+        :param df: A dataframe to scan instead of tile server table (optional)
+        :type df: pl.DataFrame | pd.DataFrame
+        """
         
         if tile_server is None:
             if df is None:

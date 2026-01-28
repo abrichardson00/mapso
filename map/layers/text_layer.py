@@ -1,6 +1,6 @@
 import numpy as np
 from maplibre import LayerType
-from map.sources.source import Source
+from map.sources import Source
 from map.layers.layer import Layer
 
 

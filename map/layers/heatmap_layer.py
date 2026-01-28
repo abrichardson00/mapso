@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from maplibre import LayerType
-from map.sources.source import Source
+from map.sources import Source
 from map.layers.point_layer import PointLayer
 
 
@@ -16,7 +16,7 @@ class HeatmapLayer(PointLayer):
 
         self.properties['color']['to_maplibre_property'] = self.make_maplibre_color_property
         
-        self.properties['weight'] =  {
+        self.properties['weight'] = {
             'value' : 4,
             'by' : None,
             'to_maplibre_property' : self.make_heatmap_weight_property  # (colormap, color_by_col)

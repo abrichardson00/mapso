@@ -7,13 +7,10 @@ from maplibre.controls import FullscreenControl
 from typing import Literal
 from copy import deepcopy
 from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
-from map.config import FILTER_TYPES_DICT  # LAYER_TYPES_DICT
 from map.layers import LAYERS
-from map.sources.source import Source
-from map.sources.static_source import StaticSource
-from map.sources.dynamic_source import DynamicSource
+from map.sources import Source, StaticSource, DynamicSource
 from map.layers.layer import Layer
-from map.filters.filter import Filter
+from map.filters import Filter, FILTER_TYPES_DICT
 
 MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
 
@@ -31,15 +28,11 @@ class Map:
         self.filters: dict[str, Filter] = {}
 
         self.source_polars_schemas: dict[str, dict] = {}
-        # self.selectable_sources = {'polygon' : [], 'bounds' : []}
-        # self.data_in_selection = {'polygon' : {}, 'bounds' : {}}
         self.bound_selectable_sources = []
         self.data_in_bounds = {}
         self.polygon_selectable_sources = []
         self.data_in_drawn_polygons = {}
         
-        # self.get_legend, self.set_legend = mo.state({})
-
         self.prev_filter_string = ""
         self.prev_bounds_string = ""
         self.prev_selection_string = ""
@@ -53,7 +46,6 @@ class Map:
         self.old_drawn_polygons = {}
         self.selected_polygon_ids = set()
         self.old_selected_polygon_ids = set()
-
         self.not_selected_polygon_ids = set()
 
         self.bound_updated_needed = False
@@ -152,8 +144,23 @@ class Map:
             for property in layer.properties:
                 self._update_layer_property(name, layer_name, property)
 
-    def add_layer(self, source_name, layer_type, layer_name=None):
+    def add_layer(self, source_name: str, layer_type: str, layer_name: str = None):
+        """
+        Add a layer for a given data source on the map. Possible values for layer_type: 
+        - 'fill'
+        - 'fill extrusion'
+        - 'line'
+        - 'circle'
+        - 'heatmap'
+        - 'text'
         
+        :param source_name: The source to use for the layer
+        :type source_name: str
+        :param layer_type: Which layer type to use
+        :type layer_type: str
+        :param layer_name: identifier for the layer ('_n' suffix will be added if not unique)
+        :type layer_name: str
+        """
         if layer_name is None or layer_name == "":
             layer_name = f"{source_name}_{layer_type}_layer"
 
@@ -168,14 +175,30 @@ class Map:
 
         self.layers[source_name][layer_name] = layer
 
-    def add_filter(self, source_name, col, filter_name=None, filter_type=None, filter_config=None):
+    def add_filter(self, source_name: str, col: str, filter_name: str = None, filter_type: str = None):
+        """
+        Add a filter to one of the static data sources. All layers using this source should be affected
+        by this filter.
         
+        :param source_name: The source which the filter filters. Cannot be a dynamic data source
+        :type source_name: str
+        :param col: Which column of the source is used for filtering
+        :type col: str
+        :param filter_name: An itentifier for the filter ('_n' suffix will be added if not unique)
+        :type filter_name: str
+        :param filter_type: What sort of filter. E.g. 'range'
+        :type filter_type: str
+        """
+
         if filter_type is None: 
             if 'default_filter_type' in self.sources[source_name].columns[col]:
                 filter_type = self.sources[source_name].columns[col]['default_filter_type']
             else: 
                 raise ValueError(f"No filter type provided, and no default_filter_type inferred for {source_name}")
 
+        if isinstance(self.sources[source_name], DynamicSource): 
+            raise ValueError("Tried to add a filter to a dynamic data source. This isn't supported")
+        
         if filter_name is None or filter_name == "":
             filter_name = f"{source_name}_{filter_type}_filter"
 
@@ -220,7 +243,7 @@ class Map:
                 )
         
         # NOTE: Potential bug in py-maplibre, never gets set to True even after rendering
-        # So explicitly set to True here for now
+        # So explicitly set to True here for now, seems to solve problems...
         self.m._rendered = True  
 
     def _update_layer_property(self, source_name, layer_name, property, value=None, by=None):
@@ -263,7 +286,6 @@ class Map:
         This function gets called by UI components to actually update the map when a filter property is 
         updated. Updates our Filter objects, and reconverts and updates the Maplibre filter properties.
         
-        :param self: Description
         :param source_name: An existing source name
         :type source_name: str
         :param filter_name: An existing filter name
@@ -289,7 +311,7 @@ class Map:
         self.bound_updated_needed = True 
         self.polygon_selection_update_needed = True
         
-    def show(self):
+    def show(self) -> MaplibreMap:
         """
         Return the anywidget map for displaying.
         
@@ -299,7 +321,27 @@ class Map:
         return self.m
 
     def _update_selection_data(self, source_name: str = None, polygon_id: str = None):
+        """
+        Should be called by anything that could change what data on the map currently intersects the
+        visible bounds and/or the drawn polygons. I.e. filter changes might filter the contents of 
+        the selections, and we'd want that reflected when we fetch selection data. Likewise anytime the
+        polygons or the map itself moves, this gets called. 
+        
+        When polygon_id = None is provided, bound selections are updated. Otherwise update selections for 
+        specific polygons.
 
+        This is only gets called internally - it just queries the data when the update happens and updates 
+        dictionaries storing the most up-to-date selections. The 'get_data...' functions are just accessing 
+        these dictionary entries. 
+
+        NOTE: polygon-selected data is also bound-selected. 
+        TODO: try polygon select outside of visible bounds
+        
+        :param source_name: Description
+        :type source_name: str
+        :param polygon_id: Description
+        :type polygon_id: str
+        """
         if polygon_id is None:
             sources_to_update = self.bound_selectable_sources
             if source_name is not None:
@@ -340,7 +382,10 @@ class Map:
                 self.data_in_drawn_polygons[source][polygon_id] = result
 
     def _delete_polygon_selection_data(self, polygon_id: str):
-
+        """
+        Delete a drawn polygon from the drawn_polygons dictionary, clear or selection data, and 
+        remove from the 'selected' or 'not selected' lists
+        """
         self.drawn_polygons.pop(polygon_id)
         self.selected_polygon_ids.discard(polygon_id)
         self.not_selected_polygon_ids.discard(polygon_id)
@@ -379,7 +424,19 @@ class Map:
     # ---------------------------------------------------------------
     # Functions for selecting data from the mapo
         
-    def get_data_in_polygon(self, source_name: str, polygon_id: str):
+    def get_data_in_polygon(self, source_name: str, polygon_id: str) -> pl.DataFrame:
+        """
+        Return the data that intersects a specific drawn polygon on the map. Only returns data for 
+        sources created by add_data() with 'polygons' in the 'selected_by' argument. Returns 
+        a polars dataframe.
+        
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :param polygon_id: The id of the drawn polygon (see self.drawn_polygons).
+        :type polygon_id: str
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
         if source_name not in self.polygon_selectable_sources:
             raise ValueError(f'{source_name} was not set as a polygon-selectable source.')
         if polygon_id not in self.data_in_drawn_polygons[source_name]:
@@ -387,6 +444,18 @@ class Map:
         return self.data_in_drawn_polygons[source_name][polygon_id]
     
     def get_data_in_polygons(self, source_name: str = None, polygon_ids: list[str] | set[str] = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+        """
+        Return the data that intersects ANY drawn polygons on the map. Only returns data for 
+        sources created by add_data() with 'polygons' in the 'selected_by' argument. Returns 
+        a polars dataframe (or dictionary of dataframes if source_name not specified)
+        
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :param polygon_ids: Optional subset of polygons to consider, if you know the polygon ids (see self.drawn_polygons).
+        :type polygon_ids: list[str] | set[str]
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
 
         if len(self.polygon_selectable_sources) == 0: 
             raise ValueError(f"To use this function, you need to create at least 1 source via self.add_data(..., select_by='polygon')")
@@ -412,12 +481,43 @@ class Map:
             return selections
 
     def get_data_in_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+        """
+        Return the data that intersects the SELECTED drawn polygons on the map. Only returns 
+        data for sources created by add_data() with 'polygons' in the 'selected_by' argument. 
+        Returns a polars dataframe (or dictionary of dataframes if source_name not specified)
+        
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
         return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids)
     
     def get_data_in_not_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+        """
+        Return the data that intersects the NOT-SELECTED drawn polygons on the map. Only returns 
+        data for sources created by add_data() with 'polygons' in the 'selected_by' argument. 
+        Returns a polars dataframe (or dictionary of dataframes if source_name not specified)
+        
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
         return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids)
 
     def get_data_in_bounds(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+        """
+        Return the data that is visible in the map - i.e. query the data who's geometries interesect 
+        the current map bounds. Only returns data for sources created by add_data() with 'polygons' 
+        in the 'selected_by' argument. Returns a polars dataframe (or dictionary of dataframes if 
+        source_name not specified)
+
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
 
         if source_name not in self.bound_selectable_sources:
             raise ValueError(f'{source_name} was not set as a bound-selectable source.')

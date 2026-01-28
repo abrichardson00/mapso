@@ -3,14 +3,8 @@ import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from abc import ABC
 from maplibre.layer import Layer as MaplibreLayer
-from map.sources.source import Source
-from map.sources.static_source import StaticSource
-from config import (
-    DUCKDB_NUMERIC_TYPES,
-    DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER,
-    DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID,
-    LAYERS_SUPPORTING_COLOR_BY,
-)
+from map.sources import Source, StaticSource
+from config import DUCKDB_NUMERIC_TYPES
 from map.config import COLORMAPS
 
 

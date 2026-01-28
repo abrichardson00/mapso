@@ -1,5 +1,5 @@
 import numpy as np
-from map.sources.source import Source
+from map.sources import Source
 from map.layers.layer import Layer
 from abc import ABC
 
