@@ -1,7 +1,7 @@
 import pandas as pd
 import polars as pl
 import duckdb
-from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
+from tile_server import DuckDBTileServer
 from abc import ABC
 from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 

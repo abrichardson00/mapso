@@ -1,6 +1,6 @@
 from maplibre.sources import VectorTileSource
 from map.sources.source import Source
-from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
+from tile_server import DuckDBTileServer
 
 
 class StaticSource(Source):

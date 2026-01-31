@@ -1,0 +1,64 @@
+site_name: map_package
+site_description: Documentation for Your Package
+site_url: https://your-org.github.io/your-repo/
+
+theme:
+  name: material
+  language: en
+  font:
+    text: Roboto              # Body text
+    code: Roboto Mono         # Code blocks
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.expand
+    - toc.integrate
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - navigation.tabs
+    # - navigation.tabs.sticky 
+
+  palette:
+    - scheme: default
+  #     primary: custom
+  #     accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+  #     primary: custom
+  #     accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+- admonition
+- pymdownx.details
+- pymdownx.superfences
+- pymdownx.highlight
+- pymdownx.inlinehilite
+- pymdownx.snippets
+- pymdownx.tabbed:
+    alternate_style: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: sphinx
+            show_source: true
+            show_root_heading: true
+            show_signature_annotations: true
+          
+# nav:
+#   - Home: index.md
+#   - Reference: reference.md

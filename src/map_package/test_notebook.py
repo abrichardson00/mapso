@@ -7,12 +7,12 @@ app = marimo.App(width="medium", css_file="", sql_output="polars")
 @app.cell
 def _():
     import marimo as mo
-    from ui.marimo import Map
+    from ui.marimo import Map, layer_options, filter_options
     # from map.map import Map
     import polars as pl
     import numpy as np
     import duckdb
-    return Map, duckdb, mo, pl
+    return Map, duckdb, filter_options, layer_options, mo, pl
 
 
 @app.cell
@@ -85,10 +85,7 @@ def _(filter_menu, layer_menu, mo, widget):
 
 
 @app.cell
-def _(map):
-    from ui.marimo.layer_options import layer_options
-    from ui.marimo.filter_options import filter_options
-
+def _(filter_options, layer_options, map):
     widget = map.show()
     layer_menu = layer_options(map)
     filter_menu = filter_options(map)

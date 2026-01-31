@@ -6,7 +6,7 @@ from maplibre.basemaps import Carto
 from maplibre.controls import FullscreenControl
 from typing import Literal
 from copy import deepcopy
-from duckdb_tile_server.duckdb_tile_server import DuckDBTileServer
+from tile_server.duckdb_tile_server import DuckDBTileServer
 from map.layers import LAYERS
 from map.sources import Source, StaticSource, DynamicSource
 from map.layers.layer import Layer
@@ -22,36 +22,36 @@ class Map:
 
     def __init__(self):
 
-        self.widget = None
-        self.sources: dict[str, Source] = {}  # STATIC, generated when data uploaded
-        self.layers: dict[str, dict[str, Layer]] = {}  # DYNAMIC, changed by the UI
+        # source information
+        self.sources: dict[str, Source] = {}  
+        self.bound_selectable_sources = []
+        self.polygon_selectable_sources = []
+        self.source_polars_schemas: dict[str, dict] = {}
+
+        # layers/filters changed by the UI
+        self.layers: dict[str, dict[str, Layer]] = {}  
         self.filters: dict[str, Filter] = {}
 
-        self.source_polars_schemas: dict[str, dict] = {}
-        self.bound_selectable_sources = []
+        # dataframes per source are kept up to date in these dictionaries
         self.data_in_bounds = {}
-        self.polygon_selectable_sources = []
         self.data_in_drawn_polygons = {}
-        
-        self.prev_filter_string = ""
-        self.prev_bounds_string = ""
-        self.prev_selection_string = ""
 
+        # keeping track of map bounds / drawn selections and whether they have updated
+        # -> see self.bounds_have_updated() and self.polygons_have_updated()
         self.bounds_wkt = ""
         self.old_bounds_wkt = ""
         self.new_click = None
         self.old_click = None
-
         self.drawn_polygons = {}
         self.old_drawn_polygons = {}
         self.selected_polygon_ids = set()
         self.old_selected_polygon_ids = set()
         self.not_selected_polygon_ids = set()
-
-        self.bound_updated_needed = False
+        self.bound_updated_needed = False  # <- use these 2 if a filter updates, then need to re-update selections
         self.polygon_selection_update_needed = False
 
         self.tile_server: DuckDBTileServer = DuckDBTileServer()
+        self.widget = None
 
     def add_data(
             self, 
