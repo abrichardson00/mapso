@@ -74,6 +74,7 @@ class DynamicSource(Source):
             -- maybe need to filter for not empty geom???????????????
         """).to_df()
 
+        print(f"Running run_scan")
         self.run_scan(df=self.data)
 
         df_for_json = preprocess_for_json(self.data)  # TODO: try removing this

@@ -149,11 +149,17 @@ def _(duckdb, map, update_watcher):
         with duckdb.connect() as con3:
             new_data_bounds = con3.sql(f"""
             INSTALL spatial; LOAD spatial; 
-            SELECT 'test' AS test, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
+            SELECT 'test' AS test, 2 AS yo, ST_AsText(ST_Centroid(ST_Collect(ARRAY_AGG(ST_GeomFromText(geom))))) AS geom FROM data_in_bounds
             --SELECT 'test' AS test, Country, ST_AsText(ST_Translate(ST_GeomFromText(geom), 0, 5)) AS geom FROM data_in_bounds""").pl()
         map.set_data('test2', new_data_bounds)
     else:
         print('I didnt update')
+    return
+
+
+@app.cell
+def _(map):
+    map.sources['test'].columns
     return
 
 

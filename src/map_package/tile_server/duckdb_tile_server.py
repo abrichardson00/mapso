@@ -9,7 +9,7 @@ import threading
 import nest_asyncio
 import polars as pl
 import asyncio
-
+from tile_server.utils import preprocess_df, fetch_mvt_as_geojson, temp_dump_geojson, delete_temp_geojson
 from config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 
 MVT_EXTENT = 4096
@@ -17,35 +17,6 @@ WEB_MERCATOR_EXTENT = 20037508.342789244
 MAX_ZOOM_SIMPLIFIED = 12  # from this zoom onwards we just show the full resolution data
 MIN_ZOOM_SIMPLIFIED = 2
 ZOOM_SIMPLIFICATION_STEP = 2  # from zoom MAX_ZOOM_SIMPLIFIED -> generate incremental simplifications in steps
-
-
-def preprocess_df(df: pl.DataFrame):
-    """
-    TODO: make this more complete
-    """
-
-    c = df.columns
-    if "geom" in c:
-        return df
-
-    lat_col = None
-    lon_col = None
-    if "latitude" in c and "longitude" in c:
-        lat_col = "latitude"
-        lon_col = "longitude"
-    elif "lat" in c and "lon" in c:
-        lat_col = "lat"
-        lon_col = "lon"
-    elif "lat" in c and "lng" in c:
-        lat_col = "lat"
-        lon_col = "lng"
-
-    if lat_col is not None and lon_col is not None:
-        with duckdb.connect() as con:
-            con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
-            return con.sql(f"""SELECT *, ST_AsText(ST_Point({lon_col}, {lat_col})) AS geom FROM df""").pl()
-
-    raise ValueError("No valid geometry detected")
 
 
 class DuckDBTileServer:
@@ -60,6 +31,8 @@ class DuckDBTileServer:
                 MIN_ZOOM_SIMPLIFIED // ZOOM_SIMPLIFICATION_STEP, (MAX_ZOOM_SIMPLIFIED // ZOOM_SIMPLIFICATION_STEP) + 1
             )
         ]
+
+        self.vector_tile_sources = {}  # <- config for where an actual vector tile url used for the input data
 
         nest_asyncio.apply()
 
@@ -200,6 +173,10 @@ class DuckDBTileServer:
         @self.app.get("/tiles/centroids/{name}/{z}/{x}/{y}.mvt")
         async def centroid_tiles(name: str, z: int, x: int, y: int):
             return await asyncio.to_thread(self.fetch_tile, name, z, x, y, True)
+        
+        @self.app.get("/relay_tiles/{name}/{z}/{x}/{y}.mvt")
+        async def relay_tiles(name: str, z: int, x: int, y: int):
+            return await asyncio.to_thread(self.relay_tile, name, z, x, y)
 
         @self.app.get("/tiles/{name}/metadata.json")
         def metadata(name: str):
@@ -320,3 +297,46 @@ class DuckDBTileServer:
                 )
 
                 con.execute(f"CREATE INDEX {name}_{zoom}_idx ON zooms.{name}_{zoom} USING RTREE (geom);")
+
+    def update_table_with_geojson(self, geojson_dict: dict, name, z, x, y):
+        
+        temp_dump_geojson(geojson_dict, name, z, x, y)
+
+        with self.connect() as con: 
+            con.sql(f"""
+                INSERT INTO {name} 
+                SELECT * FROM ST_Read('tmp/{name}/{z}_{x}_{y}.geojson');
+
+                DELETE FROM {name}
+                WHERE NOT ... -- TODO: how to do this???
+            """)
+
+        delete_temp_geojson(name, z, x, y)
+
+    def add_vector_tileset(self, name: str, url: str, query_params: str): 
+
+        self.vector_tile_sources[name] = {'url' : url, 'query_params': query_params}
+
+        # populate with some initial data
+        for x in range(4):
+            for y in range(4):
+                geojson_dict = fetch_mvt_as_geojson(url, 2, x, y, query_params)
+                self.update_table_with_geojson(geojson_dict, name, 2, x, y)
+
+    def relay_tile(self, name: str, z: int, x: int, y: int):
+
+        if name not in self.vector_tile_sources:
+            raise ValueError(f"{name} not added as a vector tile source to be relayed...")
+        
+        geojson_dict, mvt_data = fetch_mvt_as_geojson(
+            self.vector_tile_sources[name].url, 
+            2, 
+            x, 
+            y, 
+            self.vector_tile_sources[name].query_params
+        )
+
+        self.update_table_with_geojson(geojson_dict, name, z, x, y)
+
+        # just return the raw vector tile data we fetched from the URL
+        return Response(content=mvt_data, media_type="application/x-protobuf")

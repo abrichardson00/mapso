@@ -16,8 +16,8 @@ class Source(ABC):
         self.centroid_name = f"centroid_{name}"
         self.maplibre_source_layer_name = name
         
-        self.columns = {}  # will be populated by child class __init__ methods
-        self.geometry_types = {}  # will be populated by child class __init__ methods
+        self.columns = {}  # will be populated by child class using run_scan
+        self.geometry_types = {}  # will be populated by child class using run_scan
 
     def run_scan(self, tile_server: DuckDBTileServer = None, name: str = None, df: pl.DataFrame | pd.DataFrame = None):
         """
@@ -42,15 +42,23 @@ class Source(ABC):
         else:
             con = tile_server.connect()
 
+        print(self.columns)
+
         with con:
 
-            table_columns = con.sql(
-                f"""
-                SELECT column_name, data_type
-                FROM information_schema.columns
-                WHERE table_name = '{name}'
-                ORDER BY ordinal_position;"""
-            ).pl()
+            # table_columns = con.sql(
+            #     f"""
+            #     SELECT column_name, data_type
+            #     FROM information_schema.columns
+            #     WHERE table_name = '{name}'
+            #     ORDER BY ordinal_position;"""
+            # ).pl()
+
+            table_columns = con.sql(f"DESCRIBE {name}").pl()[['column_name', 'column_type']].rename({'column_type' : 'data_type'})
+
+            if df is not None: 
+                print(df.columns)
+            print(table_columns)
 
             for row in table_columns.iter_rows(named=True):
                 col = row["column_name"]
@@ -155,6 +163,7 @@ class Source(ABC):
             distinct_vals_df = distinct_vals_df.sort("cnt", descending=True)
 
             self.geometry_types = dict(zip(distinct_vals_df["geom_type"].to_list(), distinct_vals_df["cnt"].to_list()))
+        print(self.columns)
 
     def propose_layer_type(self) -> str:
         most_common_geom_type = max(self.geometry_types, key=self.geometry_types.get)

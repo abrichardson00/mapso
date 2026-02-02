@@ -58,7 +58,7 @@ plugins:
             show_source: true
             show_root_heading: true
             show_signature_annotations: true
-          
+  - marimo
 # nav:
 #   - Home: index.md
 #   - Reference: reference.md
