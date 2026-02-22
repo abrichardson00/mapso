@@ -17,8 +17,8 @@ def _():
 
 @app.cell
 def _():
-    #pipelines = pl.read_csv('pipelines.csv')
-    #fields = pl.read_csv('fields.csv')
+    # pipelines = pl.read_csv('pipelines.csv')
+    # fields = pl.read_csv('fields.csv')
     #population_aus = pl.read_csv('population_aus_2018-10-01.csv')# .head(100000)
     #test_data  = test_data.rename({'route_linestring' : 'geom'})
     #test_data = test_data.rename({'convex_hull' : 'geom'})
@@ -29,26 +29,28 @@ def _():
 def _(Map, pl):
     map = Map()
 
-    #map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(1000000))
-    # map.add_data('fields', fields)
-    # map.add_data('pipelines', pipelines)
+    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv'), selected_by=['polygon', 'bounds']) # .head(1000000))
+    map.add_data('fields', pl.read_csv('test_data/fields.csv'))
+    map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'))
 
-    # map.add_layer('population', 'circle')
-    # map.add_filter('population', 'longitude')
-    # map.add_filter('population', 'latitude')
-    map.add_data('countries', pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
-    map.add_dynamic_data('test')
-    map.add_dynamic_data('test2')
-    # map.set_data('countries', pl.read_csv('test_data/countries.csv').head(100))
-    map.add_layer('countries', 'text')
-    map.add_layer('test', 'circle')
-    map.add_layer('test2', 'circle')
+    map.add_layer('population', 'circle')
+    map.add_filter('population', 'longitude')
+    map.add_filter('population', 'latitude')
 
-    map.add_filter('countries', 'latitude')
-    map.add_filter('countries', 'longitude')
-    #map.add_layer('fields', 'fill')
+    # map.add_data('countries', pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
+    # map.add_dynamic_data('test')
+    #  map.add_dynamic_data('test2')
+
+    # map.add_layer('countries', 'text')
+    # map.add_layer('test', 'circle')
+    # map.add_layer('test2', 'circle')
+
+    # map.add_filter('countries', 'latitude')
+    # map.add_filter('countries', 'longitude')
+
+    map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
-    # map.add_layer('pipelines', 'line')
+    map.add_layer('pipelines', 'line')
     return (map,)
 
 
@@ -65,7 +67,7 @@ def _():
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(filter_menu, layer_menu, mo, widget):
     update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
     mo.hstack([
@@ -82,6 +84,16 @@ def _(filter_menu, layer_menu, mo, widget):
         widget
         ], widths=[1, 3])
     return (update_watcher,)
+
+
+@app.cell
+def _(map, update_watcher):
+    update_watcher
+    print(map.tile_server._current_zoom)
+    print(map.tile_server._current_center_x)
+    print(map.tile_server._current_center_y)
+    print(map.tile_server._tile_queue.qsize())
+    return
 
 
 @app.cell
@@ -123,11 +135,17 @@ def _(map):
 
 
 @app.cell
+def _(map):
+    map.get_data_in_selected_polygons('population')
+    return
+
+
+@app.cell
 def _(duckdb, map, update_watcher):
     update_watcher
     if map.polygons_have_updated():
         print('I did update')
-        data_in_polygons = map.get_data_in_selected_polygons('countries')
+        data_in_polygons = map.get_data_in_selected_polygons('population')
         # if data_in_bounds is not None:
         with duckdb.connect() as con2:
             new_data_polygon = con2.sql(f"""

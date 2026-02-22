@@ -39,6 +39,7 @@ code, kbd, pre {
   --md-primary-fg-color--light: var(--theme-primary);
   --md-primary-fg-color--dark: var(--theme-primary-dark);
   --md-accent-fg-color: var(--theme-accent);
+  --md-typeset-a-color: var(--theme-accent);
   --md-default-fg-color: var(--theme-text);
   --md-default-fg-color--light: var(--theme-text-secondary);
   --md-default-fg-color--lighter: var(--theme-text-tertiary);
@@ -74,6 +75,7 @@ code, kbd, pre {
   --md-primary-fg-color--light: var(--theme-primary-light);
   --md-primary-fg-color--dark: var(--theme-primary);
   --md-accent-fg-color: var(--theme-accent);
+  --md-typeset-a-color: var(--theme-accent);
   --md-default-fg-color: var(--theme-text);
   --md-default-fg-color--light: var(--theme-text-secondary);
   --md-default-fg-color--lighter: var(--theme-text-tertiary);
