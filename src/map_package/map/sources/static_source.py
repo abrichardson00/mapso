@@ -1,4 +1,4 @@
-from maplibre.sources import VectorTileSource
+from maplibre.sources import GeoJSONSource
 from map.sources.source import Source
 from tile_server import DuckDBTileServer
 

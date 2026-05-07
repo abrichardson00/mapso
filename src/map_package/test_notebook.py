@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.19.4"
+__generated_with = "0.23.4"
 app = marimo.App(width="medium", css_file="", sql_output="polars")
 
 
@@ -12,6 +12,7 @@ def _():
     import polars as pl
     import numpy as np
     import duckdb
+
     return Map, duckdb, filter_options, layer_options, mo, pl
 
 
@@ -87,12 +88,8 @@ def _(filter_menu, layer_menu, mo, widget):
 
 
 @app.cell
-def _(map, update_watcher):
+def _(update_watcher):
     update_watcher
-    print(map.tile_server._current_zoom)
-    print(map.tile_server._current_center_x)
-    print(map.tile_server._current_center_y)
-    print(map.tile_server._tile_queue.qsize())
     return
 
 

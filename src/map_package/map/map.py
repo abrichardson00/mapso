@@ -8,7 +8,7 @@ from typing import Literal
 from copy import deepcopy
 from tile_server.duckdb_tile_server import DuckDBTileServer
 from map.layers import LAYERS
-from map.sources import Source, StaticSource, DynamicSource
+from map.sources import Source, StaticSource, VectorTileSource, DynamicSource
 from map.layers.layer import Layer
 from map.filters import Filter, FILTER_TYPES_DICT
 
@@ -60,7 +60,7 @@ class Map:
             selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None
     ):
         """
-        Add a polars dataframe as a 'static' data source that can be queried 
+        Add a polars dataframe as a data source that can be queried 
         and served as vector tiles to the map. 
         
         :param name: A name for the data so that layers/filters etc to refer to it
@@ -72,7 +72,7 @@ class Map:
         """
 
         self.tile_server.add_data(name, df)
-        self.sources[name] = StaticSource(self.tile_server, name)
+        self.sources[name] = VectorTileSource(self.tile_server, name)
         self.source_polars_schemas[name] = df.schema
 
         if selected_by is not None: 
@@ -234,7 +234,7 @@ class Map:
         self.m.add_mapbox_draw()
 
         for source_name, source in self.sources.items():
-            if isinstance(source, StaticSource):
+            if isinstance(source, StaticSource) or isinstance(source, VectorTileSource):
                 self.m.add_source(source.name, source.maplibre_source)
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
             for layer in self.layers[source_name].values():
