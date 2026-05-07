@@ -1,11 +1,11 @@
 from .source import Source 
-from .static_source import StaticSource
-from .dynamic_source import DynamicSource
+from .static_dataframe_source import StaticDataFrameSource
+from .dynamic_dataframe_source import DynamicDataFrameSource
 from .vector_tile_source import VectorTileSource
 
 __all__ = [
     'Source', 
     'StaticSource', 
-    'DynamicSource', 
+    'DynamicDataFrameSource', 
     'VectorTileSource'
 ]

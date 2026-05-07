@@ -8,7 +8,7 @@ from typing import Literal
 from copy import deepcopy
 from tile_server.duckdb_tile_server import DuckDBTileServer
 from map.layers import LAYERS
-from map.sources import Source, StaticSource, VectorTileSource, DynamicSource
+from map.sources import Source, StaticDataFrameSource, VectorTileSource, DynamicDataFrameSource
 from map.layers.layer import Layer
 from map.filters import Filter, FILTER_TYPES_DICT
 
@@ -57,11 +57,12 @@ class Map:
             self, 
             name: str, 
             df: pl.DataFrame, 
-            selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None
+            selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None, 
+            as_vector_tiles: bool = False
     ):
         """
         Add a polars dataframe as a data source that can be queried 
-        and served as vector tiles to the map. 
+        and optionally served as vector tiles to the map (with as_vector_tiles=True). 
         
         :param name: A name for the data so that layers/filters etc to refer to it
         :type name: str
@@ -69,10 +70,16 @@ class Map:
         :type df: pl.DataFrame
         :param selected_by: Whether to query the dataset from the map using the bounds or drawn polygon selection.
         :type selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']]
+        :param as_vector_tiles: Whether to serve as vector tiles or as a geojson maplibre source under the hood.
+        :type as_vector_tiles: bool
         """
 
-        self.tile_server.add_data(name, df)
-        self.sources[name] = VectorTileSource(self.tile_server, name)
+        if as_vector_tiles:
+            self.tile_server.add_data(name, df)
+            self.sources[name] = VectorTileSource(self.tile_server, name)
+        else: 
+            self.sources[name] = StaticDataFrameSource(name, df)
+
         self.source_polars_schemas[name] = df.schema
 
         if selected_by is not None: 
@@ -108,7 +115,7 @@ class Map:
         :param name: name of the dynamic data source
         :type name: str
         """
-        self.sources[name] = DynamicSource(name)
+        self.sources[name] = DynamicDataFrameSource(name)
         self.source_polars_schemas[name] = {}
         if name not in self.layers:
             self.layers[name] = {}
@@ -121,16 +128,16 @@ class Map:
         
         :param name: name of dynamic data source
         :type name: str
-        :param df: The data to set the 
+        :param df: The data to set the source to
         :type df: pl.DataFrame
         """
 
         if name not in self.sources:
             raise ValueError(f"{name} not in self.sources...")
-        if not isinstance(self.sources[name], DynamicSource):
+        if not isinstance(self.sources[name], DynamicDataFrameSource):
             raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
         
-        source: DynamicSource = self.sources[name]
+        source: DynamicDataFrameSource = self.sources[name]
         source.set_data(df)
         self.source_polars_schemas[name] = df.schema
 
@@ -196,7 +203,7 @@ class Map:
             else: 
                 raise ValueError(f"No filter type provided, and no default_filter_type inferred for {source_name}")
 
-        if isinstance(self.sources[source_name], DynamicSource): 
+        if isinstance(self.sources[source_name], DynamicDataFrameSource): 
             raise ValueError("Tried to add a filter to a dynamic data source. This isn't supported")
         
         if filter_name is None or filter_name == "":
@@ -234,7 +241,7 @@ class Map:
         self.m.add_mapbox_draw()
 
         for source_name, source in self.sources.items():
-            if isinstance(source, StaticSource) or isinstance(source, VectorTileSource):
+            if isinstance(source, StaticDataFrameSource) or isinstance(source, VectorTileSource):
                 self.m.add_source(source.name, source.maplibre_source)
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
             for layer in self.layers[source_name].values():

@@ -34,7 +34,7 @@ def to_geojson_dict(data: pd.DataFrame, geom_col: str = 'geom'):
     return data_gpd
 
 
-class DynamicSource(Source):
+class DataFrameSource(Source):
     """
     A map data source whose data can be updated via its set_data() method
     """
@@ -47,7 +47,12 @@ class DynamicSource(Source):
 
         self.maplibre_source_layer_name = None
 
-    def set_data(self, df: pl.DataFrame | pd.DataFrame):
+
+    def _set_data(self, df: pl.DataFrame | pd.DataFrame):
+        """
+        Any geojson source can have the data set by a dataframe. But only DynamicDataFrameSource has this
+        used externally. 
+        """
 
         if 'geom' not in df.columns: 
             raise ValueError('Input dataframe must have a geom column')
