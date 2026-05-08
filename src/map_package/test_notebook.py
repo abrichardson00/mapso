@@ -30,9 +30,9 @@ def _():
 def _(Map, pl):
     map = Map()
 
-    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv'), selected_by=['polygon', 'bounds']) # .head(1000000))
-    map.add_data('fields', pl.read_csv('test_data/fields.csv'))
-    map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'))
+    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(100)) # , selected_by=['polygon', 'bounds']) # .head(1000000))
+    # map.add_data('fields', pl.read_csv('test_data/fields.csv'))
+    # map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'))
 
     map.add_layer('population', 'circle')
     map.add_filter('population', 'longitude')
@@ -49,9 +49,9 @@ def _(Map, pl):
     # map.add_filter('countries', 'latitude')
     # map.add_filter('countries', 'longitude')
 
-    map.add_layer('fields', 'fill')
+    # map.add_layer('fields', 'fill')
     # map.add_filter('fields', '')
-    map.add_layer('pipelines', 'line')
+    # map.add_layer('pipelines', 'line')
     return (map,)
 
 
@@ -70,7 +70,7 @@ def _():
 
 @app.cell(hide_code=True)
 def _(filter_menu, layer_menu, mo, widget):
-    update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
+    # update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
     mo.hstack([
         mo.vstack([
             mo.md("### Layers"),
@@ -84,7 +84,7 @@ def _(filter_menu, layer_menu, mo, widget):
             ]), 
         widget
         ], widths=[1, 3])
-    return (update_watcher,)
+    return
 
 
 @app.cell
@@ -108,14 +108,14 @@ def _(map):
 
 
 @app.cell
-def _(map):
-    map.get_data_in_bounds('countries')
+def _():
+    # map.get_data_in_bounds('countries')
     return
 
 
 @app.cell
-def _(map):
-    map.get_data_in_polygons('countries')
+def _():
+    # map.get_data_in_polygons('countries')
     return
 
 
@@ -132,8 +132,8 @@ def _(map):
 
 
 @app.cell
-def _(map):
-    map.get_data_in_selected_polygons('population')
+def _():
+    # map.get_data_in_selected_polygons('population')
     return
 
 

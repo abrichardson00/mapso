@@ -3,7 +3,7 @@ import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from abc import ABC
 from maplibre.layer import Layer as MaplibreLayer
-from map.sources import Source, StaticSource
+from map.sources import Source, VectorTileSource, DynamicDataFrameSource
 from config import DUCKDB_NUMERIC_TYPES
 from map.config import COLORMAPS
 
@@ -51,14 +51,14 @@ class Layer(ABC):
                 )
                 for p in self.properties
                 if ("is_layout_property" not in self.properties[p]) or (not self.properties[p]["is_layout_property"])
-            } if isinstance(self.source, StaticSource) else None,
+            } if not isinstance(self.source, DynamicDataFrameSource) else None,
             layout={
                 self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
                     self.properties[p]["value"], self.properties[p]["by"]
                 )
                 for p in self.properties
                 if ("is_layout_property" in self.properties[p]) and (self.properties[p]["is_layout_property"])
-            } if isinstance(self.source, StaticSource) else None,
+            } if not isinstance(self.source, DynamicDataFrameSource) else None,
         )
 
     def to_maplibre_property_name(self, property):

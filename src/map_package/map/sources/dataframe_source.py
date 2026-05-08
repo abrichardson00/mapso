@@ -45,8 +45,6 @@ class DataFrameSource(Source):
         self.maplibre_source = GeoJSONSource(data={})
         self.maplibre_centroid_source = GeoJSONSource(data={})
 
-        self.maplibre_source_layer_name = None
-
 
     def _set_data(self, df: pl.DataFrame | pd.DataFrame):
         """
@@ -54,8 +52,9 @@ class DataFrameSource(Source):
         used externally. 
         """
 
-        if 'geom' not in df.columns: 
-            raise ValueError('Input dataframe must have a geom column')
+        # if 'geom' not in df.columns: 
+        #     raise ValueError('Input dataframe must have a geom column')
+        df = preprocess_df(df)
 
         if len(df) == 0: 
             df = pl.DataFrame({'geom' : ['POLYGON EMPTY']})
@@ -63,7 +62,7 @@ class DataFrameSource(Source):
             df = pl.DataFrame(df)
             df = df.with_columns([pl.lit('POLYGON EMPTY').alias('geom')])
 
-        df = preprocess_df(df)
+        # df = preprocess_df(df)
 
         con: DuckDBPyConnection = duckdb.connect()
         con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")

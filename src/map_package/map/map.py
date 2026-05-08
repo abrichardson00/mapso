@@ -1,5 +1,6 @@
 import marimo as mo
 import polars as pl
+import duckdb
 from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
 from maplibre.basemaps import Carto
@@ -50,7 +51,7 @@ class Map:
         self.bound_updated_needed = False  # <- use these 2 if a filter updates, then need to re-update selections
         self.polygon_selection_update_needed = False
 
-        self.tile_server: DuckDBTileServer = DuckDBTileServer()
+        self.tile_server: DuckDBTileServer | None = None # DuckDBTileServer()
         self.widget = None
 
     def add_data(
@@ -75,6 +76,8 @@ class Map:
         """
 
         if as_vector_tiles:
+            if self.tile_server is None: 
+                self.tile_server = DuckDBTileServer()
             self.tile_server.add_data(name, df)
             self.sources[name] = VectorTileSource(self.tile_server, name)
         else: 
@@ -358,7 +361,7 @@ class Map:
             
             intersection_geometry = f"ST_GeomFromText('{self.bounds_wkt}')"
         else:
-            sources_to_update = self.polygon_selectable_sources
+            sources_to_update: list[Source] = self.polygon_selectable_sources
             if source_name is not None: 
                 if source_name not in self.polygon_selectable_sources:
                     return 
@@ -367,13 +370,19 @@ class Map:
             intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
 
         for source in sources_to_update:
-            table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
+            if isinstance(source, VectorTileSource):
+                table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
+                db_connect_func = self.tile_server.connect
+            elif isinstance(source, StaticDataFrameSource): 
+                table_to_fetch = 'df'
+                db_connect_func = duckdb.connect
+                df = source.data
 
             sql_filter_string = ""
             for filter in self.filters[source].values():
                 sql_filter_string += f"AND {filter.to_sql_condition()}\n"
 
-            with self.tile_server.connect() as con:
+            with db_connect_func() as con:
                 result = con.sql(f"""
                     SELECT 
                         * EXCLUDE (geom, centroid), 

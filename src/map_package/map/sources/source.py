@@ -14,7 +14,7 @@ class Source(ABC):
     def __init__(self, name: str):
         self.name = name 
         self.centroid_name = f"centroid_{name}"
-        self.maplibre_source_layer_name = name
+        self.maplibre_source_layer_name = None # Only required by vector tile sources as these can be multi source/layer 
         
         self.columns = {}  # will be populated by child class using run_scan
         self.geometry_types = {}  # will be populated by child class using run_scan

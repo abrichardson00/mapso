@@ -10,7 +10,8 @@ class VectorTileSource(Source):
 
     def __init__(self, tile_server: DuckDBTileServer, name: str):
         super().__init__(name)
-
+        self.maplibre_source_layer_name = name
+          
         self.maplibre_source = VectorTileSource(
             tiles=[f"http://127.0.0.1:{tile_server.port}/tiles/{name}/{'{z}'}/{'{x}'}/{'{y}'}.mvt"]
         )
