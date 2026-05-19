@@ -2,6 +2,7 @@ import marimo as mo
 import numpy as np
 from map.helpers import maplibre_bounds_to_wkt, geojson_polygon_to_wkt
 from map import Map as MapBase
+from map.sources import DuckDBSource
 
 
 class Map(MapBase):
@@ -40,13 +41,25 @@ class Map(MapBase):
         """
         # map view bounds ------------------------------------------------------------------------
         if widget_state["type"] == "change" and widget_state["name"] == "view_state":
-            self.bounds_wkt = maplibre_bounds_to_wkt(widget_state["new"]["bounds"])
-            self.current_zoom = widget_state['new']['zoom']
-
-            if self.bounds_wkt != self.old_bounds_wkt:
-                self._update_selection_data()
-                for polygon_id in self.drawn_polygons:
-                    self._update_selection_data(polygon_id=polygon_id)
+            bounds_wkt = maplibre_bounds_to_wkt(widget_state["new"]["bounds"])
+            new_zoom = widget_state["new"]["zoom"]
+            self._handle_view_update(new_zoom, bounds_wkt)
+            
+            # self.bounds_wkt = maplibre_bounds_to_wkt(widget_state["new"]["bounds"])
+            # self.current_zoom = widget_state['new']['zoom']
+            # 
+            # if self.bounds_wkt != self.old_bounds_wkt: 
+            #     for source_name in self.sources: 
+            #         if isinstance(self.sources[source_name], DuckDBSource):
+            #             data = self.sources[source_name].get_data(self.current_zoom, self.bounds_wkt)
+            #             self.update_layer_data(source_name, data)
+            #             # TODO: if bound selectable, update.
+            # 
+            # # TODO: and have a bound selectable source
+            # if self.bounds_wkt != self.old_bounds_wkt:
+            #     self._update_selection_data()
+            #     for polygon_id in self.drawn_polygons:
+            #         self._update_selection_data(polygon_id=polygon_id)
 
         # clicks on the map -----------------------------------------------------------------------
         if widget_state["type"] == "change" and widget_state["name"] == "clicked":

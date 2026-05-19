@@ -1,6 +1,7 @@
 import pandas as pd
 import polars as pl
 import duckdb
+from duckdb import DuckDBPyConnection
 from tile_server import DuckDBTileServer
 from abc import ABC
 from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
@@ -14,12 +15,12 @@ class Source(ABC):
     def __init__(self, name: str):
         self.name = name 
         self.centroid_name = f"centroid_{name}"
-        self.maplibre_source_layer_name = None # Only required by vector tile sources as these can be multi source/layer 
+        self.maplibre_source_layer_name = None  # Only required by vector tile sources as these can be multi source/layer 
         
         self.columns = {}  # will be populated by child class using run_scan
         self.geometry_types = {}  # will be populated by child class using run_scan
 
-    def run_scan(self, tile_server: DuckDBTileServer = None, name: str = None, df: pl.DataFrame | pd.DataFrame = None):
+    def run_scan(self, tile_server: DuckDBTileServer = None, con: DuckDBPyConnection = None, name: str = None, df: pl.DataFrame | pd.DataFrame = None):
         """
         Scan a source table - either a table added to a DuckDBTileServer if 'tile_server' and table 'name' are provided, 
         or scan a dataframe if 'df' provided.
@@ -32,16 +33,15 @@ class Source(ABC):
         :type df: pl.DataFrame | pd.DataFrame
         """
         
-        if tile_server is None:
+        if tile_server is None and df is not None:
             if df is None:
                 raise ValueError('No data was provided')
             con = duckdb.connect()
             con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
             name = "df"
-        
-        else:
+        elif tile_server is not None:
             con = tile_server.connect()
-
+            
         print(self.columns)
 
         with con:

@@ -1,7 +1,53 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import duckdb
+from duckdb import DuckDBPyConnection
 from io import BytesIO
 from pypalettes import load_cmap
+
+
+GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
+
+
+def spatial_duckdb_connect() -> DuckDBPyConnection:
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
+    tables = con.execute("SHOW TABLES").fetchall()
+    for (t,) in tables:
+        con.execute(f"DROP TABLE {t}")
+
+    con.execute("CREATE SCHEMA IF NOT EXISTS zooms;")
+    zoom_tables = con.execute("SHOW TABLES FROM zooms").fetchall()
+    for (t,) in zoom_tables:
+        con.execute(f"DROP TABLE zooms.{t}")
+    return con
+
+
+def buffer_wkt_polygon(wkt: str, duckdb_con: DuckDBPyConnection, buffer_fraction: float = 0.1) -> str:
+    query = f"""
+        WITH original AS (
+            SELECT ST_GeomFromText('{wkt}') AS geom
+        ),
+        bounds AS (
+            SELECT
+                ST_XMin(geom) AS xmin,
+                ST_YMin(geom) AS ymin,
+                ST_XMax(geom) AS xmax,
+                ST_YMax(geom) AS ymax
+            FROM original
+        ),
+        buffered AS (
+            SELECT ST_MakeEnvelope(
+                MAX(-180.0, xmin - (xmax - xmin) * {buffer_fraction}),
+                MAX( -90.0, ymin - (ymax - ymin) * {buffer_fraction}),
+                MIN( 180.0, xmax + (xmax - xmin) * {buffer_fraction}),
+                MIN(  90.0, ymax + (ymax - ymin) * {buffer_fraction})
+            ) AS geom
+            FROM bounds
+        )
+        SELECT ST_AsText(geom) FROM buffered
+    """
+    return duckdb_con.execute(query).fetchone()[0]
 
 
 def render_cmap_png(cmap_name, width=300, height=25):

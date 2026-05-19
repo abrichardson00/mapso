@@ -23,6 +23,14 @@ def _():
     #population_aus = pl.read_csv('population_aus_2018-10-01.csv')# .head(100000)
     #test_data  = test_data.rename({'route_linestring' : 'geom'})
     #test_data = test_data.rename({'convex_hull' : 'geom'})
+    from tile_server.utils import preprocess_df
+
+    return
+
+
+@app.cell
+def _():
+    13269148
     return
 
 
@@ -30,15 +38,18 @@ def _():
 def _(Map, pl):
     map = Map()
 
-    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv').head(100)) # , selected_by=['polygon', 'bounds']) # .head(1000000))
+    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv'), selected_by=['polygon', 'bounds']) # .head(1000000))
     # map.add_data('fields', pl.read_csv('test_data/fields.csv'))
-    # map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'))
-
+    # map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'), selected_by=['polygon', 'bounds'])
+    # population_test = preprocess_df(pl.read_csv('test_data/population_aus_2018-10-01.csv').head(200))
+    # countries_df = preprocess_df(pl.read_csv('test_data/countries.csv'))
+    # map.add_data('countries',pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
+    # map.add_layer('pipelines', 'line')
     map.add_layer('population', 'circle')
-    map.add_filter('population', 'longitude')
-    map.add_filter('population', 'latitude')
+    # map.add_filter('countries', 'longitude')
+    # map.add_filter('countries', 'latitude')
 
-    # map.add_data('countries', pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
+
     # map.add_dynamic_data('test')
     #  map.add_dynamic_data('test2')
 
@@ -56,8 +67,8 @@ def _(Map, pl):
 
 
 @app.cell
-def _():
-    #map.add_layer('fields', 'circle')
+def _(map):
+    con123 = map.duckdb_con
     return
 
 
@@ -70,7 +81,7 @@ def _():
 
 @app.cell(hide_code=True)
 def _(filter_menu, layer_menu, mo, widget):
-    # update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
+    update_watcher = {'map' : widget.value, 'filters' : filter_menu.value} # map.get_data_update_watchers(widget.value, filter_menu.value) #
     mo.hstack([
         mo.vstack([
             mo.md("### Layers"),
@@ -84,12 +95,37 @@ def _(filter_menu, layer_menu, mo, widget):
             ]), 
         widget
         ], widths=[1, 3])
+    return (update_watcher,)
+
+
+@app.cell
+def _(map, random, update_watcher):
+    update_watcher
+    print(map.current_zoom)
+    print(random.randint(0, 10))
+    map.get_data_in_bounds_polars('population')
     return
 
 
 @app.cell
-def _(update_watcher):
+def _(map, random, update_watcher):
     update_watcher
+    print(map.current_zoom)
+    print(random.randint(0, 10))
+    map.get_data_in_polygons('pipelines')
+    return
+
+
+@app.cell
+def _():
+    import random
+
+    return (random,)
+
+
+@app.cell
+def _(map):
+    map.current_zoom
     return
 
 
@@ -104,12 +140,6 @@ def _(filter_options, layer_options, map):
 @app.cell
 def _(map):
     map.drawn_polygons
-    return
-
-
-@app.cell
-def _():
-    # map.get_data_in_bounds('countries')
     return
 
 

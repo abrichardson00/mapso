@@ -1,6 +1,6 @@
 import marimo as mo
 import polars as pl
-import duckdb
+from duckdb import DuckDBPyConnection, DuckDBPyRelation
 from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
 from maplibre.basemaps import Carto
@@ -9,9 +9,11 @@ from typing import Literal
 from copy import deepcopy
 from tile_server.duckdb_tile_server import DuckDBTileServer
 from map.layers import LAYERS
-from map.sources import Source, StaticDataFrameSource, VectorTileSource, DynamicDataFrameSource
+from map.sources import Source, StaticDataFrameSource, VectorTileSource, DynamicDataFrameSource, DuckDBSource
 from map.layers.layer import Layer
 from map.filters import Filter, FILTER_TYPES_DICT
+from map.helpers import spatial_duckdb_connect, buffer_wkt_polygon, GLOBAL_MAP_BOUNDS_WKT
+from map.config import MIN_ZOOM_SIMPLIFIED
 
 MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
 
@@ -41,6 +43,8 @@ class Map:
         # -> see self.bounds_have_updated() and self.polygons_have_updated()
         self.bounds_wkt = ""
         self.old_bounds_wkt = ""
+        self.current_zoom = None
+        self.prev_zoom = None
         self.new_click = None
         self.old_click = None
         self.drawn_polygons = {}
@@ -52,6 +56,7 @@ class Map:
         self.polygon_selection_update_needed = False
 
         self.tile_server: DuckDBTileServer | None = None # DuckDBTileServer()
+        self.duckdb_con: DuckDBPyConnection = spatial_duckdb_connect()
         self.widget = None
 
     def add_data(
@@ -81,7 +86,8 @@ class Map:
             self.tile_server.add_data(name, df)
             self.sources[name] = VectorTileSource(self.tile_server, name)
         else: 
-            self.sources[name] = StaticDataFrameSource(name, df)
+            self.sources[name] = DuckDBSource(name, self.duckdb_con, df)
+            # self.sources[name] = StaticDataFrameSource(name, df)
 
         self.source_polars_schemas[name] = df.schema
 
@@ -153,6 +159,70 @@ class Map:
 
             for property in layer.properties:
                 self._update_layer_property(name, layer_name, property)
+
+    def update_layer_data(self, name, data: DuckDBPyRelation): 
+        if name not in self.sources:
+            raise ValueError(f"{name} not in self.sources...")
+        if not isinstance(self.sources[name], DuckDBSource):
+            raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
+        
+        self.sources[name].set_geojson_data(data)
+        source: DuckDBSource = self.sources[name]
+        self.source_polars_schemas[name] = data.pl().schema  # TODO: I hate this, fix
+        
+        for layer_name, layer in self.layers[name].items():
+            if layer.use_centroid:
+                self.m.set_data(layer_name, source.data_centroid_geojson)
+            else: 
+                self.m.set_data(layer_name, source.data_geojson)
+
+            for property in layer.properties:
+                self._update_layer_property(name, layer_name, property)
+
+    def _handle_view_update(self, new_zoom: float, new_bounds_wkt: str):
+        self.bounds_wkt = new_bounds_wkt
+        self.current_zoom = new_zoom
+
+        if self.bounds_wkt != self.old_bounds_wkt: 
+            for source_name in self.sources: 
+                if isinstance(self.sources[source_name], DuckDBSource):
+                    
+                    print(f"{self.prev_zoom} -> {self.current_zoom}")
+                    if self.current_zoom > self.sources[source_name].min_zoom_simplified:
+                        data = self.sources[source_name].get_data(
+                            self.current_zoom, 
+                            self.bounds_wkt, 
+                            self._build_source_filter_sql(source_name)
+                        )
+                        self.update_layer_data(source_name, data)
+                        self.data_in_bounds[source_name] = data
+                    else:
+                        if (self.current_zoom <= self.sources[source_name].min_zoom_simplified) and (self.prev_zoom is not None) and (self.prev_zoom > self.sources[source_name].min_zoom_simplified):
+                            data = self.sources[source_name].get_data(
+                                self.current_zoom, 
+                                GLOBAL_MAP_BOUNDS_WKT, 
+                                self._build_source_filter_sql(source_name)
+                            )
+                            self.update_layer_data(source_name, data)
+
+                        data = self.sources[source_name].get_data(
+                            self.current_zoom, 
+                            self.bounds_wkt, 
+                            self._build_source_filter_sql(source_name)
+                        )
+                        self.data_in_bounds[source_name] = data
+                        
+
+        
+        # TODO: and have a bound selectable source
+        # if self.bounds_wkt != self.old_bounds_wkt:
+        #     self._update_selection_data()
+        #     for polygon_id in self.drawn_polygons:
+        #         self._update_selection_data(polygon_id=polygon_id)
+
+        self.old_bounds_wkt = self.bounds_wkt
+        self.prev_zoom = self.current_zoom
+
 
     def add_layer(self, source_name: str, layer_type: str, layer_name: str = None):
         """
@@ -244,7 +314,9 @@ class Map:
         self.m.add_mapbox_draw()
 
         for source_name, source in self.sources.items():
-            if isinstance(source, StaticDataFrameSource) or isinstance(source, VectorTileSource):
+            if isinstance(source, StaticDataFrameSource) or \
+                isinstance(source, VectorTileSource) or \
+                isinstance(source, DuckDBSource):
                 self.m.add_source(source.name, source.maplibre_source)
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
             for layer in self.layers[source_name].values():
@@ -320,6 +392,15 @@ class Map:
 
         self.bound_updated_needed = True 
         self.polygon_selection_update_needed = True
+
+    def _build_source_filter_sql(self, source_name: str):
+        """
+        Combine all filter sql conditions for one source with 'AND'
+        """
+        sql_filter_string = ""
+        for filter in self.filters[source_name].values():
+            sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+        return sql_filter_string
         
     def show(self) -> MaplibreMap:
         """
@@ -361,7 +442,7 @@ class Map:
             
             intersection_geometry = f"ST_GeomFromText('{self.bounds_wkt}')"
         else:
-            sources_to_update: list[Source] = self.polygon_selectable_sources
+            sources_to_update: list[str] = self.polygon_selectable_sources
             if source_name is not None: 
                 if source_name not in self.polygon_selectable_sources:
                     return 
@@ -370,28 +451,44 @@ class Map:
             intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
 
         for source in sources_to_update:
-            if isinstance(source, VectorTileSource):
+            if isinstance(self.sources[source], VectorTileSource):
                 table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
                 db_connect_func = self.tile_server.connect
-            elif isinstance(source, StaticDataFrameSource): 
+            elif isinstance(self.sources[source], StaticDataFrameSource): 
                 table_to_fetch = 'df'
-                db_connect_func = duckdb.connect
-                df = source.data
+                db_connect_func = spatial_duckdb_connect
+                df = self.sources[source].data
+            elif isinstance(self.sources[source], DuckDBSource):
+                table_to_fetch = self.sources[source].table_to_fetch(self.current_zoom)
+                
+                def db_connect_func(): 
+                    return self.duckdb_con
 
             sql_filter_string = ""
             for filter in self.filters[source].values():
                 sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+            
+            # TODO: refactor: multiple source types.
+            result = self.duckdb_con.sql(f"""
+                SELECT 
+                    * EXCLUDE (geom, centroid), 
+                    ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
+                    ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
+                FROM {table_to_fetch} 
+                WHERE ST_Intersects(geom, {intersection_geometry})
+                {sql_filter_string}
+            """).pl()
 
-            with db_connect_func() as con:
-                result = con.sql(f"""
-                    SELECT 
-                        * EXCLUDE (geom, centroid), 
-                        ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
-                        ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
-                    FROM {table_to_fetch} 
-                    WHERE ST_Intersects(geom, {intersection_geometry})
-                    {sql_filter_string}""").pl()
-                
+            # with db_connect_func() as con:
+            #     result = con.sql(f"""
+            #         SELECT 
+            #             * EXCLUDE (geom, centroid), 
+            #             ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
+            #             ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
+            #         FROM {table_to_fetch} 
+            #         WHERE ST_Intersects(geom, {intersection_geometry})
+            #         {sql_filter_string}""").pl()
+            #     
             if polygon_id is None:
                 self.data_in_bounds[source] = result
             else: 
@@ -542,3 +639,21 @@ class Map:
             return self.data_in_bounds[source_name]
         else:
             return self.data_in_bounds
+
+    def get_data_in_bounds_polars(self, source_name: str) -> pl.DataFrame :
+        """
+        Return the data that is visible in the map - i.e. query the data who's geometries interesect 
+        the current map bounds. Only returns data for sources created by add_data() with 'polygons' 
+        in the 'selected_by' argument. Returns a polars dataframe (or dictionary of dataframes if 
+        source_name not specified)
+
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :return:
+        :rtype: DataFrame | dict[str, DataFrame]
+        """
+
+        if source_name not in self.bound_selectable_sources:
+            raise ValueError(f'{source_name} was not set as a bound-selectable source.')
+        
+        return self.data_in_bounds[source_name].pl()

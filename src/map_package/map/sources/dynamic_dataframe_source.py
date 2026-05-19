@@ -1,7 +1,7 @@
 import polars as pl
 import pandas as pd
-from maplibre.sources import GeoJSONSource as GeoJSONSource
 from map.sources.dataframe_source import DataFrameSource
+
 
 class DynamicDataFrameSource(DataFrameSource):
     """
