@@ -2,9 +2,9 @@ import pandas as pd
 import polars as pl
 import duckdb
 from duckdb import DuckDBPyConnection
-from tile_server import DuckDBTileServer
 from abc import ABC
 from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
+from logs import LOGGER
 
 
 class Source(ABC):
@@ -20,29 +20,20 @@ class Source(ABC):
         self.columns = {}  # will be populated by child class using run_scan
         self.geometry_types = {}  # will be populated by child class using run_scan
 
-    def run_scan(self, tile_server: DuckDBTileServer = None, con: DuckDBPyConnection = None, name: str = None, df: pl.DataFrame | pd.DataFrame = None):
+    def run_scan(self, df: pl.DataFrame | pd.DataFrame):
         """
-        Scan a source table - either a table added to a DuckDBTileServer if 'tile_server' and table 'name' are provided, 
-        or scan a dataframe if 'df' provided.
-        
-        :param tile_server: the maps internal tile server (optional)
-        :type tile_server: DuckDBTileServer
-        :param name: table name in the tile server to scan (optional)
-        :type name: str
-        :param df: A dataframe to scan instead of tile server table (optional)
+        Scan a dataframe to populate column statistics (min/max, distinct values,
+        histograms, default filter type) and geometry types.
+
+        :param df: The dataframe to scan.
         :type df: pl.DataFrame | pd.DataFrame
         """
-        
-        if tile_server is None and df is not None:
-            if df is None:
-                raise ValueError('No data was provided')
-            con = duckdb.connect()
-            con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
-            name = "df"
-        elif tile_server is not None:
-            con = tile_server.connect()
-            
-        print(self.columns)
+        if df is None:
+            raise ValueError("No data was provided")
+
+        con = duckdb.connect()
+        con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
+        name = "df"
 
         with con:
 
@@ -56,9 +47,7 @@ class Source(ABC):
 
             table_columns = con.sql(f"DESCRIBE {name}").pl()[['column_name', 'column_type']].rename({'column_type' : 'data_type'})
 
-            if df is not None: 
-                print(df.columns)
-            print(table_columns)
+            LOGGER.debug("table columns: %s", table_columns)
 
             for row in table_columns.iter_rows(named=True):
                 col = row["column_name"]
@@ -89,16 +78,6 @@ class Source(ABC):
                         .item(0)
                     )
 
-                    if tile_server is not None:
-                        min_value_most_agged = (
-                            con.sql(
-                                f"SELECT MIN({col}) AS {col} FROM zooms.{name}_{tile_server.min_zoom_simplified} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                            )
-                            .pl()[col]
-                            .item(0)
-                        )
-                        min_value = min(min_value, min_value_most_agged)
-
                     self.columns[col]["min"] = min_value
 
                     max_value = (
@@ -109,15 +88,6 @@ class Source(ABC):
                         .item(0)
                     )
 
-                    if tile_server is not None:
-                        max_value_most_agged = (
-                            con.sql(
-                                f"SELECT MAX({col}) AS {col} FROM zooms.{name}_{tile_server.min_zoom_simplified} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                            )
-                            .pl()[col]
-                            .item(0)
-                        )
-                        max_value = max(max_value, max_value_most_agged)
                     self.columns[col]["max"] = max_value
 
                     if max_value is not None and min_value is not None:
@@ -163,7 +133,7 @@ class Source(ABC):
             distinct_vals_df = distinct_vals_df.sort("cnt", descending=True)
 
             self.geometry_types = dict(zip(distinct_vals_df["geom_type"].to_list(), distinct_vals_df["cnt"].to_list()))
-        print(self.columns)
+        LOGGER.debug("scanned columns: %s", self.columns)
 
     def propose_layer_type(self) -> str:
         most_common_geom_type = max(self.geometry_types, key=self.geometry_types.get)

@@ -1,13 +1,11 @@
-from .source import Source 
-from .static_dataframe_source import StaticDataFrameSource
+from .source import Source
 from .dynamic_dataframe_source import DynamicDataFrameSource
-from .vector_tile_source import VectorTileSource
 from .duckdb_source import DuckDBSource
+from .parquet_source import ParquetSource
 
 __all__ = [
-    'Source', 
-    'StaticSource', 
-    'DynamicDataFrameSource', 
-    'VectorTileSource', 
-    'DuckDBSource'
+    'Source',
+    'DynamicDataFrameSource',
+    'DuckDBSource',
+    'ParquetSource',
 ]

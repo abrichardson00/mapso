@@ -8,7 +8,8 @@ from maplibre.sources import GeoJSONSource
 from maplibre.utils import geopandas_to_geojson
 from shapely import wkt
 from map.sources.source import Source
-from tile_server.duckdb_tile_server import preprocess_df
+from map.preprocess import preprocess_df
+from logs import LOGGER
 
 
 def preprocess_for_json(data: pd.DataFrame):
@@ -78,7 +79,6 @@ class DataFrameSource(Source):
             -- maybe need to filter for not empty geom???????????????
         """).to_df()
 
-        print(f"Running run_scan")
         self.run_scan(df=self.data)
 
         df_for_json = preprocess_for_json(self.data)  # TODO: try removing this

@@ -1,32 +1,54 @@
-import marimo as mo
+import numpy as np
 import polars as pl
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
 from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
 from maplibre.basemaps import Carto
 from maplibre.controls import FullscreenControl
-from typing import Literal
+from typing import Literal, Callable
 from copy import deepcopy
-from tile_server.duckdb_tile_server import DuckDBTileServer
 from map.layers import LAYERS
-from map.sources import Source, StaticDataFrameSource, VectorTileSource, DynamicDataFrameSource, DuckDBSource
+from map.sources import Source, DynamicDataFrameSource, DuckDBSource, ParquetSource
 from map.layers.layer import Layer
 from map.filters import Filter, FILTER_TYPES_DICT
-from map.helpers import spatial_duckdb_connect, buffer_wkt_polygon, GLOBAL_MAP_BOUNDS_WKT
-from map.config import MIN_ZOOM_SIMPLIFIED
+from map.helpers import (
+    spatial_duckdb_connect,
+    buffer_wkt_polygon,
+    maplibre_bounds_to_wkt,
+    geojson_polygon_to_wkt,
+    GLOBAL_MAP_BOUNDS_WKT,
+)
+from logs import LOGGER
 
 MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
 
 
 class Map:
     """
-    A map widget
+    A map: holds data sources, layers and filters, runs the DuckDB spatial queries,
+    and builds a maplibre widget.
+
+    Framework-neutral - it depends only on anywidget/traitlets, so it renders anywhere
+    anywidget does (Jupyter, VS Code, Colab...). Framework-specific wrappers in
+    map_package/ui subclass it (e.g. marimo, which adds reactive selection values).
     """
 
-    def __init__(self):
+    # maplibre widget traits we react to; observed in show()
+    OBSERVED_TRAITS = [
+        "view_state",
+        "clicked",
+        "draw_features_created",
+        "draw_features_updated",
+        "draw_features_deleted",
+        "draw_features_selected",
+    ]
+
+    def __init__(self, theme: Literal["dark", "light"] = "dark"):
+
+        self.theme = theme
 
         # source information
-        self.sources: dict[str, Source] = {}  
+        self.sources: dict[str, Source] = {}
         self.bound_selectable_sources = []
         self.polygon_selectable_sources = []
         self.source_polars_schemas: dict[str, dict] = {}
@@ -55,39 +77,44 @@ class Map:
         self.bound_updated_needed = False  # <- use these 2 if a filter updates, then need to re-update selections
         self.polygon_selection_update_needed = False
 
-        self.tile_server: DuckDBTileServer | None = None # DuckDBTileServer()
         self.duckdb_con: DuckDBPyConnection = spatial_duckdb_connect()
         self.widget = None
 
+        # run after each interaction; lets non-reactive frontends (e.g. Jupyter) refresh
+        # their own outputs. marimo doesn't need these - its cells re-run reactively.
+        self._update_callbacks: list[Callable[["Map"], None]] = []
+
     def add_data(
             self, 
-            name: str, 
-            df: pl.DataFrame, 
-            selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None, 
-            as_vector_tiles: bool = False
+            name: str,
+            df: pl.DataFrame,
+            selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None,
+            storage: Literal['duckdb', 'parquet'] = 'duckdb',
+            ram_bounded: bool = False
     ):
         """
-        Add a polars dataframe as a data source that can be queried 
-        and optionally served as vector tiles to the map (with as_vector_tiles=True). 
-        
+        Add a dataframe as a data source that can be queried and rendered on the map.
+
         :param name: A name for the data so that layers/filters etc to refer to it
         :type name: str
         :param df: The input data, a polars dataframe
         :type df: pl.DataFrame
         :param selected_by: Whether to query the dataset from the map using the bounds or drawn polygon selection.
         :type selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']]
-        :param as_vector_tiles: Whether to serve as vector tiles or as a geojson maplibre source under the hood.
-        :type as_vector_tiles: bool
+        :param storage: 'duckdb' keeps the simplified data as in-memory tables (fastest,
+            more RAM); 'parquet' spills it to spatially-sorted parquet and streams from
+            there (low RAM, data outside the viewport never loaded).
+        :type storage: Literal['duckdb', 'parquet']
+        :param ram_bounded: EXPERIMENTAL (parquet storage only, may be removed): build the
+            simplified tables in a throwaway on-disk DuckDB with a memory cap so peak RAM
+            during generation stays bounded, instead of in the map's in-memory connection.
+        :type ram_bounded: bool
         """
 
-        if as_vector_tiles:
-            if self.tile_server is None: 
-                self.tile_server = DuckDBTileServer()
-            self.tile_server.add_data(name, df)
-            self.sources[name] = VectorTileSource(self.tile_server, name)
-        else: 
+        if storage == 'parquet':
+            self.sources[name] = ParquetSource(name, self.duckdb_con, df, ram_bounded=ram_bounded)
+        else:
             self.sources[name] = DuckDBSource(name, self.duckdb_con, df)
-            # self.sources[name] = StaticDataFrameSource(name, df)
 
         self.source_polars_schemas[name] = df.schema
 
@@ -187,7 +214,7 @@ class Map:
             for source_name in self.sources: 
                 if isinstance(self.sources[source_name], DuckDBSource):
                     
-                    print(f"{self.prev_zoom} -> {self.current_zoom}")
+                    LOGGER.debug("zoom %s -> %s", self.prev_zoom, self.current_zoom)
                     if self.current_zoom > self.sources[source_name].min_zoom_simplified:
                         data = self.sources[source_name].get_data(
                             self.current_zoom, 
@@ -300,7 +327,7 @@ class Map:
 
         self.m: MaplibreMap = MaplibreMap(
             MapOptions(
-                style=Carto.DARK_MATTER_NOLABELS if mo.app_meta().theme == 'dark' else Carto.VOYAGER_NOLABELS  # TODO: move theme setting to marimo specific file
+                style=Carto.DARK_MATTER_NOLABELS if self.theme == "dark" else Carto.VOYAGER_NOLABELS
             ), 
             height=500
         )
@@ -314,9 +341,9 @@ class Map:
         self.m.add_mapbox_draw()
 
         for source_name, source in self.sources.items():
-            if isinstance(source, StaticDataFrameSource) or \
-                isinstance(source, VectorTileSource) or \
-                isinstance(source, DuckDBSource):
+            # DuckDB-backed sources (incl. ParquetSource) register their own source;
+            # dynamic sources are wired through their layers instead.
+            if isinstance(source, DuckDBSource):
                 self.m.add_source(source.name, source.maplibre_source)
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
             for layer in self.layers[source_name].values():
@@ -404,12 +431,85 @@ class Map:
         
     def show(self) -> MaplibreMap:
         """
-        Return the anywidget map for displaying.
-        
-        :param self: Description
+        Build the maplibre widget, wire up interactivity, and return it. The result is
+        a plain anywidget, so it displays directly in Jupyter/VS Code/Colab.
         """
         self._create_maplibre_map()
+        self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
         return self.m
+
+    def on_update(self, callback: Callable[["Map"], None]) -> "Map":
+        """
+        Register a function to run after each map interaction (pan, click, polygon
+        draw/select). Useful in non-reactive frontends like Jupyter to refresh an
+        output when the selection changes. Returns self so calls can be chained.
+        """
+        self._update_callbacks.append(callback)
+        return self
+
+    def handle_update(self, change: dict):
+        """
+        Apply a maplibre widget trait change to the map's state. Wired to the widget in
+        show(); frontends may also call it from their own observers.
+        """
+        name = change.get("name")
+
+        if change["type"] == "change" and name == "view_state":
+            bounds_wkt = maplibre_bounds_to_wkt(change["new"]["bounds"])
+            self._handle_view_update(change["new"]["zoom"], bounds_wkt)
+
+        if change["type"] == "change" and name == "clicked":
+            self.new_click = np.array([change["new"]["lng"], change["new"]["lat"]])
+            self.old_click = np.array([181, 91])
+            if "old" in change and len(change["old"]) > 0:
+                self.old_click = np.array([change["old"]["lng"], change["old"]["lat"]])
+
+        if change["type"] == "change" and name == "draw_features_created":
+            for created in change["new"]:
+                if created["id"] not in self.drawn_polygons:
+                    self.drawn_polygons[created["id"]] = geojson_polygon_to_wkt(created["geometry"])
+                    self._update_selection_data(polygon_id=created["id"])
+
+        if change["type"] == "change" and name == "draw_features_updated":
+            for updated in change["new"]:
+                self.drawn_polygons[updated["id"]] = geojson_polygon_to_wkt(updated["geometry"])
+                self._update_selection_data(polygon_id=updated["id"])
+
+        if change["type"] == "change" and name == "draw_features_deleted":
+            for deleted in change["new"]:
+                if deleted["id"] in self.drawn_polygons:
+                    self._delete_polygon_selection_data(deleted["id"])
+
+        # a 'created' event can also change the selection without a separate
+        # 'selected' event, so this branch handles 'created' too
+        if change["type"] == "change" and name in ("draw_features_selected", "draw_features_created"):
+            self.selected_polygon_ids = set()
+            self.not_selected_polygon_ids = set()
+            for selected in change["new"]:
+                self.selected_polygon_ids.add(selected["id"])
+                if selected["id"] not in self.drawn_polygons:
+                    self.drawn_polygons[selected["id"]] = geojson_polygon_to_wkt(selected["geometry"])
+                    self._update_selection_data(polygon_id=selected["id"])
+            for polygon_id in self.drawn_polygons:
+                if polygon_id not in self.selected_polygon_ids:
+                    self.not_selected_polygon_ids.add(polygon_id)
+
+        for callback in self._update_callbacks:
+            callback(self)
+
+    def to_bundle(self, path: str) -> str:
+        """
+        Serialize this map's processed data + configured sources/layers/filters to a
+        self-contained IR bundle directory (parquet + manifest.json). Both the native
+        Python widget and a future JS/duckdb-wasm widget consume the same bundle.
+
+        :param path: Output directory for the bundle.
+        :type path: str
+        :return: The bundle path.
+        :rtype: str
+        """
+        from map.bundle import write_bundle
+        return write_bundle(self, path)
 
     def _update_selection_data(self, source_name: str = None, polygon_id: str = None):
         """
@@ -451,19 +551,10 @@ class Map:
             intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
 
         for source in sources_to_update:
-            if isinstance(self.sources[source], VectorTileSource):
-                table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
-                # db_connect_func = self.tile_server.connect
-            elif isinstance(self.sources[source], StaticDataFrameSource): 
-                table_to_fetch = 'df'
-                # db_connect_func = spatial_duckdb_connect
-                # df = self.sources[source].data
-            elif isinstance(self.sources[source], DuckDBSource):
+            if isinstance(self.sources[source], DuckDBSource):
                 table_to_fetch = self.sources[source].table_to_fetch(self.current_zoom)
             else:
-                raise ValueError('Invalid source type')
-                # def db_connect_func(): 
-                #     return self.duckdb_con
+                raise ValueError(f"Selection not supported for source type: {type(self.sources[source]).__name__}")
 
             sql_filter_string = ""
             for filter in self.filters[source].values():
@@ -471,11 +562,11 @@ class Map:
             
             # TODO: refactor: multiple source types.
             result = self.duckdb_con.sql(f"""
-                SELECT 
-                    * EXCLUDE (geom, centroid), 
+                SELECT
+                    * EXCLUDE (geom, centroid),
                     ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
-                    ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
-                FROM {table_to_fetch} 
+                    ST_AsText(ST_Centroid(ST_Intersection(geom, {intersection_geometry}))) AS centroid
+                FROM {table_to_fetch}
                 WHERE ST_Intersects(geom, {intersection_geometry})
                 {sql_filter_string}
             """).pl()
@@ -500,12 +591,12 @@ class Map:
         Delete a drawn polygon from the drawn_polygons dictionary, clear or selection data, and 
         remove from the 'selected' or 'not selected' lists
         """
-        self.drawn_polygons.pop(polygon_id)
+        self.drawn_polygons.pop(polygon_id, None)
         self.selected_polygon_ids.discard(polygon_id)
         self.not_selected_polygon_ids.discard(polygon_id)
 
         for s in self.polygon_selectable_sources:
-            self.data_in_drawn_polygons[s].pop(polygon_id)
+            self.data_in_drawn_polygons[s].pop(polygon_id, None)
 
     # -----------------------------------------------------
     # Functions for checking if bounds or drawn polygons have updated
@@ -656,5 +747,8 @@ class Map:
 
         if source_name not in self.bound_selectable_sources:
             raise ValueError(f'{source_name} was not set as a bound-selectable source.')
-        
-        return self.data_in_bounds[source_name].pl()
+
+        # data_in_bounds may hold a duckdb relation (from a view update) or a polars
+        # frame (from a selection update); normalise to polars either way.
+        data = self.data_in_bounds[source_name]
+        return data if isinstance(data, pl.DataFrame) else data.pl()

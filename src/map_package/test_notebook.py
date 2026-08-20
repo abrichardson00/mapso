@@ -23,7 +23,7 @@ def _():
     #population_aus = pl.read_csv('population_aus_2018-10-01.csv')# .head(100000)
     #test_data  = test_data.rename({'route_linestring' : 'geom'})
     #test_data = test_data.rename({'convex_hull' : 'geom'})
-    from tile_server.utils import preprocess_df
+    from map.preprocess import preprocess_df
 
     return
 
@@ -228,7 +228,7 @@ def _(map):
 
 @app.cell
 def _(map):
-    con = map.tile_server.connect()
+    con = map.duckdb_con
     return
 
 

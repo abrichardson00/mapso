@@ -24,3 +24,13 @@ dependencies = [
     "vt2geojson>=0.2.1",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+# the package uses bare imports (map, ui, tile_server), so put src/map_package on the path
+pythonpath = ["src/map_package"]
+testpaths = ["tests"]
+

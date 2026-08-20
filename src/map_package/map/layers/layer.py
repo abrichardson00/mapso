@@ -3,7 +3,7 @@ import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from abc import ABC
 from maplibre.layer import Layer as MaplibreLayer
-from map.sources import Source, VectorTileSource, DynamicDataFrameSource
+from map.sources import Source, DynamicDataFrameSource
 from config import DUCKDB_NUMERIC_TYPES
 from map.config import COLORMAPS
 

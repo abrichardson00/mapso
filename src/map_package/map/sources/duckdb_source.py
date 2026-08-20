@@ -1,14 +1,12 @@
+import json
+import math
+
 import polars as pl
 import pandas as pd
-import geopandas as gpd
-import math
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
-from datetime import datetime
 from maplibre.sources import GeoJSONSource
-from maplibre.utils import geopandas_to_geojson
-from shapely import wkt
 from map.sources.source import Source
-from tile_server.duckdb_tile_server import preprocess_df
+from map.preprocess import preprocess_df
 from map.helpers import GLOBAL_MAP_BOUNDS_WKT
 from config import (
     DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER,
@@ -17,43 +15,22 @@ from config import (
     DUCKDB_TIMESTAMP_TYPES,
 )
 from map.config import ZOOM_SIMPLIFICATION_STEP
-
-MVT_EXTENT = 4096
-WEB_MERCATOR_EXTENT = 20037508.342789244
+from logs import LOGGER
 
 
-def preprocess_for_json(data: pd.DataFrame):
-    """We turn data into GeoJSON sources - but timestamp or ndarray type cant be in JSON :("""
-
-    datetime_cols = data.select_dtypes(include=["datetime64[ns]", "datetime64[ns, UTC]"])
-    for col in datetime_cols:
-        data[col] = data[col].apply(lambda x: datetime.strftime(x, format="%Y-%m-%d"))
-
-    object_cols = data.select_dtypes(include=["object"]).columns.tolist()
-    for col in object_cols:
-        if col not in ["geom", "centroid"]:
-            data[col] = data[col].apply(lambda x: str(x))
-        else:
-            data[col] = data[col].apply(wkt.loads)
-    return data
-
-
-def to_geojson_dict(data: pd.DataFrame, geom_col: str = "geom"):
-    data = preprocess_for_json(data.copy())
-    data_gpd = gpd.GeoDataFrame(data, geometry="geom")
-    data_gpd.set_crs(epsg=4326, inplace=True)
-    return data_gpd
+def _json_safe(value):
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
 
 
 class DuckDBSource(Source):
     """
-    A map data source whose data can be updated via its set_data() method
+    A map data source backed by DuckDB tables, with per-zoom simplified copies.
     """
 
     def __init__(self, name: str, con: DuckDBPyConnection, df: pl.DataFrame | pd.DataFrame):
         super().__init__(name)
-        # self.maplibre_source = GeoJSONSource(data={})
-        # self.maplibre_centroid_source = GeoJSONSource(data={})
         self.con = con
 
         # TODO: scan the dataset and determine how much simplification is needed
@@ -64,14 +41,19 @@ class DuckDBSource(Source):
         self._add_data(df)
         self._scan_data()
         self._generate_simplified_tables()
-        # initial state just the most simplified view for whole world
+        self.scan_columns()
+        self._setup_render()
+
+    def _setup_render(self):
+        """
+        Build the initial maplibre source from the most-simplified whole-world view.
+        Subclasses (e.g. ParquetSource) override this to change where the render data
+        is stored/read from. Runs after the simplified tables and column scan exist.
+        """
         initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT)
         self.set_geojson_data(initial_data)
         self.maplibre_source = GeoJSONSource(data=self.data_geojson)
         self.maplibre_centroid_source = GeoJSONSource(data=self.data_centroid_geojson)
-
-        print(f"Running run_scan")
-        self.scan_columns()
 
     def _cleanup_existing_tables(self):
 
@@ -91,10 +73,8 @@ class DuckDBSource(Source):
 
     def _add_data(self, df: pl.DataFrame):
 
-        print("preprocessing dataframe")
         df_preprocessed = preprocess_df(df)
-
-        print(df_preprocessed.columns)
+        LOGGER.debug("preprocessed columns: %s", df_preprocessed.columns)
 
         self.con.execute(f"""
             CREATE TABLE {self.name} AS (
@@ -235,11 +215,10 @@ class DuckDBSource(Source):
                     GROUP BY lat_bin, lon_bin{{optional_time_col_group_by_suffix}}
                 )"""
 
-        print(zooms_to_simplify)
+        LOGGER.debug("zoom levels to simplify: %s", zooms_to_simplify)
         for i in reversed(range(len(zooms_to_simplify))):
 
             zoom = zooms_to_simplify[i]
-            print(f"{zoom} --------------------")
 
             if (i + 1) < len(zooms_to_simplify):
                 table_to_simplify = f"zooms.{self.name}_{zooms_to_simplify[i + 1]}"
@@ -251,9 +230,10 @@ class DuckDBSource(Source):
             # bin_geom_keep_amount = max(int((4 * zoom) ** 2), 1)
             bin_geom_keep_amount = max(int(100 / (zoom + 1)), 1)
 
-            print(f"tolerance = {tolerance}")
-            print(f"agg_bin_length = {agg_bin_length}")
-            print(f"bin_geom_keep_amount = {bin_geom_keep_amount}")
+            LOGGER.debug(
+                "zoom %s: tolerance=%s agg_bin_length=%s bin_geom_keep=%s",
+                zoom, tolerance, agg_bin_length, bin_geom_keep_amount,
+            )
 
             # Format the aggregated CTE with the per-zoom optional suffix
             aggregated_cte_formatted = aggregated_cte.format(
@@ -349,48 +329,38 @@ class DuckDBSource(Source):
     def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
 
         table_to_fetch = self.table_to_fetch(zoom)
-        print(table_to_fetch)
+        LOGGER.debug("get_data from %s", table_to_fetch)
 
-        # TODO: only add filter if bounds_wkt is not None
-
-        query = f"""--sql
-            WITH filtered_geoms AS (
-                SELECT 
-                    * EXCLUDE (geom, centroid),
-                    UNNEST(
-                        ST_Dump(
-                            ST_Intersection( 
-                                geom,
-                                ST_GeomFromText('{bounds_wkt}') 
-                            )
-                        ),
-                        recursive := True
-                    ) AS geom
-                FROM {table_to_fetch}
-                WHERE ST_Intersects(geom, ST_GeomFromText('{bounds_wkt}'))
-                {filter_sql_string}
-            )
-
+        # No geometry clipping: maplibre clips to the viewport itself, so we just cull by
+        # intersection (RTREE-accelerated) and return geometry as GeoJSON text. That skips
+        # the ST_Intersection clip and the geopandas/WKT round-trip, which dominated render.
+        return self.con.sql(f"""
             SELECT
-                * EXCLUDE geom, 
-                ST_AsText(geom) AS geom, 
-                ST_AsText(ST_Centroid(geom)) AS centroid 
-            FROM filtered_geoms
-            """
-
-        return self.con.sql(query)
+                * EXCLUDE (geom, centroid),
+                ST_AsGeoJSON(geom) AS geometry,
+                ST_X(centroid) AS centroid_lng,
+                ST_Y(centroid) AS centroid_lat
+            FROM {table_to_fetch}
+            WHERE ST_Intersects(geom, ST_GeomFromText('{bounds_wkt}'))
+            {filter_sql_string}
+        """)
 
     def set_geojson_data(self, data: DuckDBPyRelation):
-
-        df = preprocess_for_json(data.df())  # TODO: try removing this
-
-        self.data_geojson = gpd.GeoDataFrame(df[[c for c in df.columns if c != "centroid"]], geometry="geom")
-        self.data_geojson.set_crs(epsg=4326, inplace=True)
-        self.data_geojson = geopandas_to_geojson(self.data_geojson)
-
-        self.data_centroid_geojson = gpd.GeoDataFrame(df[[c for c in df.columns if c != "geom"]], geometry="centroid")
-        self.data_centroid_geojson.set_crs(epsg=4326, inplace=True)
-        self.data_centroid_geojson = geopandas_to_geojson(self.data_centroid_geojson)
+        # Assemble a GeoJSON FeatureCollection directly from the stored geometry text -
+        # shared by ParquetSource. Avoids geopandas; both backends emit the same shape.
+        features = []
+        centroids = []
+        for row in data.pl().iter_rows(named=True):
+            props = {k: _json_safe(v) for k, v in row.items()
+                     if k not in ("geometry", "centroid_lng", "centroid_lat")}
+            features.append({"type": "Feature", "geometry": json.loads(row["geometry"]), "properties": props})
+            centroids.append({
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [row["centroid_lng"], row["centroid_lat"]]},
+                "properties": props,
+            })
+        self.data_geojson = {"type": "FeatureCollection", "features": features}
+        self.data_centroid_geojson = {"type": "FeatureCollection", "features": centroids}
 
     def scan_columns(self):
         """
@@ -415,7 +385,7 @@ class DuckDBSource(Source):
             .rename({"column_type": "data_type"})
         )
 
-        print(table_columns)
+        LOGGER.debug("table columns: %s", table_columns)
 
         for row in table_columns.iter_rows(named=True):
             col = row["column_name"]
@@ -453,7 +423,7 @@ class DuckDBSource(Source):
                     .pl()[col]
                     .item(0)
                 )
-                min_value = min(min_value, min_value_most_agged)
+                min_value = min([v for v in (min_value, min_value_most_agged) if v is not None], default=None)
                 self.columns[col]["min"] = min_value
 
                 max_value = (
@@ -471,7 +441,7 @@ class DuckDBSource(Source):
                     .pl()[col]
                     .item(0)
                 )
-                max_value = max(max_value, max_value_most_agged)
+                max_value = max([v for v in (max_value, max_value_most_agged) if v is not None], default=None)
                 self.columns[col]["max"] = max_value
 
                 if max_value is not None and min_value is not None:
@@ -515,7 +485,7 @@ class DuckDBSource(Source):
         distinct_vals_df = distinct_vals_df.sort("cnt", descending=True)
 
         self.geometry_types = dict(zip(distinct_vals_df["geom_type"].to_list(), distinct_vals_df["cnt"].to_list()))
-        print(self.columns)
+        LOGGER.debug("scanned columns: %s", self.columns)
 
     def propose_layer_type(self) -> str:
         most_common_geom_type = max(self.geometry_types, key=self.geometry_types.get)

@@ -3,7 +3,7 @@ import altair as alt
 from config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 from map.sources import Source
 from map.filters import RangeFilter
-from ui.marimo.map import Map
+from map import Map
 
 alt.renderers.set_embed_options(actions=False)
 

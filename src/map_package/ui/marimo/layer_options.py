@@ -4,7 +4,8 @@ from map.config import COLORMAPS
 from map.helpers import render_cmap_png
 from map.layers import Layer, HeatmapLayer, LineLayer, CircleLayer, TextLayer
 from map.sources import Source
-from ui.marimo.map import Map
+from map import Map
+from logs import LOGGER
 
 
 def color_dropdown():
@@ -172,7 +173,7 @@ def handle_layer_options_change(map: Map, value_dict):
 
 
 def layer_options(map: Map) -> mo.ui.dictionary:
-    print("layer_options getting created!")
+    LOGGER.debug("creating layer options")
     layer_options_dict = {}
 
     for source_name, source in map.sources.items():
