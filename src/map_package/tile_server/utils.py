@@ -14,6 +14,7 @@ def preprocess_df(df: pl.DataFrame):
     """
 
     c = df.columns
+    c = [col.lower() for col in c]
     if "geom" in c:
         return df
 

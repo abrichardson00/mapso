@@ -453,16 +453,17 @@ class Map:
         for source in sources_to_update:
             if isinstance(self.sources[source], VectorTileSource):
                 table_to_fetch = self.tile_server.table_to_fetch(source, self.current_zoom)
-                db_connect_func = self.tile_server.connect
+                # db_connect_func = self.tile_server.connect
             elif isinstance(self.sources[source], StaticDataFrameSource): 
                 table_to_fetch = 'df'
-                db_connect_func = spatial_duckdb_connect
-                df = self.sources[source].data
+                # db_connect_func = spatial_duckdb_connect
+                # df = self.sources[source].data
             elif isinstance(self.sources[source], DuckDBSource):
                 table_to_fetch = self.sources[source].table_to_fetch(self.current_zoom)
-                
-                def db_connect_func(): 
-                    return self.duckdb_con
+            else:
+                raise ValueError('Invalid source type')
+                # def db_connect_func(): 
+                #     return self.duckdb_con
 
             sql_filter_string = ""
             for filter in self.filters[source].values():

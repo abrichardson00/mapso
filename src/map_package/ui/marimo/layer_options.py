@@ -40,7 +40,7 @@ def column_dropdown(source: Source, layer: Layer, property: str, allow_select_no
 
 
 def opacity_slider():
-    return mo.ui.slider(0, 1, step=0.05, value=0.8)
+    return mo.ui.slider(0, 1, step=0.05, value=0.4)
 
 
 def handle_layer_options_change(map: Map, value_dict):

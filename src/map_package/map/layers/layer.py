@@ -36,7 +36,7 @@ class Layer(ABC):
                 "by": color_by_col,
                 "to_maplibre_property": self.make_maplibre_color_property,  # (colormap, color_by_col)
             },
-            "opacity": {"value": 0.8, "by": None, "to_maplibre_property": self.make_maplibre_opacity_property},  # (0.8)
+            "opacity": {"value": 0.4, "by": None, "to_maplibre_property": self.make_maplibre_opacity_property},  # (0.8)
         }
 
     def to_maplibre(self):
@@ -86,7 +86,7 @@ class Layer(ABC):
             return color_property
 
         cmap = load_cmap(colormap)
-        if color_by_col_dict["data_type"] == "VARCHAR":
+        if color_by_col_dict["data_type"] == "VARCHAR" and "distinct_values" in color_by_col_dict:
             paired_list = [
                 [val, mcolors.to_hex(cmap(color_by_col_dict["colormap"][val]), keep_alpha=False)]
                 for val in color_by_col_dict["distinct_values"]

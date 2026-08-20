@@ -13,7 +13,7 @@ def _():
     import numpy as np
     import duckdb
 
-    return Map, duckdb, filter_options, layer_options, mo, pl
+    return Map, duckdb, filter_options, layer_options, mo
 
 
 @app.cell
@@ -28,33 +28,50 @@ def _():
     return
 
 
-@app.cell
-def _():
-    13269148
-    return
+@app.cell(hide_code=True)
+def _(mo):
+    commutes_df = mo.sql(
+        f"""
+        INSTALL spatial; LOAD spatial;
+        SELECT *, ST_AsText(ST_MAKELINE(ST_POINT(workplace_lng, workplace_lat), ST_POINT(residence_lng, residence_lat))) AS geom FROM 'test_data/uk_commutes.csv'
+        """
+    )
+    return (commutes_df,)
 
 
 @app.cell
-def _(Map, pl):
+def _(Map, commutes_df):
     map = Map()
 
-    map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv'), selected_by=['polygon', 'bounds']) # .head(1000000))
+    # TODO: 
+    # - the summing as well as mean of values when aggregating 
+    # - fix filtering 
+    # - add time filtering
+    # - WHEN CREATING GEOJSON OF DATA ADDED TO MAP, add color and width columns and any other used columns, but then delete all other columns so it is less data. 
+
+    # map.add_data('earthquakes', pl.read_csv('test_data/california_earthquakes.csv'), selected_by=['polygon', 'bounds'])
+    # map.add_layer('earthquakes', 'circle')
+    map.add_data('commutes', commutes_df.head(10000), selected_by=['polygon', 'bounds'])
+    map.add_layer('commutes', 'line')
+
+
+    # map.add_data('population', pl.read_csv('test_data/population_aus_2018-10-01.csv'), selected_by=['polygon', 'bounds']) # .head(1000000))
     # map.add_data('fields', pl.read_csv('test_data/fields.csv'))
     # map.add_data('pipelines', pl.read_csv('test_data/pipelines.csv'), selected_by=['polygon', 'bounds'])
     # population_test = preprocess_df(pl.read_csv('test_data/population_aus_2018-10-01.csv').head(200))
     # countries_df = preprocess_df(pl.read_csv('test_data/countries.csv'))
     # map.add_data('countries',pl.read_csv('test_data/countries.csv'), selected_by=['polygon', 'bounds'])
     # map.add_layer('pipelines', 'line')
-    map.add_layer('population', 'circle')
+
     # map.add_filter('countries', 'longitude')
     # map.add_filter('countries', 'latitude')
 
 
-    # map.add_dynamic_data('test')
+    map.add_dynamic_data('test')
     #  map.add_dynamic_data('test2')
 
     # map.add_layer('countries', 'text')
-    # map.add_layer('test', 'circle')
+    map.add_layer('test', 'circle')
     # map.add_layer('test2', 'circle')
 
     # map.add_filter('countries', 'latitude')
@@ -103,7 +120,7 @@ def _(map, random, update_watcher):
     update_watcher
     print(map.current_zoom)
     print(random.randint(0, 10))
-    map.get_data_in_bounds_polars('population')
+    map.get_data_in_polygons('commutes')
     return
 
 
@@ -112,7 +129,8 @@ def _(map, random, update_watcher):
     update_watcher
     print(map.current_zoom)
     print(random.randint(0, 10))
-    map.get_data_in_polygons('pipelines')
+    # TODO: this isnt working!
+    # map.get_data_in_bounds_polars('population')
     return
 
 
@@ -172,7 +190,7 @@ def _(duckdb, map, update_watcher):
     update_watcher
     if map.polygons_have_updated():
         print('I did update')
-        data_in_polygons = map.get_data_in_selected_polygons('population')
+        data_in_polygons = map.get_data_in_selected_polygons('commutes')
         # if data_in_bounds is not None:
         with duckdb.connect() as con2:
             new_data_polygon = con2.sql(f"""

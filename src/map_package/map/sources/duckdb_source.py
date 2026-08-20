@@ -73,7 +73,7 @@ class DuckDBSource(Source):
         print(f"Running run_scan")
         self.scan_columns()
 
-    def _cleanup_existing_tables(self): 
+    def _cleanup_existing_tables(self):
 
         self.con.execute(f"DROP TABLE IF EXISTS {self.name};")
 
@@ -85,10 +85,10 @@ class DuckDBSource(Source):
 
         for (table_name,) in existing:
             # Match tables of the form {self.name}_{some_int}
-            suffix = table_name[len(self.name) + 1:]
+            suffix = table_name[len(self.name) + 1 :]
             if table_name.startswith(self.name + "_") and suffix.isdigit():
                 self.con.execute(f"DROP TABLE IF EXISTS zooms.{table_name};")
-                
+
     def _add_data(self, df: pl.DataFrame):
 
         print("preprocessing dataframe")
@@ -140,33 +140,35 @@ class DuckDBSource(Source):
             SELECT SUM(ST_NPoints(geom)) FROM {self.name} WHERE geom IS NOT NULL
         """).fetchone()[0] or 0
 
-        median_points  = median_points or 1.0
-        extent_x       = extent_x or 1.0
-        extent_y       = extent_y or 1.0
-        extent         = max(extent_x, extent_y)
+        median_points = median_points or 1.0
+        extent_x = extent_x or 1.0
+        extent_y = extent_y or 1.0
+        extent = max(extent_x, extent_y)
 
         self.is_point_like = median_points < 2.0
-        extent_scale       = max(0.5, min(4.0, extent / 90.0))
-
+        extent_scale = max(0.5, min(4.0, extent / 90.0))
 
         point_scale = max(1.0, math.log10(max(total_points, 1)) - 3)  # ~1 at 10k, ~4.1 at 13M
 
         if total_points < 10_000:
-            self.min_zoom_simplified        = 0
-            self.max_zoom_simplified        = 0
-            self.simplification_multiplier  = 0.0
-            self.agg_bin_length_multiplier  = 0.0
+            self.min_zoom_simplified = 0
+            self.max_zoom_simplified = 0
+            self.simplification_multiplier = 0.0
+            self.agg_bin_length_multiplier = 0.0
         else:
             self.min_zoom_simplified = 0
             self.max_zoom_simplified = min(14, 8 + int(point_scale))
 
-            if self.is_point_like:
-                self.simplification_multiplier  = 0.0
-                self.agg_bin_length_multiplier  = 2.0 * point_scale * extent_scale
-            else:
-                self.simplification_multiplier  = 2.0 * point_scale * extent_scale
-                self.agg_bin_length_multiplier  = 0.5 * point_scale * extent_scale
-
+        if self.is_point_like:
+            self.min_zoom_simplified = 0
+            self.max_zoom_simplified = min(14, 8 + int(point_scale))
+            self.simplification_multiplier = 0.5 * point_scale * extent_scale
+            self.agg_bin_length_multiplier = 1.0 * point_scale * extent_scale
+        else:
+            self.min_zoom_simplified = 2
+            self.max_zoom_simplified = min(8, 4 + int(point_scale))
+            self.simplification_multiplier = 2.0 * point_scale * extent_scale
+            self.agg_bin_length_multiplier = 0.5 * point_scale * extent_scale
 
     def _generate_simplified_tables(self):
 
@@ -192,7 +194,8 @@ class DuckDBSource(Source):
                     if len(distinct_vals) <= 10:
                         non_geom_col_agg_query += f"MODE({col}) AS {col}, "
                     else:
-                        non_geom_col_agg_query += f"MEAN({col}) AS {col}, "
+                        non_geom_col_agg_query += f"MEAN({col}) AS {col}, " 
+                    non_geom_col_agg_query += f"SUM({col}) AS {col}_sum_aggr, " 
                 elif data_type in DUCKDB_TIMESTAMP_TYPES:
                     non_geom_col_agg_query += f"{col}, "
                     optional_time_col_group_by_suffix += f", {col}"
@@ -206,7 +209,7 @@ class DuckDBSource(Source):
                 ZOOM_SIMPLIFICATION_STEP * i
                 for i in range(
                     self.min_zoom_simplified // ZOOM_SIMPLIFICATION_STEP,
-                    (self.max_zoom_simplified // ZOOM_SIMPLIFICATION_STEP) + 1
+                    (self.max_zoom_simplified // ZOOM_SIMPLIFICATION_STEP) + 1,
                 )
             ]
 
@@ -243,9 +246,10 @@ class DuckDBSource(Source):
             else:
                 table_to_simplify = self.name
 
-            tolerance = self.simplification_multiplier / (2 ** zoom)
-            agg_bin_length = self.agg_bin_length_multiplier / (2 ** zoom)
-            bin_geom_keep_amount = max(int((4 * zoom) ** 2), 1)
+            tolerance = self.simplification_multiplier / (2**zoom)
+            agg_bin_length = self.agg_bin_length_multiplier / (2**zoom)
+            # bin_geom_keep_amount = max(int((4 * zoom) ** 2), 1)
+            bin_geom_keep_amount = max(int(100 / (zoom + 1)), 1)
 
             print(f"tolerance = {tolerance}")
             print(f"agg_bin_length = {agg_bin_length}")
@@ -277,18 +281,26 @@ class DuckDBSource(Source):
                                 THEN ST_Centroid(geom)
                                 WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTILINESTRING'
                                 THEN ST_Simplify(
-                                    (SELECT ST_Union_Agg(part_geom) FROM (
-                                        SELECT geom AS part_geom FROM (SELECT UNNEST(ST_Dump(geom), recursive := True)) 
+                                    (WITH parts AS (
+                                        SELECT UNNEST(ST_Dump(geom), recursive := True)
+                                    ),
+                                    top_parts AS (
+                                        SELECT geom FROM parts
                                         ORDER BY ST_Length(geom) DESC LIMIT {bin_geom_keep_amount}
-                                    )),
+                                    )
+                                    SELECT ST_Union_Agg(geom) FROM top_parts),
                                     {tolerance}
                                 )
                                 WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTIPOLYGON'
                                 THEN ST_Simplify(
-                                    (SELECT ST_Union_Agg(part_geom) FROM (
-                                        SELECT UNNEST(ST_Dump(geom), recursive := True) AS part_geom
-                                        ORDER BY ST_Area(part_geom) DESC LIMIT {bin_geom_keep_amount}
-                                    )),
+                                    (WITH parts AS (
+                                        SELECT UNNEST(ST_Dump(geom), recursive := True)
+                                    ),
+                                    top_parts AS (
+                                        SELECT geom FROM parts
+                                        ORDER BY ST_Area(geom) DESC LIMIT {bin_geom_keep_amount}
+                                    )
+                                    SELECT ST_Union_Agg(geom) FROM top_parts),
                                     {tolerance}
                                 )
                                 ELSE ST_Simplify(geom, {tolerance}) 
@@ -318,17 +330,16 @@ class DuckDBSource(Source):
             self.con.execute(f"CREATE INDEX {self.name}_{zoom}_idx ON zooms.{self.name}_{zoom} USING RTREE (geom);")
 
     def table_to_fetch(self, zoom: int | float):
-        max_zoom_to_use_simplified = min(self.max_zoom_simplified + ZOOM_SIMPLIFICATION_STEP, 20)
+        if self.max_zoom_simplified == 0 or zoom > self.max_zoom_simplified:
+            return self.name
 
+        # Round down to nearest simplification step
         zoom_to_fetch = max(
-            min(int(((zoom // ZOOM_SIMPLIFICATION_STEP) + 1) * ZOOM_SIMPLIFICATION_STEP), max_zoom_to_use_simplified),
+            (int(zoom) // ZOOM_SIMPLIFICATION_STEP) * ZOOM_SIMPLIFICATION_STEP,
             self.min_zoom_simplified,
         )
-        table_to_fetch = (
-            self.name if zoom_to_fetch >= max_zoom_to_use_simplified else f"zooms.{self.name}_{zoom_to_fetch}"
-        )
-        print(self.table_to_fetch)
-        return table_to_fetch
+
+        return f"zooms.{self.name}_{zoom_to_fetch}"
 
     # def create_geometry_variations(self, zoom):
     #     """
@@ -341,7 +352,6 @@ class DuckDBSource(Source):
         print(table_to_fetch)
 
         # TODO: only add filter if bounds_wkt is not None
-        print(bounds_wkt)
 
         query = f"""--sql
             WITH filtered_geoms AS (
@@ -373,7 +383,6 @@ class DuckDBSource(Source):
     def set_geojson_data(self, data: DuckDBPyRelation):
 
         df = preprocess_for_json(data.df())  # TODO: try removing this
-        print(df.columns)
 
         self.data_geojson = gpd.GeoDataFrame(df[[c for c in df.columns if c != "centroid"]], geometry="geom")
         self.data_geojson.set_crs(epsg=4326, inplace=True)
@@ -382,7 +391,6 @@ class DuckDBSource(Source):
         self.data_centroid_geojson = gpd.GeoDataFrame(df[[c for c in df.columns if c != "geom"]], geometry="centroid")
         self.data_centroid_geojson.set_crs(epsg=4326, inplace=True)
         self.data_centroid_geojson = geopandas_to_geojson(self.data_centroid_geojson)
-        print("yoooooooooo")
 
     def scan_columns(self):
         """

@@ -13,7 +13,7 @@ class LineLayer(Layer):
         self.maplibre_layer_type = LayerType.LINE
 
         self.properties['width'] = {
-            'value': 4,
+            'value': 2,
             'by': None,
             'to_maplibre_property': self.make_maplibre_width_property
         }
