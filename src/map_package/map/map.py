@@ -7,20 +7,24 @@ from maplibre.basemaps import Carto
 from maplibre.controls import FullscreenControl
 from typing import Literal, Callable
 from copy import deepcopy
-from map.layers import LAYERS
-from map.sources import Source, DynamicDataFrameSource, DuckDBSource, ParquetSource
-from map.layers.layer import Layer
-from map.filters import Filter, FILTER_TYPES_DICT
-from map.helpers import (
+from map_package.map.layers import LAYERS
+from map_package.map.sources import Source, DynamicDataFrameSource, DuckDBSource, ParquetSource, CubeSource, CubeParquetSource
+from map_package.map.layers.layer import Layer
+from map_package.map.filters import Filter, FILTER_TYPES_DICT
+from map_package.map.helpers import (
     spatial_duckdb_connect,
     buffer_wkt_polygon,
     maplibre_bounds_to_wkt,
     geojson_polygon_to_wkt,
     GLOBAL_MAP_BOUNDS_WKT,
 )
-from logs import LOGGER
+from map_package.logs import LOGGER
 
 MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
+
+# a zoom high enough that table_to_fetch()/_parquet_for_zoom() always resolve to the
+# full-resolution (base) table - used by full_resolution selection queries
+_FULL_RES_ZOOM = 10 ** 9
 
 
 class Map:
@@ -89,8 +93,11 @@ class Map:
             name: str,
             df: pl.DataFrame,
             selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None,
-            storage: Literal['duckdb', 'parquet'] = 'duckdb',
-            ram_bounded: bool = False
+            storage: Literal['duckdb', 'parquet', 'cube', 'cube_parquet'] = 'duckdb',
+            ram_bounded: bool = False,
+            dimensions: list[str] = None,
+            parse_dates: dict = None,
+            simplification=None
     ):
         """
         Add a dataframe as a data source that can be queried and rendered on the map.
@@ -103,18 +110,43 @@ class Map:
         :type selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']]
         :param storage: 'duckdb' keeps the simplified data as in-memory tables (fastest,
             more RAM); 'parquet' spills it to spatially-sorted parquet and streams from
-            there (low RAM, data outside the viewport never loaded).
-        :type storage: Literal['duckdb', 'parquet']
+            there (low RAM, data outside the viewport never loaded); 'cube' groups the
+            zoom tables by spatial bin x low-cardinality dimensions so filtering an
+            aggregated view stays correct (see CubeSource); 'cube_parquet' is the cube
+            aggregation spilled to parquet - the choice for large high-cardinality (e.g.
+            timestamped) data, since single-aggregate storage barely aggregates such
+            columns (they end up in the GROUP BY) whereas the cube buckets them.
+        :type storage: Literal['duckdb', 'parquet', 'cube', 'cube_parquet']
+        :param dimensions: cube storage only - explicit list of dimension columns; if
+            omitted they are auto-detected by cardinality.
+        :type dimensions: list[str]
         :param ram_bounded: EXPERIMENTAL (parquet storage only, may be removed): build the
             simplified tables in a throwaway on-disk DuckDB with a memory cap so peak RAM
             during generation stays bounded, instead of in the map's in-memory connection.
         :type ram_bounded: bool
+        :param parse_dates: {column: strptime format} for date/time string columns whose
+            format can't be safely auto-detected, e.g. {'when': '%d/%m/%Y'}. ISO-8601
+            strings are detected automatically and don't need this.
+        :type parse_dates: dict
+        :param simplification: a SimplificationPolicy deciding how much to simplify per
+            zoom (see map_package.map.simplification). Defaults to DensityPolicy, whose
+            aggressiveness scales continuously with the dataset's spatial density.
+        :type simplification: SimplificationPolicy
         """
 
         if storage == 'parquet':
-            self.sources[name] = ParquetSource(name, self.duckdb_con, df, ram_bounded=ram_bounded)
+            self.sources[name] = ParquetSource(name, self.duckdb_con, df, ram_bounded=ram_bounded,
+                                               parse_dates=parse_dates, simplification=simplification)
+        elif storage == 'cube':
+            self.sources[name] = CubeSource(name, self.duckdb_con, df, dimensions=dimensions,
+                                            parse_dates=parse_dates, simplification=simplification)
+        elif storage == 'cube_parquet':
+            self.sources[name] = CubeParquetSource(name, self.duckdb_con, df, dimensions=dimensions,
+                                                   ram_bounded=ram_bounded, parse_dates=parse_dates,
+                                                   simplification=simplification)
         else:
-            self.sources[name] = DuckDBSource(name, self.duckdb_con, df)
+            self.sources[name] = DuckDBSource(name, self.duckdb_con, df,
+                                              parse_dates=parse_dates, simplification=simplification)
 
         self.source_polars_schemas[name] = df.schema
 
@@ -133,7 +165,10 @@ class Map:
                 self.data_in_drawn_polygons[name] = {}
             if 'bounds' in selected_by:
                 self.bound_selectable_sources.append(name)
-                self.data_in_bounds[name] = df.head(0)  # TODO: test this <-
+                # start with an empty relation carrying the real get_data schema, so
+                # get_data_in_bounds always returns a (lazy) DuckDBPyRelation - the same
+                # type the view/filter refetch paths produce - rather than a polars frame.
+                self.data_in_bounds[name] = self.sources[name].get_data(0, GLOBAL_MAP_BOUNDS_WKT).limit(0)
             if ('bounds' not in selected_by) and ('polygon' not in selected_by): 
                 raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
 
@@ -413,12 +448,43 @@ class Map:
         for layer_name in self.layers[source_name]:
             self.m.set_filter(layer_name, maplibre_filters)
 
-        self._update_selection_data(source_name=source_name)
+        # Re-fetch and re-render with the SQL filter applied. Without this the layer keeps
+        # the previously loaded features and only the (fragile) client-side maplibre filter
+        # acts, so a filter change appeared to do nothing / drop everything until the next
+        # map move triggered a real refetch. This mirrors what _handle_view_update does.
+        # this also refreshes data_in_bounds with the filtered relation, so the bounds
+        # selection stays a lazy DuckDBPyRelation (no separate _update_selection_data
+        # bounds pass, which would re-materialize it to polars)
+        self._rerender_source(source_name)
+
         for polygon_id in self.drawn_polygons:
             self._update_selection_data(source_name=source_name, polygon_id=polygon_id)
 
-        self.bound_updated_needed = True 
+        self.bound_updated_needed = True
         self.polygon_selection_update_needed = True
+
+    def _rerender_source(self, source_name: str):
+        """
+        Re-fetch a source's data at the current zoom/bounds with the current filters
+        applied, and push it to its layers. Used when a filter changes (bounds/zoom
+        unchanged) so the map updates immediately instead of on the next map move.
+        """
+        source = self.sources.get(source_name)
+        if not isinstance(source, DuckDBSource):
+            return
+
+        zoom = self.current_zoom if self.current_zoom is not None else 0
+        # past the simplified levels we cull to the viewport; zoomed out we fetch globally,
+        # matching _handle_view_update so the whole (aggregated) world stays visible.
+        if zoom > source.min_zoom_simplified and self.bounds_wkt:
+            bounds_wkt = self.bounds_wkt
+        else:
+            bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+
+        data = source.get_data(zoom, bounds_wkt, self._build_source_filter_sql(source_name))
+        self.update_layer_data(source_name, data)
+        if source_name in self.data_in_bounds:
+            self.data_in_bounds[source_name] = data
 
     def _build_source_filter_sql(self, source_name: str):
         """
@@ -508,83 +574,69 @@ class Map:
         :return: The bundle path.
         :rtype: str
         """
-        from map.bundle import write_bundle
+        from map_package.map.bundle import write_bundle
         return write_bundle(self, path)
+
+    def _selection_query(self, source_name: str, selection_geom_sql: str, full_resolution: bool) -> DuckDBPyRelation:
+        """
+        A lazy relation of a source's data intersecting `selection_geom_sql` (a SQL
+        geometry expression), clipped to it, with the source's filters applied. Reads the
+        full-resolution base table when full_resolution, else the current-zoom
+        approximation. Geometry is returned as WKT text (this is the selection shape).
+        """
+        source = self.sources[source_name]
+        if not isinstance(source, DuckDBSource):
+            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
+
+        zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
+        table = source.table_to_fetch(zoom)
+
+        sql_filter_string = ""
+        for filter in self.filters[source_name].values():
+            sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+
+        # kept lazy (a DuckDBPyRelation) so callers materialize with .pl()/.df() only when
+        # needed - possibly after chaining further filtering onto it.
+        return self.duckdb_con.sql(f"""
+            SELECT
+                * EXCLUDE (geom, centroid),
+                ST_AsText(ST_Intersection(geom, {selection_geom_sql})) AS geom,
+                ST_AsText(ST_Centroid(ST_Intersection(geom, {selection_geom_sql}))) AS centroid
+            FROM {table}
+            WHERE ST_Intersects(geom, {selection_geom_sql})
+            {sql_filter_string}
+        """)
+
+    def _build_polygon_selection(self, source_name: str, polygon_id: str, full_resolution: bool) -> DuckDBPyRelation:
+        """Selection for one drawn polygon. Intersects the polygon only (NOT the viewport
+        bounds), so the result is stable as the map is panned/zoomed."""
+        poly = f"ST_GeomFromText('{self.drawn_polygons[polygon_id]}')"
+        return self._selection_query(source_name, poly, full_resolution)
 
     def _update_selection_data(self, source_name: str = None, polygon_id: str = None):
         """
-        Should be called by anything that could change what data on the map currently intersects the
-        visible bounds and/or the drawn polygons. I.e. filter changes might filter the contents of 
-        the selections, and we'd want that reflected when we fetch selection data. Likewise anytime the
-        polygons or the map itself moves, this gets called. 
-        
-        When polygon_id = None is provided, bound selections are updated. Otherwise update selections for 
-        specific polygons.
+        Refresh the cached polygon selection(s) after something that changes their contents
+        (a polygon drawn/edited, or a filter changed). Stores the default full-resolution,
+        viewport-independent relation; get_data_in_polygon(..., full_resolution=False)
+        recomputes the current-zoom approximation on demand instead.
 
-        This is only gets called internally - it just queries the data when the update happens and updates 
-        dictionaries storing the most up-to-date selections. The 'get_data...' functions are just accessing 
-        these dictionary entries. 
-
-        NOTE: polygon-selected data is also bound-selected. 
-        TODO: try polygon select outside of visible bounds
-        
-        :param source_name: Description
-        :type source_name: str
-        :param polygon_id: Description
-        :type polygon_id: str
+        Bound selections aren't cached here - they're maintained as the current-zoom
+        approximation in data_in_bounds by the view-update / filter-refetch path (and
+        get_data_in_bounds(..., full_resolution=True) recomputes full-res on demand).
         """
         if polygon_id is None:
-            sources_to_update = self.bound_selectable_sources
-            if source_name is not None:
-                if source_name not in self.bound_selectable_sources: 
-                    return 
-                sources_to_update = [source_name]
-            
-            intersection_geometry = f"ST_GeomFromText('{self.bounds_wkt}')"
-        else:
-            sources_to_update: list[str] = self.polygon_selectable_sources
-            if source_name is not None: 
-                if source_name not in self.polygon_selectable_sources:
-                    return 
-                sources_to_update = [source_name]
+            return
 
-            intersection_geometry = f"ST_Intersection(ST_GeomFromText('{self.drawn_polygons[polygon_id]}'), ST_GeomFromText('{self.bounds_wkt}'))"
+        sources_to_update = self.polygon_selectable_sources
+        if source_name is not None:
+            if source_name not in self.polygon_selectable_sources:
+                return
+            sources_to_update = [source_name]
 
         for source in sources_to_update:
-            if isinstance(self.sources[source], DuckDBSource):
-                table_to_fetch = self.sources[source].table_to_fetch(self.current_zoom)
-            else:
-                raise ValueError(f"Selection not supported for source type: {type(self.sources[source]).__name__}")
-
-            sql_filter_string = ""
-            for filter in self.filters[source].values():
-                sql_filter_string += f"AND {filter.to_sql_condition()}\n"
-            
-            # TODO: refactor: multiple source types.
-            result = self.duckdb_con.sql(f"""
-                SELECT
-                    * EXCLUDE (geom, centroid),
-                    ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
-                    ST_AsText(ST_Centroid(ST_Intersection(geom, {intersection_geometry}))) AS centroid
-                FROM {table_to_fetch}
-                WHERE ST_Intersects(geom, {intersection_geometry})
-                {sql_filter_string}
-            """).pl()
-
-            # with db_connect_func() as con:
-            #     result = con.sql(f"""
-            #         SELECT 
-            #             * EXCLUDE (geom, centroid), 
-            #             ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS geom,
-            #             ST_AsText(ST_Intersection(geom, {intersection_geometry})) AS centroid
-            #         FROM {table_to_fetch} 
-            #         WHERE ST_Intersects(geom, {intersection_geometry})
-            #         {sql_filter_string}""").pl()
-            #     
-            if polygon_id is None:
-                self.data_in_bounds[source] = result
-            else: 
-                self.data_in_drawn_polygons[source][polygon_id] = result
+            self.data_in_drawn_polygons[source][polygon_id] = self._build_polygon_selection(
+                source, polygon_id, full_resolution=True
+            )
 
     def _delete_polygon_selection_data(self, polygon_id: str):
         """
@@ -629,126 +681,163 @@ class Map:
     # ---------------------------------------------------------------
     # Functions for selecting data from the mapo
         
-    def get_data_in_polygon(self, source_name: str, polygon_id: str) -> pl.DataFrame:
+    def _empty_selection_relation(self, source_name: str, full_resolution: bool = True) -> DuckDBPyRelation:
         """
-        Return the data that intersects a specific drawn polygon on the map. Only returns data for 
-        sources created by add_data() with 'polygons' in the 'selected_by' argument. Returns 
-        a polars dataframe.
-        
-        :param source_name: Which data source (optional)
+        A 0-row DuckDBPyRelation with the exact schema a polygon selection produces.
+        Returned when nothing is selected so callers get an empty frame with the right
+        columns/types (via .pl()/.df()) instead of None - no 0-row guards needed
+        downstream. The geometry content is irrelevant (WHERE 1=0), so we skip the
+        intersection clip; only the column names/types matter (they differ between the
+        full-resolution base table and a zoom approximation, so match the resolution).
+        """
+        source = self.sources[source_name]
+        if not isinstance(source, DuckDBSource):
+            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
+        zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
+        table = source.table_to_fetch(zoom)
+        return self.duckdb_con.sql(f"""
+            SELECT
+                * EXCLUDE (geom, centroid),
+                ST_AsText(geom) AS geom,
+                ST_AsText(ST_Centroid(geom)) AS centroid
+            FROM {table}
+            WHERE 1=0
+        """)
+
+    def _union_polygon_selection(self, source_name: str, polygon_ids, full_resolution: bool) -> DuckDBPyRelation:
+        """UNION ALL the per-polygon selection relations (empty relation if none)."""
+        rel = None
+        for polygon_id in polygon_ids:
+            r = self.get_data_in_polygon(source_name, polygon_id, full_resolution=full_resolution)
+            rel = r if rel is None else rel.union(r)
+        return rel if rel is not None else self._empty_selection_relation(source_name, full_resolution)
+
+    def get_data_in_polygon(self, source_name: str, polygon_id: str, full_resolution: bool = True) -> DuckDBPyRelation:
+        """
+        Return the data that intersects a specific drawn polygon on the map, as a lazy
+        DuckDBPyRelation (materialize with .pl()/.df() when needed). Only for sources
+        created by add_data() with 'polygon' in 'selected_by'.
+
+        The polygon selection intersects the drawn polygon only (not the viewport), so it
+        is stable as you pan/zoom.
+
+        :param source_name: Which data source
         :type source_name: str
         :param polygon_id: The id of the drawn polygon (see self.drawn_polygons).
         :type polygon_id: str
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
+        :param full_resolution: True (default) selects from the underlying full-resolution
+            data; False selects from the current-zoom approximation (aggregated) instead.
+        :type full_resolution: bool
+        :rtype: DuckDBPyRelation
         """
         if source_name not in self.polygon_selectable_sources:
             raise ValueError(f'{source_name} was not set as a polygon-selectable source.')
-        if polygon_id not in self.data_in_drawn_polygons[source_name]:
+        if polygon_id not in self.drawn_polygons:
             raise ValueError(f'Missing data for the polygon id: {polygon_id}')
-        return self.data_in_drawn_polygons[source_name][polygon_id]
-    
-    def get_data_in_polygons(self, source_name: str = None, polygon_ids: list[str] | set[str] = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+        # the full-res selection is cached (and kept current by _update_selection_data on
+        # draw/filter changes); the approximation is cheap to build lazily on demand
+        if full_resolution:
+            cached = self.data_in_drawn_polygons[source_name].get(polygon_id)
+            if cached is not None:
+                return cached
+        return self._build_polygon_selection(source_name, polygon_id, full_resolution)
+
+    def get_data_in_polygons(self, source_name: str = None, polygon_ids: list[str] | set[str] = None,
+                             full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
-        Return the data that intersects ANY drawn polygons on the map. Only returns data for 
-        sources created by add_data() with 'polygons' in the 'selected_by' argument. Returns 
-        a polars dataframe (or dictionary of dataframes if source_name not specified)
-        
-        :param source_name: Which data source (optional)
+        Return the data that intersects ANY drawn polygons on the map, as a lazy
+        DuckDBPyRelation (or a dict of them, keyed by source, if source_name is None).
+        Only for sources created by add_data() with 'polygon' in 'selected_by'. When
+        nothing is selected the relation has 0 rows but the correct schema.
+
+        :param source_name: Which data source (optional; all polygon-selectable if omitted)
         :type source_name: str
-        :param polygon_ids: Optional subset of polygons to consider, if you know the polygon ids (see self.drawn_polygons).
+        :param polygon_ids: Optional subset of polygons to consider (see self.drawn_polygons).
         :type polygon_ids: list[str] | set[str]
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
+        :param full_resolution: select from full-resolution data (default) vs the current-zoom
+            approximation. See get_data_in_polygon.
+        :type full_resolution: bool
+        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
         """
 
-        if len(self.polygon_selectable_sources) == 0: 
-            raise ValueError(f"To use this function, you need to create at least 1 source via self.add_data(..., select_by='polygon')")
+        if len(self.polygon_selectable_sources) == 0:
+            raise ValueError("To use this function, you need to create at least 1 source via self.add_data(..., selected_by='polygon')")
 
         if polygon_ids is None:
             polygon_ids = list(self.drawn_polygons.keys())
 
-        if len(polygon_ids) == 0: 
-            if source_name is not None: 
-                return pl.DataFrame(schema=self.source_polars_schemas[source_name])
-            else: 
-                return {s: pl.DataFrame(schema=self.source_polars_schemas[s]) for s in self.polygon_selectable_sources}
-        
-        if source_name is not None: 
-            df = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
-            self.source_polars_schemas[source_name] = df.schema
-            return df
-        else: 
-            selections = {}
-            for source_name in self.polygon_selectable_sources:
-                selections[source_name] = pl.concat([self.get_data_in_polygon(source_name, polygon_id) for polygon_id in polygon_ids], how='vertical')
-                self.source_polars_schemas[source_name] = selections[source_name].schema
-            return selections
+        if source_name is not None:
+            if source_name not in self.polygon_selectable_sources:
+                raise ValueError(f'{source_name} was not set as a polygon-selectable source.')
+            return self._union_polygon_selection(source_name, polygon_ids, full_resolution)
 
-    def get_data_in_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
-        """
-        Return the data that intersects the SELECTED drawn polygons on the map. Only returns 
-        data for sources created by add_data() with 'polygons' in the 'selected_by' argument. 
-        Returns a polars dataframe (or dictionary of dataframes if source_name not specified)
-        
-        :param source_name: Which data source (optional)
-        :type source_name: str
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
-        """
-        return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids)
-    
-    def get_data_in_not_selected_polygons(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
-        """
-        Return the data that intersects the NOT-SELECTED drawn polygons on the map. Only returns 
-        data for sources created by add_data() with 'polygons' in the 'selected_by' argument. 
-        Returns a polars dataframe (or dictionary of dataframes if source_name not specified)
-        
-        :param source_name: Which data source (optional)
-        :type source_name: str
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
-        """
-        return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids)
+        return {s: self._union_polygon_selection(s, polygon_ids, full_resolution) for s in self.polygon_selectable_sources}
 
-    def get_data_in_bounds(self, source_name: str = None) -> pl.DataFrame | dict[str, pl.DataFrame]:
+    def get_data_in_selected_polygons(self, source_name: str = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
-        Return the data that is visible in the map - i.e. query the data who's geometries interesect 
-        the current map bounds. Only returns data for sources created by add_data() with 'polygons' 
-        in the 'selected_by' argument. Returns a polars dataframe (or dictionary of dataframes if 
-        source_name not specified)
+        Like get_data_in_polygons but restricted to the SELECTED drawn polygons. Returns a
+        lazy DuckDBPyRelation (or a dict of them if source_name is None).
 
         :param source_name: Which data source (optional)
         :type source_name: str
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
+        :param full_resolution: select from full-resolution data (default). See get_data_in_polygon.
+        :type full_resolution: bool
+        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
         """
+        return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids, full_resolution=full_resolution)
+
+    def get_data_in_not_selected_polygons(self, source_name: str = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+        """
+        Like get_data_in_polygons but restricted to the NOT-SELECTED drawn polygons. Returns
+        a lazy DuckDBPyRelation (or a dict of them if source_name is None).
+
+        :param source_name: Which data source (optional)
+        :type source_name: str
+        :param full_resolution: select from full-resolution data (default). See get_data_in_polygon.
+        :type full_resolution: bool
+        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
+        """
+        return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids, full_resolution=full_resolution)
+
+    def get_data_in_bounds(self, source_name: str = None, full_resolution: bool = False) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+        """
+        Return the data visible in the map - i.e. the data whose geometries intersect the
+        current map bounds - as a lazy DuckDBPyRelation (or a dict of them, keyed by
+        source, if source_name is None). Only for sources created by add_data() with
+        'bounds' in 'selected_by'. When nothing is in view the relation has 0 rows but the
+        correct schema.
+
+        :param source_name: Which data source (optional; all bound-selectable if omitted)
+        :type source_name: str
+        :param full_resolution: False (default) returns the current-zoom approximation
+            already maintained for rendering (cheap - the point of bounds selection is
+            "what's on screen", and at whole-world zoom the full data could be enormous);
+            True re-queries the underlying full-resolution data in the current bounds.
+        :type full_resolution: bool
+        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
+        """
+
+        if source_name is None:
+            return {s: self.get_data_in_bounds(s, full_resolution=full_resolution) for s in self.bound_selectable_sources}
 
         if source_name not in self.bound_selectable_sources:
             raise ValueError(f'{source_name} was not set as a bound-selectable source.')
-        
-        if source_name is not None and source_name in self.data_in_bounds: 
+
+        if not full_resolution:
             return self.data_in_bounds[source_name]
-        else:
-            return self.data_in_bounds
 
-    def get_data_in_bounds_polars(self, source_name: str) -> pl.DataFrame :
+        bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
+        return self.sources[source_name].get_data(_FULL_RES_ZOOM, bounds_wkt, self._build_source_filter_sql(source_name))
+
+    def get_data_in_bounds_polars(self, source_name: str, full_resolution: bool = False) -> pl.DataFrame:
         """
-        Return the data that is visible in the map - i.e. query the data who's geometries interesect 
-        the current map bounds. Only returns data for sources created by add_data() with 'polygons' 
-        in the 'selected_by' argument. Returns a polars dataframe (or dictionary of dataframes if 
-        source_name not specified)
+        Convenience wrapper around get_data_in_bounds that materializes to polars (0 rows
+        with the correct schema when nothing is in view).
 
-        :param source_name: Which data source (optional)
+        :param source_name: Which data source
         :type source_name: str
-        :return:
-        :rtype: DataFrame | dict[str, DataFrame]
+        :param full_resolution: see get_data_in_bounds.
+        :type full_resolution: bool
+        :rtype: pl.DataFrame
         """
-
-        if source_name not in self.bound_selectable_sources:
-            raise ValueError(f'{source_name} was not set as a bound-selectable source.')
-
-        # data_in_bounds may hold a duckdb relation (from a view update) or a polars
-        # frame (from a selection update); normalise to polars either way.
-        data = self.data_in_bounds[source_name]
-        return data if isinstance(data, pl.DataFrame) else data.pl()
+        return self.get_data_in_bounds(source_name, full_resolution=full_resolution).pl()

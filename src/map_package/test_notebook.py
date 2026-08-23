@@ -7,7 +7,7 @@ app = marimo.App(width="medium", css_file="", sql_output="polars")
 @app.cell
 def _():
     import marimo as mo
-    from ui.marimo import Map, layer_options, filter_options
+    from map_package.ui.marimo import Map, layer_options, filter_options
     # from map.map import Map
     import polars as pl
     import numpy as np
@@ -23,7 +23,7 @@ def _():
     #population_aus = pl.read_csv('population_aus_2018-10-01.csv')# .head(100000)
     #test_data  = test_data.rename({'route_linestring' : 'geom'})
     #test_data = test_data.rename({'convex_hull' : 'geom'})
-    from map.preprocess import preprocess_df
+    from map_package.map.preprocess import preprocess_df
 
     return
 

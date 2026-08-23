@@ -1,5 +1,5 @@
 from abc import ABC
-from map.sources.source import Source
+from map_package.map.sources.source import Source
 
 
 class Filter(ABC):

@@ -1,4 +1,11 @@
 """
+LEGACY / UNMAINTAINED - kept for reference, not part of the supported API.
+
+This is the Track-2 (JS / duckdb-wasm) serialization artifact. The project is currently
+Python-first, so this module is frozen: it has no test coverage, does not handle
+ParquetSource (whose in-memory tables are dropped after export), and will be rewritten
+or removed when the WASM path is picked up again. Don't build on it.
+
 IR (intermediate representation) bundle: serialize a Map's processed data + configured
 sources/layers/filters to a self-contained directory that BOTH runtimes can consume:
 
@@ -26,12 +33,12 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from map.config import ZOOM_SIMPLIFICATION_STEP
+from map_package.map.config import ZOOM_SIMPLIFICATION_STEP
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
-    from map.sources.duckdb_source import DuckDBSource
-    from map.layers.layer import Layer
+    from map_package.map.sources.duckdb_source import DuckDBSource
+    from map_package.map.layers.layer import Layer
 
 BUNDLE_VERSION = 0
 
@@ -225,7 +232,7 @@ def write_bundle(map_obj, path: str) -> str:
     skipped with a note in the manifest (handled in later increments).
     """
     # Imported here to avoid a circular import (map.map imports very little at call time).
-    from map.sources.duckdb_source import DuckDBSource
+    from map_package.map.sources.duckdb_source import DuckDBSource
 
     os.makedirs(path, exist_ok=True)
     sources_dir = os.path.join(path, "sources")

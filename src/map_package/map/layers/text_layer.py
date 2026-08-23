@@ -1,7 +1,7 @@
 import numpy as np
 from maplibre import LayerType
-from map.sources import Source
-from map.layers.layer import Layer
+from map_package.map.sources import Source
+from map_package.map.layers.layer import Layer
 
 
 class TextLayer(Layer):

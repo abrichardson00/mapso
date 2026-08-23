@@ -1,11 +1,11 @@
 import marimo as mo
 import polars as pl
-from map.config import COLORMAPS
-from map.helpers import render_cmap_png
-from map.layers import Layer, HeatmapLayer, LineLayer, CircleLayer, TextLayer
-from map.sources import Source
-from map import Map
-from logs import LOGGER
+from map_package.map.config import COLORMAPS
+from map_package.map.helpers import render_cmap_png
+from map_package.map.layers import Layer, HeatmapLayer, LineLayer, CircleLayer, TextLayer
+from map_package.map.sources import Source
+from map_package.map import Map
+from map_package.logs import LOGGER
 
 
 def color_dropdown():

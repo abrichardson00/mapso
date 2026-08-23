@@ -1,5 +1,5 @@
 import marimo as mo
-from map import Map
+from map_package.map import Map
 
 
 class MarimoMap(Map):

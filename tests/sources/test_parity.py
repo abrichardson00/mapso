@@ -1,19 +1,18 @@
-from conftest import EUROPE_POLY, EUROPE_VIEW, EUROPE_WKT, SEA_POLY, SEA_WKT
+"""
+Cross-variation equivalence: the duckdb (in-memory) and parquet (on-disk) backends must
+render and select identically, and parquet must free its in-memory tables.
+"""
+from map_package.map import Map
+from testutil import EUROPE_POLY, EUROPE_VIEW, EUROPE_WKT, SEA_POLY, SEA_WKT
 
 
 def _exercise(df, storage, layer="circle"):
-    """Build a ports/fields map, render a viewport, and select a polygon.
-    Returns (map, render_feature_count, selection_row_count)."""
-    from map import Map
-
     m = Map()
     m.add_data("src", df, selected_by=["polygon", "bounds"], storage=storage)
     m.add_layer("src", layer)
     m.show()
-
     m.handle_update({"type": "change", "name": "view_state", "new": EUROPE_VIEW})
-    render_features = len(m.sources["src"].data_geojson["features"])
-    return m, render_features
+    return m, len(m.sources["src"].data_geojson["features"])
 
 
 def _select(m, wkt, poly):
@@ -21,27 +20,23 @@ def _select(m, wkt, poly):
     m.bounds_wkt = wkt
     m.handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": poly}]})
-    return len(m.get_data_in_polygon("src", "p1"))
+    return len(m.get_data_in_polygon("src", "p1").pl())
 
 
-def test_duckdb_and_parquet_render_agree(ports_df):
+def test_render_agrees(ports_df):
     _, feats_duckdb = _exercise(ports_df, "duckdb")
     _, feats_parquet = _exercise(ports_df, "parquet")
     assert feats_duckdb == feats_parquet
 
 
-def test_duckdb_and_parquet_selection_agree(ports_df):
+def test_selection_agrees(ports_df):
     m_duckdb, _ = _exercise(ports_df, "duckdb")
     m_parquet, _ = _exercise(ports_df, "parquet")
-    n_duckdb = _select(m_duckdb, EUROPE_WKT, EUROPE_POLY)
-    n_parquet = _select(m_parquet, EUROPE_WKT, EUROPE_POLY)
-    assert n_duckdb == n_parquet > 0
+    assert _select(m_duckdb, EUROPE_WKT, EUROPE_POLY) == _select(m_parquet, EUROPE_WKT, EUROPE_POLY) > 0
 
 
 def test_parquet_polygon_geometry_roundtrip(fields_df):
     # polygons must survive the GeoJSON-text -> geometry reconstruction on the parquet path
-    from map import Map
-
     counts = {}
     for storage in ("duckdb", "parquet"):
         m = Map()
@@ -51,14 +46,11 @@ def test_parquet_polygon_geometry_roundtrip(fields_df):
         m.bounds_wkt = SEA_WKT
         m.handle_update({"type": "change", "name": "draw_features_created",
                          "new": [{"id": "p1", "geometry": SEA_POLY}]})
-        counts[storage] = len(m.get_data_in_polygon("src", "p1"))
-
+        counts[storage] = len(m.get_data_in_polygon("src", "p1").pl())
     assert counts["duckdb"] == counts["parquet"] > 0
 
 
 def test_parquet_frees_in_memory_tables(ports_df):
-    from map import Map
-
     def source_tables(m):
         rows = m.duckdb_con.sql("SELECT table_name FROM information_schema.tables").fetchall()
         return [t for (t,) in rows if t == "src" or t.startswith("src_")]

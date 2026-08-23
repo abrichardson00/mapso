@@ -1,21 +1,21 @@
 import json
-import math
 
 import polars as pl
 import pandas as pd
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
 from maplibre.sources import GeoJSONSource
-from map.sources.source import Source
-from map.preprocess import preprocess_df
-from map.helpers import GLOBAL_MAP_BOUNDS_WKT
-from config import (
+from map_package.map.sources.source import Source
+from map_package.map.preprocess import preprocess_df
+from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from map_package.config import (
     DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER,
     DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID,
     DUCKDB_NUMERIC_TYPES,
     DUCKDB_TIMESTAMP_TYPES,
 )
-from map.config import ZOOM_SIMPLIFICATION_STEP
-from logs import LOGGER
+from map_package.map.config import ZOOM_SIMPLIFICATION_STEP
+from map_package.map.simplification import DatasetStats, DEFAULT_POLICY, SimplificationPolicy
+from map_package.logs import LOGGER
 
 
 def _json_safe(value):
@@ -29,9 +29,14 @@ class DuckDBSource(Source):
     A map data source backed by DuckDB tables, with per-zoom simplified copies.
     """
 
-    def __init__(self, name: str, con: DuckDBPyConnection, df: pl.DataFrame | pd.DataFrame):
+    def __init__(self, name: str, con: DuckDBPyConnection, df: pl.DataFrame | pd.DataFrame,
+                 parse_dates: dict = None, simplification: SimplificationPolicy = None):
         super().__init__(name)
         self.con = con
+        # {column: strptime format} for date/time strings we can't safely auto-detect
+        self._parse_dates = parse_dates or {}
+        # pluggable strategy deciding how much to simplify per zoom (see map.simplification)
+        self._policy = simplification or DEFAULT_POLICY()
 
         # TODO: scan the dataset and determine how much simplification is needed
         # self.min_zoom_simplified = MIN_ZOOM_SIMPLIFIED
@@ -92,7 +97,46 @@ class DuckDBSource(Source):
                     CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type
                 FROM geom_table
             );""")
+        # normalise before indexing: ALTER COLUMN is blocked while an index exists
+        self._normalize_date_strings()
         self.con.execute(f"CREATE INDEX {self.name}_idx ON {self.name} USING RTREE (geom);")
+
+    def _normalize_date_strings(self):
+        """
+        Cast VARCHAR columns holding ISO-8601 dates/timestamps (yyyy-mm-dd[ hh:mm:ss]) to
+        real TIMESTAMP, so they get range/time filtering instead of being treated as
+        categories. Only unambiguous ISO strings are auto-converted; ambiguous formats
+        (e.g. dd/mm/yyyy) must be given explicitly via add_data(parse_dates=...).
+        """
+        # explicit user-supplied formats first (strptime raises on a real mismatch)
+        for col, fmt in self._parse_dates.items():
+            q = f'"{col}"'
+            self.con.execute(
+                f"ALTER TABLE {self.name} ALTER COLUMN {q} SET DATA TYPE TIMESTAMP USING strptime({q}, '{fmt}')"
+            )
+            LOGGER.debug("parsed column %s with format %s", col, fmt)
+
+        described = self.con.sql(f"DESCRIBE {self.name}").pl()
+        for row in described.iter_rows(named=True):
+            col, dtype = row["column_name"], row["column_type"]
+            if dtype != "VARCHAR":
+                continue
+            q = f'"{col}"'
+            non_null, iso = self.con.sql(f"""
+                SELECT
+                    COUNT(*) FILTER (WHERE {q} IS NOT NULL),
+                    COUNT(*) FILTER (
+                        WHERE strpos({q}, '-') > 0
+                          AND length({q}) >= 8
+                          AND try_cast({q} AS TIMESTAMP) IS NOT NULL
+                    )
+                FROM {self.name}
+            """).fetchone()
+            if non_null and iso == non_null:
+                self.con.execute(
+                    f"ALTER TABLE {self.name} ALTER COLUMN {q} SET DATA TYPE TIMESTAMP USING try_cast({q} AS TIMESTAMP)"
+                )
+                LOGGER.debug("cast ISO date-string column %s to TIMESTAMP", col)
 
     def _scan_data(self):
         """
@@ -123,32 +167,28 @@ class DuckDBSource(Source):
         median_points = median_points or 1.0
         extent_x = extent_x or 1.0
         extent_y = extent_y or 1.0
-        extent = max(extent_x, extent_y)
 
         self.is_point_like = median_points < 2.0
-        extent_scale = max(0.5, min(4.0, extent / 90.0))
+        feature_count = self.con.sql(f"SELECT COUNT(*) FROM {self.name}").fetchone()[0]
 
-        point_scale = max(1.0, math.log10(max(total_points, 1)) - 3)  # ~1 at 10k, ~4.1 at 13M
+        # the pluggable policy turns these stats into a zoom plan (how much to simplify)
+        stats = DatasetStats(
+            feature_count=feature_count,
+            extent_x=extent_x,
+            extent_y=extent_y,
+            is_point_like=self.is_point_like,
+            median_points=median_points,
+            total_vertices=total_points,
+        )
+        self._plan = self._policy.plan(stats)
+        self.min_zoom_simplified = self._plan.min_zoom
+        self.max_zoom_simplified = self._plan.max_zoom
 
-        if total_points < 10_000:
-            self.min_zoom_simplified = 0
-            self.max_zoom_simplified = 0
-            self.simplification_multiplier = 0.0
-            self.agg_bin_length_multiplier = 0.0
-        else:
-            self.min_zoom_simplified = 0
-            self.max_zoom_simplified = min(14, 8 + int(point_scale))
+    def _bin_length(self, zoom: int | float) -> float:
+        return self._plan.bin_length(zoom)
 
-        if self.is_point_like:
-            self.min_zoom_simplified = 0
-            self.max_zoom_simplified = min(14, 8 + int(point_scale))
-            self.simplification_multiplier = 0.5 * point_scale * extent_scale
-            self.agg_bin_length_multiplier = 1.0 * point_scale * extent_scale
-        else:
-            self.min_zoom_simplified = 2
-            self.max_zoom_simplified = min(8, 4 + int(point_scale))
-            self.simplification_multiplier = 2.0 * point_scale * extent_scale
-            self.agg_bin_length_multiplier = 0.5 * point_scale * extent_scale
+    def _simplify_tolerance(self, zoom: int | float) -> float:
+        return self._plan.simplify_tolerance(zoom)
 
     def _generate_simplified_tables(self):
 
@@ -225,8 +265,8 @@ class DuckDBSource(Source):
             else:
                 table_to_simplify = self.name
 
-            tolerance = self.simplification_multiplier / (2**zoom)
-            agg_bin_length = self.agg_bin_length_multiplier / (2**zoom)
+            tolerance = self._simplify_tolerance(zoom)
+            agg_bin_length = self._bin_length(zoom)
             # bin_geom_keep_amount = max(int((4 * zoom) ** 2), 1)
             bin_geom_keep_amount = max(int(100 / (zoom + 1)), 1)
 
@@ -406,51 +446,48 @@ class DuckDBSource(Source):
 
             if row["data_type"] in DUCKDB_NUMERIC_TYPES or row["data_type"] in DUCKDB_TIMESTAMP_TYPES:
 
+                is_timestamp = row["data_type"] in DUCKDB_TIMESTAMP_TYPES
                 self.columns[col]["data_type"] = row["data_type"]
 
-                min_value = (
-                    self.con.sql(
-                        f"SELECT MIN({col}) AS {col} FROM {self.name} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                    )
-                    .pl()[col]
-                    .item(0)
-                )
+                # isnan is only defined for floats, so only apply it to numeric columns
+                not_null = f"{col} IS NOT NULL" if is_timestamp else f"(NOT isnan({col})) AND ({col} IS NOT NULL)"
 
-                min_value_most_agged = (
-                    self.con.sql(
-                        f"SELECT MIN({col}) AS {col} FROM zooms.{self.name}_{self.min_zoom_simplified} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                    )
-                    .pl()[col]
-                    .item(0)
-                )
-                min_value = min([v for v in (min_value, min_value_most_agged) if v is not None], default=None)
+                mins = [self.con.sql(f"SELECT MIN({col}) AS {col} FROM {self.name} WHERE {not_null}").pl()[col].item(0)]
+                maxs = [self.con.sql(f"SELECT MAX({col}) AS {col} FROM {self.name} WHERE {not_null}").pl()[col].item(0)]
+                # blend with the most-aggregated table too, but only if we actually built it
+                if self.max_zoom_simplified > 0:
+                    zoom_table = f"zooms.{self.name}_{self.min_zoom_simplified}"
+                    mins.append(self.con.sql(f"SELECT MIN({col}) AS {col} FROM {zoom_table} WHERE {not_null}").pl()[col].item(0))
+                    maxs.append(self.con.sql(f"SELECT MAX({col}) AS {col} FROM {zoom_table} WHERE {not_null}").pl()[col].item(0))
+
+                min_value = min([v for v in mins if v is not None], default=None)
+                max_value = max([v for v in maxs if v is not None], default=None)
                 self.columns[col]["min"] = min_value
-
-                max_value = (
-                    self.con.sql(
-                        f"SELECT MAX({col}) AS {col} FROM {self.name} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                    )
-                    .pl()[col]
-                    .item(0)
-                )
-
-                max_value_most_agged = (
-                    self.con.sql(
-                        f"SELECT MAX({col}) AS {col} FROM zooms.{self.name}_{self.min_zoom_simplified} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                    )
-                    .pl()[col]
-                    .item(0)
-                )
-                max_value = max([v for v in (max_value, max_value_most_agged) if v is not None], default=None)
                 self.columns[col]["max"] = max_value
 
-                if max_value is not None and min_value is not None:
+                bin_size = 100
+                if max_value is not None and min_value is not None and max_value != min_value:
 
-                    if row["data_type"] in DUCKDB_NUMERIC_TYPES:
+                    if is_timestamp:
+                        # bucket on epoch seconds, convert bin centres back to timestamps
+                        self.columns[col]["histogram"] = self.con.sql(f"""--sql
+                            WITH bounds AS (
+                                SELECT epoch(MIN({col})) AS mn, epoch(MAX({col})) AS mx
+                                FROM {self.name} WHERE {col} IS NOT NULL
+                            ),
+                            with_bins AS (
+                                SELECT
+                                    FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) AS bin,
+                                    CAST(to_timestamp(((FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) / {bin_size}) * (mx - mn)) + mn) AS TIMESTAMP) AS {col}
+                                FROM {self.name}, bounds WHERE {col} IS NOT NULL
+                            )
+                            SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
+                        """).pl()
+                        self.columns[col]["default_filter_type"] = "range"
+
+                    else:
                         dist = max_value - min_value
                         if dist > 0.00000001:
-
-                            bin_size = 100
                             if col == "n_geoms_aggregated":
                                 self.columns[col]["histogram"] = pl.from_dict(
                                     {col: [i + min_value for i in range(dist)], "count": [1 for i in range(dist)]}
@@ -461,18 +498,18 @@ class DuckDBSource(Source):
                                         SELECT
                                             FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) AS bin,
                                             ((FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) / {bin_size}) * {dist}) + {min_value} AS {col}
-                                        FROM {self.name}     
+                                        FROM {self.name}
                                     )
-                                                                                                                
                                     SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
                                     """).pl()
 
-                            self.columns[col]["normalize_mapping"] = lambda x: (x - min_value) / (max_value - min_value)
+                            # bind lo/hi as defaults so each column keeps its own range
+                            # (a bare closure captures the loop var and, once the loop
+                            # moves to a constant column where hi == lo, divides by zero)
+                            self.columns[col]["normalize_mapping"] = (
+                                lambda x, lo=min_value, hi=max_value: (x - lo) / (hi - lo) if hi != lo else 0.0
+                            )
                             self.columns[col]["default_filter_type"] = "range"
-
-                    # TODO:
-                    # if row['data_type'] in DUCKDB_TIMESTAMP_TYPES:
-                    #     ...
 
         # info on geometry types
         distinct_vals_df = self.con.execute(

@@ -1,6 +1,6 @@
 import numpy as np
-from map.sources import Source
-from map.layers.layer import Layer
+from map_package.map.sources import Source
+from map_package.map.layers.layer import Layer
 from abc import ABC
 
 
@@ -44,9 +44,11 @@ class PointLayer(Layer, ABC):
         elif max_value - min_value < 0.00000001:
             return self._add_zoom_scaling_to_radius_property(radius)
 
+        # radius grows with the aggregated count, but never below the base radius, so
+        # single (count=1) features at full resolution stay visible instead of vanishing
         paired_list = [
-            [float(val), float((((val - min_value) / (max_value - min_value)) + (1.0 / min(max_value, 10))) * radius)]
-            for val in np.linspace(min_value, max_value, min(max_value, 10), endpoint=False)
+            [float(val), float(radius * (1.0 + 2.0 * (val - min_value) / (max_value - min_value)))]
+            for val in np.linspace(min_value, max_value, int(min(max_value, 10)), endpoint=False)
         ]
 
         data_driven_radius = ["interpolate", ["linear"], ["get", radius_by_col]] + [

@@ -3,8 +3,8 @@ import polars as pl
 import duckdb
 from duckdb import DuckDBPyConnection
 from abc import ABC
-from config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
-from logs import LOGGER
+from map_package.config import DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER, DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID, DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
+from map_package.logs import LOGGER
 
 
 class Source(ABC):
@@ -68,35 +68,40 @@ class Source(ABC):
 
                 if row["data_type"] in DUCKDB_NUMERIC_TYPES or row["data_type"] in DUCKDB_TIMESTAMP_TYPES:
 
+                    is_timestamp = row["data_type"] in DUCKDB_TIMESTAMP_TYPES
                     self.columns[col]["data_type"] = row["data_type"]
 
-                    min_value = (
-                        con.sql(
-                            f"SELECT MIN({col}) AS {col} FROM {name} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                        )
-                        .pl()[col]
-                        .item(0)
-                    )
+                    # isnan is only defined for floats, so only apply it to numeric columns
+                    not_null = f"{col} IS NOT NULL" if is_timestamp else f"(NOT isnan({col})) AND ({col} IS NOT NULL)"
 
+                    min_value = con.sql(f"SELECT MIN({col}) AS {col} FROM {name} WHERE {not_null}").pl()[col].item(0)
                     self.columns[col]["min"] = min_value
-
-                    max_value = (
-                        con.sql(
-                            f"SELECT MAX({col}) AS {col} FROM {name} WHERE (NOT isnan({col})) AND ({col} IS NOT NULL)"
-                        )
-                        .pl()[col]
-                        .item(0)
-                    )
-
+                    max_value = con.sql(f"SELECT MAX({col}) AS {col} FROM {name} WHERE {not_null}").pl()[col].item(0)
                     self.columns[col]["max"] = max_value
 
-                    if max_value is not None and min_value is not None:
+                    bin_size = 100
+                    if max_value is not None and min_value is not None and max_value != min_value:
 
-                        if row["data_type"] in DUCKDB_NUMERIC_TYPES:
+                        if is_timestamp:
+                            # bucket on epoch seconds, then convert bin centres back to timestamps
+                            self.columns[col]["histogram"] = con.sql(f"""--sql
+                                WITH bounds AS (
+                                    SELECT epoch(MIN({col})) AS mn, epoch(MAX({col})) AS mx
+                                    FROM {name} WHERE {col} IS NOT NULL
+                                ),
+                                with_bins AS (
+                                    SELECT
+                                        FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) AS bin,
+                                        CAST(to_timestamp(((FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) / {bin_size}) * (mx - mn)) + mn) AS TIMESTAMP) AS {col}
+                                    FROM {name}, bounds WHERE {col} IS NOT NULL
+                                )
+                                SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
+                            """).pl()
+                            self.columns[col]["default_filter_type"] = "range"
+
+                        else:
                             dist = max_value - min_value
                             if dist > 0.00000001:
-
-                                bin_size = 100
                                 if col == "n_geoms_aggregated":
                                     self.columns[col]["histogram"] = pl.from_dict(
                                         {col: [i + min_value for i in range(dist)], "count": [1 for i in range(dist)]}
@@ -108,9 +113,8 @@ class Source(ABC):
                                             SELECT
                                                 FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) AS bin,
                                                 ((FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) / {bin_size}) * {dist}) + {min_value} AS {col}
-                                            FROM {name}     
+                                            FROM {name}
                                         )
-                                                                                                                    
                                         SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
                                         """
                                     ).pl()
@@ -119,10 +123,6 @@ class Source(ABC):
                                     max_value - min_value
                                 )
                                 self.columns[col]["default_filter_type"] = "range"
-
-                        # TODO: 
-                        # if row['data_type'] in DUCKDB_TIMESTAMP_TYPES:
-                        #     ...
 
             # info on geometry types
             distinct_vals_df = con.execute(f"SELECT geom_type, COUNT(*) AS cnt FROM {name} GROUP BY geom_type").pl()

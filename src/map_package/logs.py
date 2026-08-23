@@ -1,14 +1,14 @@
 """
 Project logging. Import the shared LOGGER wherever you want to log:
 
-    from logs import LOGGER
+    from map_package.logs import LOGGER
     LOGGER.debug("built %d zoom levels", n)
 
 By default the library is silent (a NullHandler is attached), following the usual
 practice that a library shouldn't configure handlers - the application decides where
 logs go. In a notebook or app, turn logging on with:
 
-    from logs import configure_logging
+    from map_package.logs import configure_logging
     configure_logging("DEBUG")
 """
 

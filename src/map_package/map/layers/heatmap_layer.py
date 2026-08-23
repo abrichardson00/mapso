@@ -2,8 +2,8 @@ import numpy as np
 import matplotlib.colors as mcolors
 from pypalettes import load_cmap
 from maplibre import LayerType
-from map.sources import Source
-from map.layers.point_layer import PointLayer
+from map_package.map.sources import Source
+from map_package.map.layers.point_layer import PointLayer
 
 
 class HeatmapLayer(PointLayer):

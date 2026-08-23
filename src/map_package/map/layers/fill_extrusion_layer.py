@@ -1,6 +1,6 @@
 from maplibre import LayerType
-from map.sources import Source
-from map.layers.fill_layer import FillLayer
+from map_package.map.sources import Source
+from map_package.map.layers.fill_layer import FillLayer
 
 
 class FillExtrusionLayer(FillLayer):

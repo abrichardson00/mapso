@@ -1,4 +1,4 @@
-from map import Map
+from map_package.map import Map
 
 
 class JupyterMap(Map):

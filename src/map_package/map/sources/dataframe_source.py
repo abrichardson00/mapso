@@ -7,9 +7,9 @@ from datetime import datetime
 from maplibre.sources import GeoJSONSource
 from maplibre.utils import geopandas_to_geojson
 from shapely import wkt
-from map.sources.source import Source
-from map.preprocess import preprocess_df
-from logs import LOGGER
+from map_package.map.sources.source import Source
+from map_package.map.preprocess import preprocess_df
+from map_package.logs import LOGGER
 
 
 def preprocess_for_json(data: pd.DataFrame):

@@ -1,6 +1,6 @@
 import polars as pl
 import pandas as pd
-from map.sources.dataframe_source import DataFrameSource
+from map_package.map.sources.dataframe_source import DataFrameSource
 
 
 class DynamicDataFrameSource(DataFrameSource):
