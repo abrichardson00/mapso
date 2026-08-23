@@ -9,6 +9,7 @@ from typing import Literal, Callable
 from copy import deepcopy
 from map_package.map.layers import LAYERS
 from map_package.map.sources import Source, DynamicDataFrameSource, DuckDBSource, ParquetSource, CubeSource, CubeParquetSource
+from map_package.map.preprocess import looks_point_like
 from map_package.map.layers.layer import Layer
 from map_package.map.filters import Filter, FILTER_TYPES_DICT
 from map_package.map.helpers import (
@@ -93,7 +94,7 @@ class Map:
             name: str,
             df: pl.DataFrame,
             selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']] = None,
-            storage: Literal['duckdb', 'parquet', 'cube', 'cube_parquet'] = 'duckdb',
+            storage: Literal['auto', 'duckdb', 'parquet', 'cube', 'cube_parquet'] = 'auto',
             ram_bounded: bool = False,
             dimensions: list[str] = None,
             parse_dates: dict = None,
@@ -108,15 +109,15 @@ class Map:
         :type df: pl.DataFrame
         :param selected_by: Whether to query the dataset from the map using the bounds or drawn polygon selection.
         :type selected_by: Literal['bounds', 'polygon'] | list[Literal['bounds', 'polygon']]
-        :param storage: 'duckdb' keeps the simplified data as in-memory tables (fastest,
-            more RAM); 'parquet' spills it to spatially-sorted parquet and streams from
-            there (low RAM, data outside the viewport never loaded); 'cube' groups the
-            zoom tables by spatial bin x low-cardinality dimensions so filtering an
-            aggregated view stays correct (see CubeSource); 'cube_parquet' is the cube
-            aggregation spilled to parquet - the choice for large high-cardinality (e.g.
-            timestamped) data, since single-aggregate storage barely aggregates such
-            columns (they end up in the GROUP BY) whereas the cube buckets them.
-        :type storage: Literal['duckdb', 'parquet', 'cube', 'cube_parquet']
+        :param storage: 'auto' (default) picks a parquet-backed backend by geometry:
+            'cube_parquet' for point data (aggregation + correct filtering of aggregated
+            views), 'parquet' for lines/polygons (the cube renders aggregated levels as
+            POINTS, which a fill/line layer can't draw - single-aggregate parquet keeps the
+            geometry type and just simplifies it). Both stream from spatially-sorted parquet.
+            Explicit options: 'duckdb' (in-memory tables, fastest, more RAM); 'parquet'
+            (single-aggregate, streamed); 'cube' (in-memory cube - per-bin x dimension
+            groups, exact aggregated-view filtering); 'cube_parquet' (cube, streamed).
+        :type storage: Literal['auto', 'duckdb', 'parquet', 'cube', 'cube_parquet']
         :param dimensions: cube storage only - explicit list of dimension columns; if
             omitted they are auto-detected by cardinality.
         :type dimensions: list[str]
@@ -133,6 +134,11 @@ class Map:
             aggressiveness scales continuously with the dataset's spatial density.
         :type simplification: SimplificationPolicy
         """
+
+        if storage == 'auto':
+            # points -> cube (aggregates + filters); lines/polygons -> single-aggregate
+            # (keeps geometry so fill/line layers render). Both parquet-backed / streamable.
+            storage = 'cube_parquet' if looks_point_like(df) else 'parquet'
 
         if storage == 'parquet':
             self.sources[name] = ParquetSource(name, self.duckdb_con, df, ram_bounded=ram_bounded,
@@ -250,27 +256,32 @@ class Map:
                 if isinstance(self.sources[source_name], DuckDBSource):
                     
                     LOGGER.debug("zoom %s -> %s", self.prev_zoom, self.current_zoom)
+                    filter_sql = self._build_source_filter_sql(source_name, self.current_zoom)
+                    weight_sql = self._build_time_weight_sql(source_name, self.current_zoom)
                     if self.current_zoom > self.sources[source_name].min_zoom_simplified:
                         data = self.sources[source_name].get_data(
-                            self.current_zoom, 
-                            self.bounds_wkt, 
-                            self._build_source_filter_sql(source_name)
+                            self.current_zoom,
+                            self.bounds_wkt,
+                            filter_sql,
+                            weight_sql,
                         )
                         self.update_layer_data(source_name, data)
                         self.data_in_bounds[source_name] = data
                     else:
                         if (self.current_zoom <= self.sources[source_name].min_zoom_simplified) and (self.prev_zoom is not None) and (self.prev_zoom > self.sources[source_name].min_zoom_simplified):
                             data = self.sources[source_name].get_data(
-                                self.current_zoom, 
-                                GLOBAL_MAP_BOUNDS_WKT, 
-                                self._build_source_filter_sql(source_name)
+                                self.current_zoom,
+                                GLOBAL_MAP_BOUNDS_WKT,
+                                filter_sql,
+                                weight_sql,
                             )
                             self.update_layer_data(source_name, data)
 
                         data = self.sources[source_name].get_data(
-                            self.current_zoom, 
-                            self.bounds_wkt, 
-                            self._build_source_filter_sql(source_name)
+                            self.current_zoom,
+                            self.bounds_wkt,
+                            filter_sql,
+                            weight_sql,
                         )
                         self.data_in_bounds[source_name] = data
                         
@@ -286,22 +297,23 @@ class Map:
         self.prev_zoom = self.current_zoom
 
 
-    def add_layer(self, source_name: str, layer_type: str, layer_name: str = None):
+    def add_layer(self, source_name: str, layer_type: str, layer_name: str = None,
+                  properties: dict = None, maplibre_filter: list = None):
         """
-        Add a layer for a given data source on the map. Possible values for layer_type: 
-        - 'fill'
-        - 'fill extrusion'
-        - 'line'
-        - 'circle'
-        - 'heatmap'
-        - 'text'
-        
-        :param source_name: The source to use for the layer
-        :type source_name: str
-        :param layer_type: Which layer type to use
-        :type layer_type: str
-        :param layer_name: identifier for the layer ('_n' suffix will be added if not unique)
-        :type layer_name: str
+        Add a layer for a data source. Generic, low-level entry point; the per-type helpers
+        (add_circle_layer / add_line_layer / add_fill_layer / add_fill_extrusion_layer /
+        add_text_layer / add_heatmap_layer / add_geometry_layer) are the friendly way in.
+
+        layer_type is one of: 'fill', 'fill extrusion', 'line', 'circle', 'heatmap', 'text'.
+
+        :param source_name: The source to use for the layer.
+        :param layer_type: Which layer type to use.
+        :param layer_name: Identifier for the layer ('_n' suffix added if it clashes).
+        :param properties: Optional {property: {'value':.., 'by':..}} to set on the layer
+            before it's rendered (property names are layer-specific, e.g. 'radius', 'width',
+            'color', 'opacity', 'height'). None entries are ignored.
+        :param maplibre_filter: Optional static maplibre filter expression baked into the
+            layer (e.g. a geometry-type filter, see add_geometry_layer).
         """
         if layer_name is None or layer_name == "":
             layer_name = f"{source_name}_{layer_type}_layer"
@@ -314,22 +326,148 @@ class Map:
             i += 1
 
         layer = LAYERS[layer_type](self.sources[source_name], layer_name)
+        self._apply_layer_properties(layer, properties)
+        layer.maplibre_filter = maplibre_filter
 
         self.layers[source_name][layer_name] = layer
+        return layer  # so subclasses (e.g. MarimoMap) can add it straight to a live widget
 
-    def add_filter(self, source_name: str, col: str, filter_name: str = None, filter_type: str = None):
+    @staticmethod
+    def _apply_layer_properties(layer, properties: dict):
+        """Set {property: {'value':.., 'by':..}} on a layer, skipping None entries."""
+        for prop, cfg in (properties or {}).items():
+            if cfg is None:
+                continue
+            if prop not in layer.properties:
+                raise ValueError(
+                    f"'{type(layer).__name__}' has no '{prop}' property (has: {sorted(layer.properties)})"
+                )
+            if cfg.get("value") is not None:
+                layer.properties[prop]["value"] = cfg["value"]
+            if cfg.get("by") is not None:
+                layer.properties[prop]["by"] = cfg["by"]
+
+    def add_circle_layer(self, source_name: str, *, color=None, color_by=None, opacity=None,
+                         size=None, size_by=None, name: str = None):
         """
-        Add a filter to one of the static data sources. All layers using this source should be affected
-        by this filter.
-        
-        :param source_name: The source which the filter filters. Cannot be a dynamic data source
-        :type source_name: str
-        :param col: Which column of the source is used for filtering
-        :type col: str
-        :param filter_name: An itentifier for the filter ('_n' suffix will be added if not unique)
-        :type filter_name: str
-        :param filter_type: What sort of filter. E.g. 'range'
-        :type filter_type: str
+        A circle (point) layer. `color` is a colormap name or a solid colour; `*_by` names a
+        column to drive that channel (categorical -> distinct colours, numeric -> gradient /
+        graded size). `size` is the base circle radius.
+        """
+        return self.add_layer(source_name, "circle", name, properties={
+            "color": {"value": color, "by": color_by},
+            "opacity": {"value": opacity},
+            "radius": {"value": size, "by": size_by},
+        })
+
+    def add_line_layer(self, source_name: str, *, color=None, color_by=None, opacity=None,
+                       width=None, width_by=None, name: str = None):
+        """A line layer. `width` is the base line width; `width_by` grades it by a column."""
+        return self.add_layer(source_name, "line", name, properties={
+            "color": {"value": color, "by": color_by},
+            "opacity": {"value": opacity},
+            "width": {"value": width, "by": width_by},
+        })
+
+    def add_fill_layer(self, source_name: str, *, color=None, color_by=None, opacity=None,
+                       name: str = None):
+        """A polygon fill layer."""
+        return self.add_layer(source_name, "fill", name, properties={
+            "color": {"value": color, "by": color_by},
+            "opacity": {"value": opacity},
+        })
+
+    def add_fill_extrusion_layer(self, source_name: str, *, color=None, color_by=None, opacity=None,
+                                 height=None, height_by=None, name: str = None):
+        """A 3D extruded polygon layer. `height` is the base extrusion height (metres);
+        `height_by` grades it by a column."""
+        return self.add_layer(source_name, "fill extrusion", name, properties={
+            "color": {"value": color, "by": color_by},
+            "opacity": {"value": opacity},
+            "height": {"value": height, "by": height_by},
+        })
+
+    def add_text_layer(self, source_name: str, *, text_by=None, color=None, color_by=None,
+                       opacity=None, size=None, size_by=None, name: str = None):
+        """A text/symbol layer. `text_by` is the column to label each feature with; `size` is
+        the base font size."""
+        return self.add_layer(source_name, "text", name, properties={
+            "field": {"by": text_by},
+            "color": {"value": color, "by": color_by},
+            "opacity": {"value": opacity},
+            "size": {"value": size, "by": size_by},
+        })
+
+    def add_heatmap_layer(self, source_name: str, *, color=None, opacity=None,
+                          weight=None, weight_by=None, size=None, name: str = None):
+        """A heatmap layer. `color` is the density colormap; `weight`/`weight_by` set each
+        point's contribution; `size` is the heatmap radius."""
+        return self.add_layer(source_name, "heatmap", name, properties={
+            "color": {"value": color},
+            "opacity": {"value": opacity},
+            "weight": {"value": weight, "by": weight_by},
+            "radius": {"value": size},
+        })
+
+    # geom_type values (from duckdb ST_GeometryType) grouped by what should render them
+    _POINT_TYPES = ["POINT", "MULTIPOINT"]
+    _LINE_TYPES = ["LINESTRING", "MULTILINESTRING"]
+    _POLYGON_TYPES = ["POLYGON", "MULTIPOLYGON"]
+
+    def add_geometry_layer(self, source_name: str, *, color=None, color_by=None, opacity=None,
+                           size=None, size_by=None, width=None, width_by=None, name: str = None):
+        """
+        Render a mixed-geometry source with the right layer per geometry type, in one call:
+        polygons get a fill, lines get a line, and points get circles - each a real sublayer
+        filtered by the feature's geom_type. The LINE sublayer also covers polygons, so
+        polygon OUTLINES and line features share the same `width`. Returns a dict of the
+        created sublayers keyed 'fill'/'line'/'circle'.
+
+        Handy when a source has more than one geometry type (or when you don't want to think
+        about which layer type to pick). All the styling args apply to whichever sublayers
+        use them (e.g. `width` -> lines + polygon outlines, `size` -> point circles).
+        """
+        base = name or f"{source_name}_geometry"
+
+        def in_types(types):
+            return ["in", ["get", "geom_type"], ["literal", types]]
+
+        return {
+            "fill": self.add_layer(
+                source_name, "fill", f"{base}_fill",
+                properties={"color": {"value": color, "by": color_by}, "opacity": {"value": opacity}},
+                maplibre_filter=in_types(self._POLYGON_TYPES),
+            ),
+            # lines AND polygon outlines, so line width is consistent across both
+            "line": self.add_layer(
+                source_name, "line", f"{base}_line",
+                properties={"color": {"value": color, "by": color_by}, "opacity": {"value": opacity},
+                            "width": {"value": width, "by": width_by}},
+                maplibre_filter=in_types(self._LINE_TYPES + self._POLYGON_TYPES),
+            ),
+            "circle": self.add_layer(
+                source_name, "circle", f"{base}_circle",
+                properties={"color": {"value": color, "by": color_by}, "opacity": {"value": opacity},
+                            "radius": {"value": size, "by": size_by}},
+                maplibre_filter=in_types(self._POINT_TYPES),
+            ),
+        }
+
+    def add_filter(self, source_name: str, col: str, filter_name: str = None, filter_type: str = None,
+                   client_side: bool = False):
+        """
+        Add a filter to a (non-dynamic) data source. All layers on that source are filtered.
+
+        :param source_name: The source to filter.
+        :param col: The column to filter on.
+        :param filter_name: Identifier for the filter; auto-generated (with a '_n' suffix if
+            it clashes) when omitted.
+        :param filter_type: 'range' (numeric/timestamp) or 'multiselect' (categorical). When
+            None it is inferred from the column's scanned type (its default_filter_type).
+        :param client_side: False (default) applies the filter server-side - a change
+            re-fetches the re-aggregated data, so aggregated styling stays correct. True
+            applies it as an instant client-side maplibre filter (no refetch, can't
+            re-aggregate) - correct only at full-resolution zoom.
         """
 
         if filter_type is None: 
@@ -352,29 +490,40 @@ class Map:
             i += 1
 
         filter = FILTER_TYPES_DICT[filter_type](self.sources[source_name], col, filter_name)
+        filter.client_side = client_side
         self.filters[source_name][filter_name] = filter
 
     def _create_maplibre_map(self):
         """
-        Create the Maplibre map widget, and add the sources/layers according to our defined Source 
-        and Layer objects that we added to self.sources and self.layers
+        Create the Maplibre map widget and add all configured sources/layers. Split into
+        _create_maplibre_shell() + _populate_maplibre_map() so frontends that need the widget
+        to exist before sources are added (e.g. MarimoMap, which IS the widget) can create
+        the shell up front and populate it at render time.
         """
+        self._create_maplibre_shell()
+        self._populate_maplibre_map()
 
+    def _create_maplibre_shell(self):
+        """Create an empty Maplibre widget (projection, controls, draw) with no data yet."""
         self.m: MaplibreMap = MaplibreMap(
             MapOptions(
                 style=Carto.DARK_MATTER_NOLABELS if self.theme == "dark" else Carto.VOYAGER_NOLABELS
-            ), 
+            ),
             height=500
         )
 
         # NOTE: Potential bug in py-maplibre, messages like set-projection sometimes dont get set
-        # when we create the map object, unless we set this to False:
+        # when we create the map object, unless we set this to False. With the queue off,
+        # add_call appends to the synced `calls` trait, so sources added before the frontend
+        # mounts still arrive (this is what makes shell-then-populate work).
         self.m._use_message_queue = False
 
         self.m.set_projection(type="vertical-perspective")
         self.m.add_control(FullscreenControl())
         self.m.add_mapbox_draw()
 
+    def _populate_maplibre_map(self):
+        """Add the configured sources/layers to the (already created) Maplibre widget."""
         for source_name, source in self.sources.items():
             # DuckDB-backed sources (incl. ParquetSource) register their own source;
             # dynamic sources are wired through their layers instead.
@@ -385,10 +534,10 @@ class Map:
                 self.m.add_layer(
                     layer.to_maplibre()
                 )
-        
+
         # NOTE: Potential bug in py-maplibre, never gets set to True even after rendering
         # So explicitly set to True here for now, seems to solve problems...
-        self.m._rendered = True  
+        self.m._rendered = True
 
     def _update_layer_property(self, source_name, layer_name, property, value=None, by=None):
         """
@@ -439,22 +588,17 @@ class Map:
         """
         self.filters[source_name][filter_name].update_properties(filter_properties)
 
-        maplibre_filters = ['all'] 
-        for filter_name in self.filters[source_name]:
-            maplibre_filters.append(
-                self.filters[source_name][filter_name].to_maplibre_property()
-            )
+        # Each filter is routed by its `client_side` flag (set in add_filter):
+        #  - server-side filters (default): applied in the SQL of _rerender_source, which
+        #    re-fetches the re-aggregated data and re-styles the layer (correct on aggregated
+        #    views).
+        #  - client-side filters: applied only as a maplibre set_filter (instant hide, no
+        #    re-aggregation - full-res only).
+        self._apply_client_side_filter(source_name)
 
-        for layer_name in self.layers[source_name]:
-            self.m.set_filter(layer_name, maplibre_filters)
-
-        # Re-fetch and re-render with the SQL filter applied. Without this the layer keeps
-        # the previously loaded features and only the (fragile) client-side maplibre filter
-        # acts, so a filter change appeared to do nothing / drop everything until the next
-        # map move triggered a real refetch. This mirrors what _handle_view_update does.
-        # this also refreshes data_in_bounds with the filtered relation, so the bounds
-        # selection stays a lazy DuckDBPyRelation (no separate _update_selection_data
-        # bounds pass, which would re-materialize it to polars)
+        # _rerender_source applies only the SERVER-side filters' SQL; it also refreshes
+        # data_in_bounds with the filtered relation, so the bounds selection stays a lazy
+        # DuckDBPyRelation.
         self._rerender_source(source_name)
 
         for polygon_id in self.drawn_polygons:
@@ -462,6 +606,20 @@ class Map:
 
         self.bound_updated_needed = True
         self.polygon_selection_update_needed = True
+
+    def _apply_client_side_filter(self, source_name: str):
+        """
+        Push the source's CLIENT-SIDE filters (filter.client_side == True) to maplibre as a
+        set_filter expression - an instant browser-side hide, no refetch. Server-side
+        filters are excluded here (they act via _rerender_source's SQL). A no-op ['all']
+        when there are no client-side filters, which also clears any previously set one.
+        """
+        maplibre_filters = ['all']
+        for filter in self.filters[source_name].values():
+            if filter.client_side:
+                maplibre_filters.append(filter.to_maplibre_property())
+        for layer_name in self.layers[source_name]:
+            self.m.set_filter(layer_name, maplibre_filters)
 
     def _rerender_source(self, source_name: str):
         """
@@ -481,19 +639,50 @@ class Map:
         else:
             bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
 
-        data = source.get_data(zoom, bounds_wkt, self._build_source_filter_sql(source_name))
+        data = source.get_data(
+            zoom, bounds_wkt,
+            self._build_source_filter_sql(source_name, zoom),
+            self._build_time_weight_sql(source_name, zoom),
+        )
         self.update_layer_data(source_name, data)
         if source_name in self.data_in_bounds:
             self.data_in_bounds[source_name] = data
 
-    def _build_source_filter_sql(self, source_name: str):
+    def _build_source_filter_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False):
         """
-        Combine all filter sql conditions for one source with 'AND'
+        Combine filter SQL conditions for one source with 'AND', as applied to the table
+        `zoom` fetches (via source.render_filter_condition, so e.g. the cube can widen a
+        bucketed-timestamp range to whole buckets on aggregated tables).
+
+        By default only SERVER-side filters are included - this is the render path, where
+        client-side filters act via the maplibre set_filter instead. Selection queries pass
+        include_client_side=True: a selection is a data query, so it should honour every
+        active filter (client-side ones have a valid SQL condition too).
         """
+        source = self.sources[source_name]
         sql_filter_string = ""
         for filter in self.filters[source_name].values():
-            sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+            if filter.client_side and not include_client_side:
+                continue
+            sql_filter_string += f"AND {source.render_filter_condition(filter, zoom)}\n"
         return sql_filter_string
+
+    def _build_time_weight_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False) -> str:
+        """
+        A per-row SQL weight for aggregating sources (the cube), = product of each filter's
+        render_time_weight. Scales a bucket's aggregated count by the fraction the selection
+        covers, so a sub-bucket time selection contributes proportionally rather than the
+        whole bucket. "1.0" when nothing weights (the common case).
+        """
+        source = self.sources[source_name]
+        weights = []
+        for filter in self.filters[source_name].values():
+            if filter.client_side and not include_client_side:
+                continue
+            w = source.render_time_weight(filter, zoom)
+            if w != "1.0":
+                weights.append(w)
+        return " * ".join(weights) if weights else "1.0"
         
     def show(self) -> MaplibreMap:
         """
@@ -591,9 +780,9 @@ class Map:
         zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
         table = source.table_to_fetch(zoom)
 
-        sql_filter_string = ""
-        for filter in self.filters[source_name].values():
-            sql_filter_string += f"AND {filter.to_sql_condition()}\n"
+        # a selection honours EVERY active filter (client-side ones too - see
+        # _build_source_filter_sql), since it's a data query, not a render
+        sql_filter_string = self._build_source_filter_sql(source_name, zoom, include_client_side=True)
 
         # kept lazy (a DuckDBPyRelation) so callers materialize with .pl()/.df() only when
         # needed - possibly after chaining further filtering onto it.
@@ -827,7 +1016,13 @@ class Map:
             return self.data_in_bounds[source_name]
 
         bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
-        return self.sources[source_name].get_data(_FULL_RES_ZOOM, bounds_wkt, self._build_source_filter_sql(source_name))
+        # a full-resolution bounds selection honours every active filter (incl. client-side);
+        # full-res needs no time weighting (raw ts is exact), so weight is "1.0" there
+        return self.sources[source_name].get_data(
+            _FULL_RES_ZOOM, bounds_wkt,
+            self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
+            self._build_time_weight_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
+        )
 
     def get_data_in_bounds_polars(self, source_name: str, full_resolution: bool = False) -> pl.DataFrame:
         """

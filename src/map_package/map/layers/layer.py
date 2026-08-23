@@ -23,6 +23,11 @@ class Layer(ABC):
         self.maplibre_layer_type = None
         self.maplibre_property_name = None
 
+        # an optional static maplibre filter expression baked into the layer (e.g. a
+        # geometry-type filter for add_geometry_layer). Distinct from data filters, which
+        # act via SQL refetch / set_filter.
+        self.maplibre_filter = None
+
         # TODO: replace with a helper function that picks default column here
         colormap = COLORMAPS[0]
         if len(source.columns) > 0:
@@ -45,6 +50,7 @@ class Layer(ABC):
             type=self.maplibre_layer_type,
             source=self.maplibre_source_to_use,
             source_layer=self.source.maplibre_source_layer_name,
+            filter=self.maplibre_filter,
             paint={
                 self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
                     self.properties[p]["value"], self.properties[p]["by"]
@@ -78,14 +84,24 @@ class Layer(ABC):
         :param color_by_col: Description
         """
 
-        color_property = mcolors.to_hex(load_cmap(colormap)(0), keep_alpha=False)
+        # `colormap` may be a pypalettes colormap NAME or a solid colour (hex / named). If
+        # it's not a known colormap, treat it as a solid colour literal (no gradient).
+        try:
+            cmap = load_cmap(colormap)
+        except Exception:
+            cmap = None
+        if cmap is None:
+            try:
+                return mcolors.to_hex(colormap, keep_alpha=False)
+            except (ValueError, TypeError):
+                return colormap  # already a valid maplibre colour string
+
+        color_property = mcolors.to_hex(cmap(0), keep_alpha=False)
 
         if color_by_col in self.source.columns:
             color_by_col_dict = self.source.columns[color_by_col]
         else:
             return color_property
-
-        cmap = load_cmap(colormap)
         if color_by_col_dict["data_type"] == "VARCHAR" and "distinct_values" in color_by_col_dict:
             paired_list = [
                 [val, mcolors.to_hex(cmap(color_by_col_dict["colormap"][val]), keep_alpha=False)]

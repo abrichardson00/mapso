@@ -29,25 +29,57 @@ def _apply_range_change(map: Map, source_name: str, filter_name: str, value):
 
 def filter_options(map: Map):
     """
-    Build a renderable panel of filter controls for a map. Returns an ``mo.accordion``
-    that can be displayed directly (e.g. ``mo.hstack([filter_options(m), m.show()])``);
-    each control carries its own ``on_change`` so brushing a range updates the map.
-    """
-    panels = {}
+    Build the filter controls for a map. Returns ``(panel, filters_changed)``:
 
+    - ``panel`` is an ``mo.accordion`` of range charts - display it directly
+      (e.g. ``mo.hstack([panel, m])``). Each chart brushes to filter the map.
+    - ``filters_changed`` is a marimo state getter. Call it (a bare reference) in any cell
+      whose output should refresh when a filter changes, so that cell re-runs on every brush:
+
+          panel, filters_changed = filter_options(m)
+          ...
+          filters_changed()                 # <- re-run this cell on any filter change
+          m.get_data_in_polygons("events")  # ...so the selection tracks the filters
+
+    The controls are CACHED on the map and rebuilt only once. This matters because ``m`` is
+    itself reactive: a cell that calls ``filter_options(m)`` references ``m`` and so re-runs
+    when the map moves - without caching that would rebuild fresh (unbrushed) charts, which
+    fire an empty on_change and reset the filter. Returning the cached controls keeps the
+    brush (and applied range) intact across map interactions.
+
+    (An ``mo.ui.array``/``dictionary`` of charts would be a single reactive element but does
+    not render the live charts - hence the accordion for display + a state signal for the
+    reactivity, which is marimo's way to re-run cells from a backend on_change.)
+    """
+    cached = getattr(map, "_filter_controls", None)
+    if cached is not None:
+        return cached
+
+    get_changed, set_changed = mo.state(0)
+
+    def make_handler(source_name: str, filter_name: str):
+        def handler(value):
+            _apply_range_change(map, source_name, filter_name, value)
+            set_changed(lambda v: v + 1)  # signal a filter change so dependent cells re-run
+        return handler
+
+    panels = {}
     for source_name, source in map.sources.items():
         if source_name not in map.filters:
             continue
         for filter_name, filter in map.filters[source_name].items():
             if isinstance(filter, RangeFilter):
-                chart = mo.ui.altair_chart(
+                panels[f"{source_name} · {filter.column}"] = mo.ui.altair_chart(
                     _range_chart(source, filter),
-                    # bind names as defaults so each handler targets its own filter
-                    on_change=lambda value, s=source_name, f=filter_name: _apply_range_change(map, s, f, value),
+                    on_change=make_handler(source_name, filter_name),
                 )
-                panels[f"{source_name} · {filter.column}"] = chart
 
-    return mo.accordion(panels)
+    controls = (mo.accordion(panels), get_changed)
+    try:
+        map._filter_controls = controls  # cache so a re-run returns the same charts
+    except Exception:
+        pass
+    return controls
 
 
 def _range_chart(source: Source, filter: RangeFilter):
@@ -60,6 +92,13 @@ def _range_chart(source: Source, filter: RangeFilter):
         raise ValueError("Trying to add a range filter on a non numeric / timestamp value...")
 
     histogram = source.columns[col]["histogram"]
+
+    # An explicit x-ONLY interval brush. Without this, marimo auto-detects the selection
+    # type for a bar chart and can add a 2-D (x+y) brush, so the returned rows depend on
+    # where you drag *vertically* over the bars (the classic "only a selection over the
+    # middle shows data" bug). Constraining to the x/time axis makes brushing return exactly
+    # the rows in the time range. Defining our own param also makes marimo use it verbatim.
+    brush = alt.selection_interval(encodings=["x"], name="range")
 
     chart = (
         alt.Chart(histogram)
@@ -80,6 +119,7 @@ def _range_chart(source: Source, filter: RangeFilter):
             ),
             tooltip=[alt.Tooltip(field=col), alt.Tooltip(field="count")],
         )
+        .add_params(brush)
     )
 
     return chart.properties(height=50, width="container", config={"axis": {"grid": False}})

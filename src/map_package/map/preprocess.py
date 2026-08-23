@@ -15,6 +15,25 @@ _LATLON_ALIASES = (
 )
 
 
+def looks_point_like(df) -> bool:
+    """
+    Cheap, pre-build guess at whether the data is points (vs lines/polygons), by column
+    names + a small WKT sample - used to pick a default storage (points aggregate well as a
+    cube; lines/polygons must keep their geometry, so a single-aggregate backend). Not
+    authoritative (the source computes is_point_like exactly); just a good default.
+    """
+    cols = {c.lower(): c for c in df.columns}
+    if any(a in cols and b in cols for a, b in _LATLON_ALIASES):
+        return True
+    for alias in _GEOM_COL_ALIASES:
+        if alias in cols:
+            sample = [str(v).strip().upper() for v in list(df[cols[alias]].head(50)) if v is not None]
+            if not sample:
+                return True
+            return sum(s.startswith(("POINT", "MULTIPOINT")) for s in sample) > len(sample) / 2
+    return True  # no geometry column found - assume points
+
+
 def preprocess_df(df) -> pl.DataFrame:
     """
     Return a polars DataFrame with a WKT-text ``geom`` column. Accepts:

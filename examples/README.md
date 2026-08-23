@@ -1,15 +1,14 @@
 # Examples
 
-Runnable marimo notebooks. They use in-package synthetic data (`import synthetic`), so
-there are no data files to download.
-
-The project installs editable (`uv sync`), so the bare imports resolve with no
-`PYTHONPATH`:
+Runnable marimo notebooks. The project installs editable (`uv sync`), so imports resolve
+with no `PYTHONPATH`:
 
 ```bash
 uv sync                                    # once (installs the package editable)
 uv run marimo edit examples/01_quickstart.py
 ```
+
+Synthetic-data notebooks (no files needed, `import synthetic`):
 
 - **01_quickstart.py** — points on a map; draw a polygon to select, see the selection as a
   live table.
@@ -18,7 +17,29 @@ uv run marimo edit examples/01_quickstart.py
 - **03_benchmark.py** — pick a row count / storage backend / temporal type and measure
   build + render time as the dataset grows.
 
-Datasets come from `synthetic.py`:
-- `synthetic.clustered_points(n=...)`, `grid_points`, `grid_polygons`, `lines`, ...
-- `synthetic.dated_points(n=...)` — high-cardinality `date` column.
-- `synthetic.timestamped_points(n=...)` — high-cardinality `ts` column.
+Real-data notebooks (read from `test_data/` at the repo root). One or two maps each, so no
+single notebook renders a wall of maps:
+
+- **04_points.py** — circle + text layers (world ports).
+- **05_lines.py** — line layer (~27k pipelines).
+- **06_polygons.py** — fill + fill-extrusion (~37k oil & gas fields).
+- **07_heatmap.py** — heatmap (California earthquakes).
+- **08_earthquakes.py** — one dataset styled richly (size by magnitude, colour by depth)
+  with a time-range filter and polygon selection returning the underlying quakes.
+- **09_multi_layer.py** — several layers on one map: separate sources (fill + line +
+  circle), and a single mixed-geometry source via `add_geometry_layer` (fill for polygons,
+  line for lines + polygon outlines, circles for points, in one call).
+- **10_population.py** — a heavy stress test (~13M points) using `storage="cube_parquet"`.
+
+Simplification is automatic — just `add_data` then a layer. The default policy keys off
+geometry complexity (vertex density), so sparse points stay full while vertex-heavy
+lines/polygons are pre-simplified for zoomed-out views and shown in full when you zoom in.
+
+Styling is set with the per-type layer helpers, e.g.
+`m.add_circle_layer(src, color="Apricot", color_by="category", size=4, size_by="value")`,
+`m.add_line_layer(..., width=..., width_by=...)`, `m.add_fill_extrusion_layer(..., height=..., height_by=...)`,
+`m.add_text_layer(..., text_by=...)`, `m.add_heatmap_layer(..., weight_by=...)`. `color`
+takes a colormap name or a solid colour (hex / named).
+
+Synthetic datasets come from `synthetic.py` (`clustered_points`, `grid_polygons`, `lines`,
+`timestamped_points(n=...)`, ...).

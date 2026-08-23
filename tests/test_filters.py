@@ -1,10 +1,19 @@
 from datetime import datetime
 
+import polars as pl
 import pytest
 
 from map_package.map import Map
 from map_package.map.filters import RangeFilter, MultiSelectFilter
-from testutil import DATASETS, build_source
+from map_package import synthetic
+from testutil import AGG_POLICY, DATASETS, build_source
+
+WORLD = {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}
+
+
+def _rendered_count(m, name="d"):
+    """Sum of n_geoms_aggregated over the layer's current features (drives radius/size)."""
+    return sum(f["properties"]["n_geoms_aggregated"] for f in m.sources[name].data_geojson["features"])
 
 
 @pytest.fixture(scope="module")
@@ -75,6 +84,60 @@ def test_parse_dates_explicit_format():
     assert col["data_type"] == "TIMESTAMP"
     assert col["default_filter_type"] == "range"
     assert col["min"] == datetime(2020, 1, 6)  # 06/01/2020 parsed as 6 Jan, not 1 Jun
+
+
+def test_filter_change_restyles_aggregated_view():
+    # a filter change must update the AGGREGATED values that drive styling (radius/colour by
+    # n_geoms_aggregated etc.) via the server-side refetch - not merely hide features. On the
+    # cube this is exact.
+    df = synthetic.clustered_points(n=2000, clusters=6)
+    m = Map()
+    m.add_data("d", df, selected_by=["bounds"], storage="cube", simplification=AGG_POLICY)
+    m.add_layer("d", "circle")
+    m.show()
+    z = m.sources["d"].min_zoom_simplified
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
+    assert _rendered_count(m) == 2000  # all features accounted for before filtering
+
+    flt = MultiSelectFilter(m.sources["d"], "category", "cat")
+    m.filters["d"]["cat"] = flt
+    flt.selected = ["alpha"]
+    m._update_filter_property("d", "cat", {})
+
+    truth = df.filter(pl.col("category") == "alpha").height
+    assert _rendered_count(m) == truth  # styling value re-aggregated to the filtered subset
+
+
+def test_client_side_filter_is_view_only():
+    # a client_side=True filter hides features in the map (maplibre set_filter) WITHOUT
+    # re-fetching, so the underlying render data is NOT re-aggregated. It is excluded from
+    # the render SQL but still honoured by selection queries.
+    df = synthetic.clustered_points(n=2000, clusters=6)
+    m = Map()
+    m.add_data("d", df, selected_by=["bounds"], storage="cube", simplification=AGG_POLICY)
+    m.add_layer("d", "circle")
+    m.add_filter("d", "category", filter_name="cat", client_side=True)
+    m.show()
+    z = m.sources["d"].min_zoom_simplified
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
+
+    m.filters["d"]["cat"].selected = ["alpha"]
+    m._update_filter_property("d", "cat", {})
+
+    # data is untouched (browser hides via set_filter); render SQL omits it; selection keeps it
+    assert _rendered_count(m) == 2000
+    assert m._build_source_filter_sql("d", z) == ""
+    assert "category" in m._build_source_filter_sql("d", z, include_client_side=True)
+
+
+def test_client_side_defaults_to_false_server_side():
+    m = Map()
+    m.add_data("d", DATASETS["grid_points"], storage="duckdb")
+    m.add_filter("d", "category")                       # default
+    m.add_filter("d", "value", client_side=True)        # explicit opt-in
+    filters = m.filters["d"]
+    assert filters["d_multiselect_filter"].client_side is False
+    assert filters["d_range_filter"].client_side is True
 
 
 def test_add_filter_infers_type_from_scan():

@@ -30,7 +30,10 @@ class ParquetSource(ParquetStorageMixin, DuckDBSource):
         build_con = self._init_parquet_storage(name, con, parquet_dir, ram_bounded, memory_limit)
         super().__init__(name, build_con, df, parse_dates=parse_dates, simplification=simplification)
 
-    def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
+    def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "",
+                 weight_sql: str = "1.0") -> DuckDBPyRelation:
+        # weight_sql is a cube-only concern (re-aggregation); single-aggregate parquet reads
+        # pre-aggregated rows as-is, so it's ignored here.
         path = self._parquet_for_zoom(zoom)
         x0, x1, y0, y1 = self._viewport_numbers(bounds_wkt)
 

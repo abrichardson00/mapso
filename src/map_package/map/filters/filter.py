@@ -11,3 +11,8 @@ class Filter(ABC):
         self.source = source
         self.column = column
         self.name = filter_name
+        # False (default) = applied server-side by re-fetching the (re-aggregated) data
+        # with this filter's SQL condition (correct on aggregated views). True = applied
+        # only client-side via a maplibre set_filter (instant, no refetch, but can't
+        # re-aggregate - correct only at full-resolution zoom). Set by Map.add_data/add_filter.
+        self.client_side = False

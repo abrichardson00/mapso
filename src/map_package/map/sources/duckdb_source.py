@@ -233,24 +233,27 @@ class DuckDBSource(Source):
                 )
             ]
 
-        # Choose aggregation CTE based on geometry type
+        # Choose aggregation CTE based on geometry type. {count_expr} is filled per zoom:
+        # COUNT(*) from the base table, SUM(n_geoms_aggregated) when cascading from a coarser
+        # zoom table (so the feature count is conserved across levels rather than counting
+        # the intermediate rows).
         if self.is_point_like:
             aggregated_cte = f"""
                 aggregated AS (
-                    SELECT 
+                    SELECT
                         {non_geom_col_agg_query}
                         ST_Point(AVG(ST_X(geom)), AVG(ST_Y(geom))) AS geom,
-                        COUNT(*) AS n_geoms_aggregated
+                        {{count_expr}} AS n_geoms_aggregated
                     FROM min_lat_lons
                     GROUP BY lat_bin, lon_bin{{optional_time_col_group_by_suffix}}
                 )"""
         else:
             aggregated_cte = f"""
                 aggregated AS (
-                    SELECT 
+                    SELECT
                         {non_geom_col_agg_query}
                         ST_Union_Agg(geom) AS geom,
-                        COUNT(*) AS n_geoms_aggregated
+                        {{count_expr}} AS n_geoms_aggregated
                     FROM min_lat_lons
                     GROUP BY lat_bin, lon_bin{{optional_time_col_group_by_suffix}}
                 )"""
@@ -260,7 +263,8 @@ class DuckDBSource(Source):
 
             zoom = zooms_to_simplify[i]
 
-            if (i + 1) < len(zooms_to_simplify):
+            cascade = (i + 1) < len(zooms_to_simplify)
+            if cascade:
                 table_to_simplify = f"zooms.{self.name}_{zooms_to_simplify[i + 1]}"
             else:
                 table_to_simplify = self.name
@@ -275,9 +279,12 @@ class DuckDBSource(Source):
                 zoom, tolerance, agg_bin_length, bin_geom_keep_amount,
             )
 
-            # Format the aggregated CTE with the per-zoom optional suffix
+            # Format the aggregated CTE for this zoom (count expr + optional time group-by)
+            # CAST the cascade SUM back to BIGINT: SUM(INT) is HUGEINT, which the column scan
+            # reads as a decimal and chokes on (same reason the cube casts it).
             aggregated_cte_formatted = aggregated_cte.format(
-                optional_time_col_group_by_suffix=optional_time_col_group_by_suffix
+                count_expr="CAST(SUM(n_geoms_aggregated) AS BIGINT)" if cascade else "COUNT(*)",
+                optional_time_col_group_by_suffix=optional_time_col_group_by_suffix,
             )
 
             if self.is_point_like:
@@ -292,51 +299,56 @@ class DuckDBSource(Source):
                         FROM aggregated
                     )"""
             else:
+                # the per-geometry simplification (computed once, in simplified_raw). It can
+                # collapse a sub-tolerance polygon to EMPTY - so simplified_final keeps such a
+                # feature as its envelope (a ~1px box) instead of dropping it, which is what
+                # made large small-polygon layers go blank when zoomed out.
+                simplify_case = f"""
+                    CASE
+                        WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTIPOINT'
+                        THEN ST_Centroid(geom)
+                        WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTILINESTRING'
+                        THEN ST_Simplify(
+                            (WITH parts AS (SELECT UNNEST(ST_Dump(geom), recursive := True)),
+                             top_parts AS (SELECT geom FROM parts ORDER BY ST_Length(geom) DESC LIMIT {bin_geom_keep_amount})
+                             SELECT ST_Union_Agg(geom) FROM top_parts),
+                            {tolerance})
+                        WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTIPOLYGON'
+                        THEN ST_Simplify(
+                            (WITH parts AS (SELECT UNNEST(ST_Dump(geom), recursive := True)),
+                             top_parts AS (SELECT geom FROM parts ORDER BY ST_Area(geom) DESC LIMIT {bin_geom_keep_amount})
+                             SELECT ST_Union_Agg(geom) FROM top_parts),
+                            {tolerance})
+                        ELSE ST_Simplify(geom, {tolerance})
+                    END"""
                 simplified_geom_cte = f"""
+                    simplified_raw AS (
+                        SELECT * EXCLUDE geom, geom AS _union_geom, {simplify_case} AS _simp_geom
+                        FROM aggregated
+                    ),
+                    simplified_final AS (
+                        SELECT
+                            * EXCLUDE (_union_geom, _simp_geom),
+                            CASE WHEN _simp_geom IS NULL OR ST_IsEmpty(_simp_geom)
+                                 THEN ST_Envelope(_union_geom) ELSE _simp_geom END AS geom
+                        FROM simplified_raw
+                    ),
                     simplified_geom_with_metrics AS (
-                        SELECT 
-                            * EXCLUDE geom, 
-                            CASE 
-                                WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTIPOINT' 
-                                THEN ST_Centroid(geom)
-                                WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTILINESTRING'
-                                THEN ST_Simplify(
-                                    (WITH parts AS (
-                                        SELECT UNNEST(ST_Dump(geom), recursive := True)
-                                    ),
-                                    top_parts AS (
-                                        SELECT geom FROM parts
-                                        ORDER BY ST_Length(geom) DESC LIMIT {bin_geom_keep_amount}
-                                    )
-                                    SELECT ST_Union_Agg(geom) FROM top_parts),
-                                    {tolerance}
-                                )
-                                WHEN CAST(ST_GeometryType(geom) AS VARCHAR) = 'MULTIPOLYGON'
-                                THEN ST_Simplify(
-                                    (WITH parts AS (
-                                        SELECT UNNEST(ST_Dump(geom), recursive := True)
-                                    ),
-                                    top_parts AS (
-                                        SELECT geom FROM parts
-                                        ORDER BY ST_Area(geom) DESC LIMIT {bin_geom_keep_amount}
-                                    )
-                                    SELECT ST_Union_Agg(geom) FROM top_parts),
-                                    {tolerance}
-                                )
-                                ELSE ST_Simplify(geom, {tolerance}) 
-                            END AS geom,
+                        SELECT
+                            * EXCLUDE geom,
+                            geom,
                             ST_Centroid(geom) AS centroid,
-                            ST_Area_Spheroid(geom) AS area, 
+                            ST_Area_Spheroid(geom) AS area,
                             CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type
-                        FROM aggregated         
+                        FROM simplified_final
                     )"""
 
             self.con.execute(f"""
                 CREATE TABLE zooms.{self.name}_{zoom} AS (
                     WITH min_lat_lons AS (
-                        SELECT 
+                        SELECT
                             * EXCLUDE (centroid, area, geom_type),
-                            CAST(ST_X(ST_Centroid(geom)) / {agg_bin_length} AS INTEGER) AS lon_bin, 
+                            CAST(ST_X(ST_Centroid(geom)) / {agg_bin_length} AS INTEGER) AS lon_bin,
                             CAST(ST_Y(ST_Centroid(geom)) / {agg_bin_length} AS INTEGER) AS lat_bin
                         FROM {table_to_simplify}
                         WHERE NOT ST_IsEmpty(geom)
@@ -361,13 +373,36 @@ class DuckDBSource(Source):
 
         return f"zooms.{self.name}_{zoom_to_fetch}"
 
+    def _is_full_res(self, zoom: int | float) -> bool:
+        """True when this zoom renders the full-resolution (base) table, not a simplified one."""
+        return self.max_zoom_simplified == 0 or zoom > self.max_zoom_simplified
+
+    def render_filter_condition(self, filter, zoom: int | float) -> str:
+        """
+        The SQL condition for a filter, as applied to the table this zoom fetches. The base
+        source stores every column verbatim, so this is just the filter's own condition;
+        sources that reshape a column per zoom (e.g. the cube buckets timestamps) override
+        this to match how the column is stored at that zoom.
+        """
+        return filter.to_sql_condition()
+
+    def render_time_weight(self, filter, zoom: int | float) -> str:
+        """
+        A per-row SQL weight in [0, 1] scaling a bucket's aggregated count for a sub-bucket
+        selection. The base source doesn't bucket, so no weighting - "1.0". CubeSource
+        overrides this for its bucketed time dimensions (proportional allocation).
+        """
+        return "1.0"
+
     # def create_geometry_variations(self, zoom):
     #     """
     #     Create extra geometry column for centroid. TODO: create hexagon geometry column
     #     """
 
-    def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
-
+    def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "",
+                 weight_sql: str = "1.0") -> DuckDBPyRelation:
+        # weight_sql is used only by aggregating sources (the cube) to scale per-bucket
+        # counts for sub-bucket selections; the base source returns raw rows, so it's ignored.
         table_to_fetch = self.table_to_fetch(zoom)
         LOGGER.debug("get_data from %s", table_to_fetch)
 

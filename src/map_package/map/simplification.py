@@ -67,18 +67,24 @@ class SimplificationPolicy(ABC):
 class DensityPolicy(SimplificationPolicy):
     """
     Pre-simplify from the whole-world view down to the zoom where a screen-bin holds only
-    ~`target_per_bin` features. Below that zoom, features would overlap on screen anyway,
-    so binning them is visually lossless; above it, the full-resolution data is shown.
+    ~`target_per_bin` VERTICES. Below that zoom, detail would overlap on screen anyway, so
+    binning + polygon/line simplification is visually lossless; above it, full-resolution
+    data is shown.
 
-    That crossover zoom is a smooth function of spatial density D = features / extent-area:
+    The crossover zoom is a smooth function of vertex density D = total_vertices / area:
 
-        features_per_bin(z) = D * tile_bin_length(z)^2
-        z* solves features_per_bin(z*) = target_per_bin
+        vertices_per_bin(z) = D * bin_length(z)^2
+        z* solves vertices_per_bin(z*) = target_per_bin
            = log2( (WORLD_LON * TARGET_BIN_PX / TILE_PX) * sqrt(D / target_per_bin) )
 
-    Sparse data -> low z* -> full detail early (small sets show everything, no threshold).
-    Dense data -> high z* -> aggregated until you zoom in. `target_per_bin` is the dial
-    (higher = tolerate more overplotting = less aggregation).
+    Using VERTICES (not feature count) is what makes this handle geometry complexity: a
+    point counts as 1 vertex, so point datasets behave exactly as "features per bin", but a
+    handful of many-vertex polygons/lines still triggers simplification (otherwise a sparse
+    but vertex-heavy layer renders full resolution and can OOM the browser).
+
+    Sparse/simple data -> low z* -> full detail early (no threshold). Dense/complex data ->
+    high z* -> simplified until you zoom in. `target_per_bin` is the dial (higher = tolerate
+    more on-screen detail = less simplification).
     """
 
     def __init__(self, target_per_bin: float = 4.0, max_zoom_cap: int = 14,
@@ -93,7 +99,9 @@ class DensityPolicy(SimplificationPolicy):
 
     def plan(self, stats: DatasetStats) -> ZoomPlan:
         area = max(stats.extent_x * stats.extent_y, 1e-9)
-        density = stats.feature_count / area
+        # vertex density, so complex geometries simplify even when feature-sparse; points
+        # have ~1 vertex each, so point layers behave as before (features per bin).
+        density = max(stats.total_vertices, stats.feature_count) / area
         bin_px, simplify_px = self.target_bin_px, self.target_simplify_px
         if density <= 0:
             max_zoom = 0

@@ -205,32 +205,100 @@ class CubeSource(DuckDBSource):
             """)
             self.con.execute(f"CREATE INDEX {self.name}_{zoom}_idx ON zooms.{self.name}_{zoom} USING RTREE (geom);")
 
+    # ---- filtering ---------------------------------------------------------------
+
+    def render_filter_condition(self, filter, zoom) -> str:
+        """
+        On the aggregated cube tables a bucketed-timestamp dimension is stored TRUNCATED to
+        its granularity, so a raw range like [Jan 5, Jan 10] must be widened to whole
+        buckets - otherwise a selection inside one bucket excludes that bucket's (earlier)
+        truncated value and nothing shows. Truncating the bounds to the same granularity
+        does this (ts is already the bucket start, so BETWEEN trunc(lo)..trunc(hi) is exact
+        bucket-overlap). The full-resolution base table keeps the exact raw condition.
+        """
+        if (
+            getattr(filter, "filter_type", None) == "range"
+            and getattr(filter, "is_timestamp", False)
+            and filter.column in self._time_bucket
+            and not self._is_full_res(zoom)
+        ):
+            gran = self._time_bucket[filter.column]
+            col = filter.column
+            lo = filter._sql_literal(filter.range_lower)
+            hi = filter._sql_literal(filter.range_upper)
+            return f"({col} BETWEEN date_trunc('{gran}', {lo}) AND date_trunc('{gran}', {hi}))"
+        return filter.to_sql_condition()
+
+    def render_time_weight(self, filter, zoom) -> str:
+        """
+        Proportional allocation for a sub-bucket time selection on an aggregated view. Each
+        bucket stores a count for its whole granularity; a selection covering only part of a
+        bucket should contribute only that fraction, otherwise a 5-minute selection shows a
+        whole month's aggregate. Returns a per-row SQL weight in [0, 1] = (overlap of the
+        bucket [ts, ts+gran) with [lo, hi]) / (bucket length). Assumes data is spread evenly
+        within a bucket (exact for uniform data, an estimate otherwise). "1.0" when it
+        doesn't apply (non-time filter, or full-resolution where the raw range is exact).
+        """
+        if (
+            getattr(filter, "filter_type", None) == "range"
+            and getattr(filter, "is_timestamp", False)
+            and filter.column in self._time_bucket
+            and not self._is_full_res(zoom)
+        ):
+            gran = self._time_bucket[filter.column]
+            col = filter.column
+            lo = filter._sql_literal(filter.range_lower)
+            hi = filter._sql_literal(filter.range_upper)
+            nxt = f"({col} + INTERVAL '1 {gran}')"
+            return (
+                f"(greatest(0.0, epoch(least({nxt}, {hi})) - epoch(greatest({col}, {lo}))) "
+                f"/ nullif(epoch({nxt}) - epoch({col}), 0))"
+            )
+        return "1.0"
+
+    def _reaggregate_parts(self, weight_sql: str):
+        """
+        SELECT fragments to collapse cube rows to one-per-bin, and the weighted-count
+        expression to use for the centroid. When weight_sql != '1.0' the per-bucket time
+        weight scales the counts/measure sums (making n_geoms_aggregated fractional); the
+        unweighted path keeps the exact integer count.
+        """
+        weighted = bool(weight_sql) and weight_sql != "1.0"
+        nw = f"(n_geoms_aggregated * ({weight_sql}))" if weighted else "n_geoms_aggregated"
+
+        parts = [f"arg_max({d}, n_geoms_aggregated) AS {d}" for d in self._dimensions]
+        parts += [f"arg_max({p}, n_geoms_aggregated) AS {p}" for p in self._passthrough]
+        for m in self._measures:
+            parts.append(f"SUM({m}_sum * ({weight_sql})) AS {m}_sum" if weighted else f"SUM({m}_sum) AS {m}_sum")
+            parts.append(f"SUM({m}_sum * ({weight_sql})) / NULLIF(SUM({nw}), 0) AS {m}"
+                         if weighted else f"SUM({m}_sum) / NULLIF(SUM(n_geoms_aggregated), 0) AS {m}")
+        parts.append(f"SUM({nw}) AS n_geoms_aggregated" if weighted
+                     else "CAST(SUM(n_geoms_aggregated) AS BIGINT) AS n_geoms_aggregated")
+        return parts, nw
+
     # ---- render ------------------------------------------------------------------
 
-    def get_data(self, zoom, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
+    def get_data(self, zoom, bounds_wkt: str, filter_sql_string: str = "", weight_sql: str = "1.0") -> DuckDBPyRelation:
         table = self.table_to_fetch(zoom)
 
         # full-resolution table (zoomed in past simplification): real geometry, no re-agg
         if table == self.name:
-            return super().get_data(zoom, bounds_wkt, filter_sql_string)
+            return super().get_data(zoom, bounds_wkt, filter_sql_string, weight_sql)
 
-        # cube table: filter dimension rows, then re-aggregate per bin
-        parts = []
-        for d in self._dimensions:
-            parts.append(f"arg_max({d}, n_geoms_aggregated) AS {d}")
-        for p in self._passthrough:
-            parts.append(f"arg_max({p}, n_geoms_aggregated) AS {p}")
-        for m in self._measures:
-            parts.append(f"SUM({m}_sum) AS {m}_sum")
-            parts.append(f"SUM({m}_sum) / NULLIF(SUM(n_geoms_aggregated), 0) AS {m}")
-        parts.append("CAST(SUM(n_geoms_aggregated) AS BIGINT) AS n_geoms_aggregated")
+        # cube table: filter dimension rows, then re-aggregate per bin (counts scaled by the
+        # per-bucket time weight so a sub-bucket selection contributes only its fraction)
+        parts, nw = self._reaggregate_parts(weight_sql)
+        weighted_point = (
+            f"ST_Point(SUM(ST_X(ST_Centroid(geom)) * {nw}) / SUM({nw}), "
+            f"SUM(ST_Y(ST_Centroid(geom)) * {nw}) / SUM({nw}))"
+        )
 
         LOGGER.debug("cube get_data (re-aggregate) from %s", table)
         return self.con.sql(f"""
             WITH agg AS (
                 SELECT
                     {", ".join(parts)},
-                    {_WEIGHTED_POINT} AS geom
+                    {weighted_point} AS geom
                 FROM {table}
                 WHERE ST_Intersects(geom, ST_GeomFromText('{bounds_wkt}'))
                 {filter_sql_string}

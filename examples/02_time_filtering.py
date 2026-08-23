@@ -8,10 +8,9 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
     from map_package.ui.marimo import MarimoMap, filter_options
-    from map_package.map.simplification import NoSimplification, DensityPolicy
     from map_package import synthetic
 
-    return DensityPolicy, MarimoMap, filter_options, mo, synthetic
+    return MarimoMap, filter_options, mo, synthetic
 
 
 @app.cell
@@ -22,22 +21,24 @@ def _(mo):
     A dataset with a high-cardinality `ts` timestamp column. The timestamp is scanned
     automatically and exposed as a **range filter** — the histogram slider on the left.
     Drag it to filter the points by time and watch them appear/disappear on the map.
+
+    Reactivity note: the `m` object is itself the reactive map widget — display it directly,
+    and a cell calling `m.get_data_in_polygons(...)` re-runs on every pan/zoom/draw.
+    `filter_options` also returns a `filters_changed` signal — call it in that same cell to
+    also re-run whenever a filter changes.
     """)
     return
 
 
 @app.cell
-def _(DensityPolicy, MarimoMap, synthetic):
+def _(MarimoMap, synthetic):
     m = MarimoMap()
-    # rendered in full so you can watch individual points appear/disappear as you drag
-    # the time slider; ts spans 120 days over Europe
+    # a large timestamped dataset; cube_parquet aggregates + spills to parquet (low RAM)
     m.add_data(
         "events",
-        synthetic.timestamped_points(n=600000, span_hours=24 * 120, bbox=(-10, 35, 30, 65)),
+        synthetic.timestamped_points(n=6_000_000, span_hours=24 * 120, bbox=(-10, 35, 30, 65)),
         selected_by=["bounds", "polygon"],
-        storage='cube_parquet',
-        simplification=DensityPolicy()
-        # simplification=NoSimplification(),
+        storage="cube_parquet",
     )
     m.add_layer("events", "circle")
     m.add_filter("events", "ts")  # range filter on the timestamp column
@@ -46,28 +47,24 @@ def _(DensityPolicy, MarimoMap, synthetic):
 
 @app.cell
 def _(filter_options, m):
-    widget = m.show()
-    filters = filter_options(m)  # a ready-to-render accordion of range charts
-    return filters, widget
+    # `m` IS the reactive map widget; filter_options gives the controls + a change signal
+    filters, filters_changed = filter_options(m)
+    return filters, filters_changed
 
 
 @app.cell
-def _(filters, mo, widget):
+def _(filters, m, mo):
     # brush the histogram to filter by time; the map refetches immediately
-    mo.hstack([filters, widget], widths=[1, 2])
+    mo.hstack([filters, m], widths=[1, 2])
     return
 
 
 @app.cell
-def _(m, widget):
-    widget  # widget refreshes on map updates, so putting in this cell means the data-fetch gets rerun when appropriate
-    m.get_data_in_polygons()['events']
-    return
-
-
-@app.cell
-def _(widget):
-    widget.value['view_state']
+def _(filters_changed, m):
+    # re-runs on map pan/zoom/draw (references the reactive `m`) AND on filter changes
+    # (calls `filters_changed()`) - no show()/widget handle needed
+    filters_changed()
+    len(m.get_data_in_polygons("events").pl())
     return
 
 

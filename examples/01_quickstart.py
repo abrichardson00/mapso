@@ -8,7 +8,6 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
     from map_package.ui.marimo import MarimoMap
-    from map_package.map.simplification import NoSimplification
     from map_package import synthetic
 
     return MarimoMap, mo, synthetic
@@ -19,9 +18,8 @@ def _(mo):
     mo.md("""
     # Dataset variations
 
-    Each synthetic dataset type rendered in its own map, in full (no aggregation).
-    Pan/zoom, or use the draw control (top-right) to draw a polygon. Points, polygons
-    and lines each pick a sensible default layer.
+    Each synthetic dataset type in its own map. Just `add_data` + `add_layer` - simplification
+    is automatic. Pan/zoom, or use the draw control (top-right) to draw a polygon.
     """)
     return
 
@@ -30,9 +28,9 @@ def _(mo):
 def _(MarimoMap, synthetic):
     def make_map(df, layer_type):
         m = MarimoMap()
-        m.add_data("d", df, selected_by=["polygon", "bounds"]) # , simplification=NoSimplification())
+        m.add_data("d", df, selected_by=["polygon", "bounds"])
         m.add_layer("d", layer_type)
-        return m.show()
+        return m  # m is itself the reactive map widget
 
     maps = {
         "Uniform points (Europe)": make_map(synthetic.uniform_points(n=40000, bbox=(-10, 35, 30, 65)), "circle"),
