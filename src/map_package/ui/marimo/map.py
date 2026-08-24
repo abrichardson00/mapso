@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import marimo as mo
 
 from map_package.map import Map
-from map_package.map.sources import DuckDBSource
+from map_package.map.sources import ParquetSource
 
 
 class MarimoMap(Map, mo.ui.anywidget):
@@ -61,16 +61,19 @@ class MarimoMap(Map, mo.ui.anywidget):
     def add_data(self, name, df, *args, **kwargs):
         super().add_data(name, df, *args, **kwargs)
         source = self.sources[name]
-        if isinstance(source, DuckDBSource):
+        if isinstance(source, ParquetSource):
             with self._buffered_calls():
                 self.m.add_source(source.name, source.maplibre_source)
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
 
-    def add_layer(self, source_name, layer_type, layer_name=None, properties=None, maplibre_filter=None):
+    def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
+                  maplibre_filter=None, tooltip=True):
         layer = super().add_layer(source_name, layer_type, layer_name,
-                                  properties=properties, maplibre_filter=maplibre_filter)
+                                  properties=properties, maplibre_filter=maplibre_filter,
+                                  tooltip=tooltip)
         with self._buffered_calls():
             self.m.add_layer(layer.to_maplibre())
+            self._apply_layer_tooltip(layer)
         return layer
 
     def _mime_(self):

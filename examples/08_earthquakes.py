@@ -48,7 +48,7 @@ def _(DATA, MarimoMap, pl):
         # DateTime is 'yyyy/mm/dd hh:mm:ss.ff' (not ISO), so give the format explicitly
         parse_dates={"DateTime": "%Y/%m/%d %H:%M:%S.%f"},
     )
-    m.add_circle_layer("quakes", color="Anemone", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
+    m.add_circle_layer("quakes", colormap="Anemone", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
     m.add_filter("quakes", "DateTime")  # range filter on the (bucketed) timestamp
     return (m, quakes)
 

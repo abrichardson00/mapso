@@ -42,7 +42,7 @@ def _(mo):
 def _(MarimoMap, load, mo):
     m = MarimoMap()
     m.add_data("pipelines", load("pipelines.csv"))  # 'auto' -> parquet for line geometry
-    m.add_line_layer("pipelines", color="Archambault", color_by="Product", width=2, opacity=0.9)
+    m.add_line_layer("pipelines", colormap="Archambault", color_by="Product", width=2, opacity=0.9)
     mo.vstack([mo.md("### Pipelines — coloured by product"), m])
     return
 

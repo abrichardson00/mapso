@@ -41,7 +41,7 @@ def _(mo):
 def _(MarimoMap, load, mo):
     m = MarimoMap()
     m.add_data("quakes", load("california_earthquakes.csv"))
-    m.add_heatmap_layer("quakes", color="Amethyst", weight_by="Magnitude", size=20)
+    m.add_heatmap_layer("quakes", colormap="Amethyst", weight_by="Magnitude", size=20)
     mo.vstack([mo.md("### Earthquake density (weighted by magnitude)"), m])
     return
 

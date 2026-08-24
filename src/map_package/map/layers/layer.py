@@ -28,6 +28,13 @@ class Layer(ABC):
         # act via SQL refetch / set_filter.
         self.maplibre_filter = None
 
+        # hover-tooltip config (applied when the layer is added to the widget):
+        #   True         -> auto tooltip of the source's real data columns + feature count
+        #   list[str]    -> only those columns
+        #   str          -> a custom mustache template ("{{ col }}")
+        #   False / None -> no tooltip
+        self.tooltip = True
+
         # TODO: replace with a helper function that picks default column here
         colormap = COLORMAPS[0]
         if len(source.columns) > 0:
@@ -113,13 +120,41 @@ class Layer(ABC):
         elif color_by_col_dict["data_type"] in DUCKDB_NUMERIC_TYPES and "normalize_mapping" in color_by_col_dict:
             color_property = {
                 "property": color_by_col,
-                "stops": [
-                    [float(val), mcolors.to_hex(cmap(color_by_col_dict["normalize_mapping"](val)), keep_alpha=False)]
-                    for val in np.linspace(color_by_col_dict["min"], color_by_col_dict["max"], 10)
-                ],
+                "stops": self._numeric_color_stops(cmap, color_by_col_dict),
             }
 
         return color_property
+
+    @staticmethod
+    def _numeric_color_stops(cmap, col_dict) -> list:
+        """
+        maplibre {property, stops} pairs mapping a numeric column to colours.
+
+        Uses QUANTILE CLASSIFICATION when column quantiles are available: the distinct
+        quantile breakpoints are spread evenly across the colormap, so each colour band
+        holds ~the same number of features. This is what makes a heavily skewed column
+        (e.g. population, where most values are tiny and a few are huge) actually show a
+        range of colour instead of collapsing everything to the first hue. Falls back to
+        evenly-spaced (linear) stops between min and max when no quantiles are present.
+        """
+        quantiles = col_dict.get("quantiles")
+        if quantiles:
+            # strictly-increasing distinct breakpoints (maplibre needs ascending inputs;
+            # skew produces many equal low quantiles which must collapse to one stop)
+            distinct = []
+            for v in quantiles:
+                if v is not None and (not distinct or float(v) > distinct[-1]):
+                    distinct.append(float(v))
+            if len(distinct) >= 2:
+                k = len(distinct)
+                return [[v, mcolors.to_hex(cmap(i / (k - 1)), keep_alpha=False)]
+                        for i, v in enumerate(distinct)]
+
+        # linear fallback
+        return [
+            [float(val), mcolors.to_hex(cmap(col_dict["normalize_mapping"](val)), keep_alpha=False)]
+            for val in np.linspace(col_dict["min"], col_dict["max"], 10)
+        ]
 
     def make_maplibre_opacity_property(self, value, by=None):
         return value

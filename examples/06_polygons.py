@@ -42,7 +42,7 @@ def _(MarimoMap, load, mo):
     # FILL - coloured by category
     m_fill = MarimoMap()
     m_fill.add_data("fields", load("fields.csv"))  # 'auto' -> parquet for polygon geometry
-    m_fill.add_fill_layer("fields", color="Antique", color_by="Field_type_category", opacity=0.6)
+    m_fill.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.6)
     mo.vstack([mo.md("### Fill — coloured by category"), m_fill])
     return
 
@@ -52,7 +52,7 @@ def _(MarimoMap, load, mo):
     # FILL EXTRUSION - the same polygons as 3D blocks (tilt: ctrl / right-drag)
     m_extr = MarimoMap()
     m_extr.add_data("fields", load("fields.csv"))  # 'auto' -> parquet for polygon geometry
-    m_extr.add_fill_extrusion_layer("fields", color="Antique", color_by="Field_type_category",
+    m_extr.add_fill_extrusion_layer("fields", colormap="Antique", color_by="Field_type_category",
                                     height=40000, opacity=0.85)
     mo.vstack([mo.md("### Fill extrusion — 3D blocks (tilt the map to see height)"), m_extr])
     return

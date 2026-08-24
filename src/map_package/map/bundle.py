@@ -37,7 +37,7 @@ from map_package.map.config import ZOOM_SIMPLIFICATION_STEP
 
 if TYPE_CHECKING:
     from duckdb import DuckDBPyConnection
-    from map_package.map.sources.duckdb_source import DuckDBSource
+    from map_package.map.sources.parquet_source import ParquetSource as DuckDBSource
     from map_package.map.layers.layer import Layer
 
 BUNDLE_VERSION = 0
@@ -232,7 +232,9 @@ def write_bundle(map_obj, path: str) -> str:
     skipped with a note in the manifest (handled in later increments).
     """
     # Imported here to avoid a circular import (map.map imports very little at call time).
-    from map_package.map.sources.duckdb_source import DuckDBSource
+    # NOTE: legacy module - the source now spills its zoom tables to parquet and drops the
+    # in-memory copies during construction, so this in-memory export path no longer works.
+    from map_package.map.sources.parquet_source import ParquetSource as DuckDBSource
 
     os.makedirs(path, exist_ok=True)
     sources_dir = os.path.join(path, "sources")

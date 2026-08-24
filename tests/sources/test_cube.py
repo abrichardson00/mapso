@@ -1,17 +1,13 @@
 """
-CubeSource-specific behaviour (its auto-classification and the rationale for its
-existence). The cube's cross-source promises - feature conservation and exact filtering
-on aggregated views - are exercised generically in test_invariants.py via the capability
-lists, not here.
+Cube-aggregation behaviour of the unified ParquetSource: its column auto-classification
+(dimensions / measures / passthrough) and timestamp bucketing. The cross-source promises -
+feature conservation and exact filtering on aggregated views - are exercised generically in
+test_invariants.py via the capability lists, not here.
 """
 import polars as pl
 
 from map_package.map import Map
 from testutil import AGG_POLICY
-
-# a bounds covering all of the (SE-Asian) fields sample
-WIDE_WKT = "POLYGON((80 -20, 80 40, 130 40, 130 -20, 80 -20))"
-AGG_ZOOM = 3  # zoomed out -> an aggregated cube table is used
 
 
 def test_auto_classifies_columns(fields_df):
@@ -44,6 +40,7 @@ def test_continuous_time_is_bucketed_and_filters_exactly():
     m = Map()
     m.add_data("d", df, storage="cube", simplification=AGG_POLICY)
     src = m.sources["d"]
+    src.FULL_RES_FALLBACK_MAX_ROWS = 0  # force the aggregated tile path (not the full-res fallback)
     assert "ts" in src._time_bucket
     gran = src._time_bucket["ts"]
 
@@ -52,8 +49,10 @@ def test_continuous_time_is_bucketed_and_filters_exactly():
     flt.update_properties({"range_lower": lo, "range_upper": hi})
     got = src.get_data(1, GLOBAL, "AND " + flt.to_sql_condition()).pl()
 
+    # the base table is dropped after the parquet spill, so compute truth from df directly
+    # (DuckDB queries the local polars frame via replacement scan)
     truth = m.duckdb_con.sql(
-        f"SELECT COUNT(*) FROM d WHERE date_trunc('{gran}', ts) "
+        f"SELECT COUNT(*) FROM df WHERE date_trunc('{gran}', ts) "
         f"BETWEEN TIMESTAMP '{lo}' AND TIMESTAMP '{hi}'"
     ).fetchone()[0]
     assert int(got["n_geoms_aggregated"].sum()) == truth > 0
@@ -81,6 +80,7 @@ def test_subbucket_time_selection_is_proportional():
         m = Map()
         m.add_data("e", df, storage=storage, simplification=AGG_POLICY)
         src = m.sources["e"]
+        src.FULL_RES_FALLBACK_MAX_ROWS = 0  # force the aggregated tile path (not the full-res fallback)
         assert src._time_bucket["ts"] == "month"
 
         # 5 days of a ~31-day bucket -> ~5/31 of the bucket, close to the true full-res count
@@ -95,17 +95,3 @@ def test_subbucket_time_selection_is_proportional():
         # full-resolution keeps the exact raw condition and no weighting
         assert "date_trunc" not in src.render_filter_condition(flt := RangeFilter(src, "ts", "f"), 99)
         assert src.render_time_weight(flt, 99) == "1.0"
-
-
-def test_single_aggregate_filter_is_inexact(fields_df):
-    # contrast documenting WHY the cube exists: the plain single-aggregate path can't filter
-    # a category correctly at a zoomed-out level - each bin keeps only its MODE category, so
-    # a category filter over/under-counts (keeps whole bins whose mode matches, drops bins
-    # where it doesn't). The cube gets this exact (see test_exact_categorical_filter...).
-    oil_truth = fields_df.filter(pl.col("Type") == "Oil").height
-
-    m = Map()
-    m.add_data("fields", fields_df, storage="duckdb", simplification=AGG_POLICY)
-    got = m.sources["fields"].get_data(AGG_ZOOM, WIDE_WKT, "AND Type = 'Oil'").pl()
-    total = int(got["n_geoms_aggregated"].sum()) if len(got) else 0
-    assert total != oil_truth  # inexact (unlike the cube)

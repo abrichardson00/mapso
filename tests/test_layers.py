@@ -15,7 +15,7 @@ def _map():
 
 def test_add_circle_layer_sets_properties():
     m = _map()
-    layer = m.add_circle_layer("pts", color="Apricot", color_by="category",
+    layer = m.add_circle_layer("pts", colormap="Apricot", color_by="category",
                                opacity=0.7, size=6, size_by="value")
     assert layer.properties["color"]["value"] == "Apricot"
     assert layer.properties["color"]["by"] == "category"
@@ -55,3 +55,24 @@ def test_add_layer_still_returns_layer_without_properties():
     m = _map()
     layer = m.add_layer("pts", "circle")
     assert layer is m.layers["pts"][next(iter(m.layers["pts"]))]
+
+
+def test_default_tooltip_shows_data_columns_not_internals():
+    m = _map()
+    layer = m.add_circle_layer("pts")
+    tpl = m._tooltip_template(layer)
+    # real data columns are present ...
+    assert "{{ category }}" in tpl and "{{ value }}" in tpl
+    # ... and the feature count, but not internal geometry/aggregation bookkeeping
+    assert "{{ n_geoms_aggregated }}" in tpl
+    for hidden in ("geom", "geom_type", "geom_family", "area", "centroid_lng"):
+        assert f"{{{{ {hidden} }}}}" not in tpl
+
+
+def test_tooltip_config_variants():
+    m = _map()
+    assert m._tooltip_template(m.add_circle_layer("pts", tooltip=False)) is None
+    only = m._tooltip_template(m.add_circle_layer("pts", tooltip=["category"]))
+    assert "{{ category }}" in only and "{{ value }}" not in only
+    custom = m._tooltip_template(m.add_circle_layer("pts", tooltip="X: {{ value }}"))
+    assert custom == "X: {{ value }}"

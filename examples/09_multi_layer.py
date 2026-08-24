@@ -59,7 +59,7 @@ def _(MarimoMap, load):
     m.add_data("pipelines", load("pipelines.csv"))
     m.add_data("ports", load("ports.csv"), selected_by=["polygon"])
 
-    m.add_fill_layer("fields", color="Antique", color_by="Field_type_category", opacity=0.5)
+    m.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.5)
     m.add_line_layer("pipelines", color="#e15759", width=1.5, opacity=0.9)
     m.add_circle_layer("ports", color="#4e79a7", size=3, opacity=0.9)
     m
@@ -105,7 +105,7 @@ def _(MarimoMap, NoSimplification, load, pl):
 
     m_geo = MarimoMap()
     m_geo.add_data("mixed", mixed, simplification=NoSimplification())
-    m_geo.add_geometry_layer("mixed", color="Archambault", color_by="kind",
+    m_geo.add_geometry_layer("mixed", colormap="Archambault", color_by="kind",
                              width=1.5, size=3, opacity=0.6)
     m_geo
     return
