@@ -560,6 +560,24 @@ class ParquetSource(Source):
         return sorted(int(t[len(prefix):]) for (t,) in rows
                       if t.startswith(prefix) and t[len(prefix):].isdigit())
 
+    # ---- geometry encoding hooks (GeoParquetSource overrides these for WKB storage) ----
+    # This source stores geometry as GeoJSON text alongside numeric bbox/centroid columns,
+    # so the render path needs no geometry parse. Subclasses vary only how geometry is
+    # persisted and read back.
+
+    def _stored_geom_expr(self) -> str:
+        return "ST_AsGeoJSON(geom) AS geometry"
+
+    def _read_projection(self) -> str:
+        return "* EXCLUDE (xmin, xmax, ymin, ymax)"
+
+    def _geom_read_expr(self) -> str:
+        return "ST_GeomFromGeoJSON(geometry)"
+
+    def _selection_projection(self) -> str:
+        return ("* EXCLUDE (geometry, xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
+                "ST_GeomFromGeoJSON(geometry) AS geom, ST_Point(centroid_lng, centroid_lat) AS centroid")
+
     def _write_parquet(self, table: str, path: str):
         # ORDER BY location so parquet row-group min/max on the bbox columns are tight,
         # which is what lets viewport queries skip row groups instead of full-scanning.
@@ -567,7 +585,7 @@ class ParquetSource(Source):
             COPY (
                 SELECT
                     * EXCLUDE (geom, centroid),
-                    ST_AsGeoJSON(geom) AS geometry,
+                    {self._stored_geom_expr()},
                     ST_XMin(geom) AS xmin, ST_XMax(geom) AS xmax,
                     ST_YMin(geom) AS ymin, ST_YMax(geom) AS ymax,
                     ST_X(centroid) AS centroid_lng, ST_Y(centroid) AS centroid_lat
@@ -622,11 +640,7 @@ class ParquetSource(Source):
         drawn-polygon selection path (which needs actual geometry). The re-parse only happens
         for selections, not for every render."""
         path = self._parquet_for_zoom(zoom)
-        return (
-            "(SELECT * EXCLUDE (geometry, xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
-            "ST_GeomFromGeoJSON(geometry) AS geom, ST_Point(centroid_lng, centroid_lat) AS centroid "
-            f"FROM read_parquet('{path}'))"
-        )
+        return f"(SELECT {self._selection_projection()} FROM read_parquet('{path}'))"
 
     def _matched_zoom_level(self, zoom: int | float) -> int:
         """The tile zoom level _parquet_for_zoom would pick for `zoom` (the finest tile
@@ -723,7 +737,7 @@ class ParquetSource(Source):
             if 0 < n <= self.FULL_RES_FALLBACK_MAX_ROWS:
                 LOGGER.debug("get_data: selective filter (%s rows) -> full-res fallback", n)
                 return self.con.sql(f"""
-                    SELECT * EXCLUDE (xmin, xmax, ymin, ymax)
+                    SELECT {self._read_projection()}
                     FROM read_parquet('{full_path}')
                     WHERE {bbox} {full_res_filter_sql}
                 """)
@@ -734,7 +748,7 @@ class ParquetSource(Source):
 
         if is_raw:
             return self.con.sql(f"""
-                SELECT * EXCLUDE (xmin, xmax, ymin, ymax)
+                SELECT {self._read_projection()}
                 FROM read_parquet('{path}')
                 WHERE {bbox} {full_res_filter_sql}
             """)
@@ -751,7 +765,7 @@ class ParquetSource(Source):
                         WHEN 'POINT' THEN ST_Point(
                             SUM(centroid_lng * {nw}) / NULLIF(SUM({nw}), 0),
                             SUM(centroid_lat * {nw}) / NULLIF(SUM({nw}), 0))
-                        ELSE ST_Union_Agg(ST_GeomFromGeoJSON(geometry))
+                        ELSE ST_Union_Agg({self._geom_read_expr()})
                     END AS geom
                 FROM read_parquet('{path}')
                 WHERE {bbox} {filter_sql_string}

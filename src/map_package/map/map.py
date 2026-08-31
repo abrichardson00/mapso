@@ -7,13 +7,16 @@ from map_package.map.filters import Filter
 from map_package.map.helpers import spatial_duckdb_connect
 from map_package.logs import LOGGER
 from map_package.map.mixins import (
-    DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, InteractionMixin, WidgetMixin,
+    DataSourcesMixin,
+    LayerApiMixin,
+    FilteringMixin,
+    SelectionMixin,
+    InteractionMixin,
+    WidgetMixin,
 )
 
 
-class Map(
-    DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, InteractionMixin, WidgetMixin
-):
+class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, InteractionMixin, WidgetMixin):
     """
     A map: holds data sources, layers and filters, runs the DuckDB spatial queries,
     and builds a maplibre widget.
@@ -44,7 +47,7 @@ class Map(
         self.source_polars_schemas: dict[str, dict] = {}
 
         # layers/filters changed by the UI
-        self.layers: dict[str, dict[str, Layer]] = {}  
+        self.layers: dict[str, dict[str, Layer]] = {}
         self.filters: dict[str, Filter] = {}
 
         # dataframes per source are kept up to date in these dictionaries
@@ -87,4 +90,5 @@ class Map(
         :rtype: str
         """
         from map_package.map.bundle import write_bundle
+
         return write_bundle(self, path)

@@ -37,9 +37,9 @@ DATASETS = {
 # --- source-variation registry (THE test matrix) -----------------------------------
 # There is now a single unified ParquetSource behind every `storage=` value; the registry
 # is kept (rather than inlined) so extra variations can be re-added and swept generically.
-VARIATIONS = ["parquet"]                # universal invariants apply to all
-CONSERVES_FEATURES = ["parquet"]        # promises: no features vanish across zoom
-EXACT_AGGREGATED_FILTER = ["parquet"]   # promises: filtering an aggregated view is exact
+VARIATIONS = ["parquet", "geoparquet"]              # universal invariants apply to all
+CONSERVES_FEATURES = ["parquet", "geoparquet"]      # promises: no features vanish across zoom
+EXACT_AGGREGATED_FILTER = ["parquet", "geoparquet"]  # promises: filtering an aggregated view is exact
 
 
 def build_source(storage: str, df, name: str = "d", **kwargs):
