@@ -9,9 +9,9 @@ def _():
     import time
     import marimo as mo
     import polars as pl
-    from map_package.map import Map
-    from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
-    from map_package import synthetic
+    from mapso.map import Map
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
+    from mapso import synthetic
 
     return GLOBAL, Map, mo, pl, synthetic, time
 

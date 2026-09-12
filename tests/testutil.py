@@ -9,15 +9,31 @@ invariants to the sources that actually promise them.
 """
 import json
 
-from map_package import synthetic
-from map_package.map import Map
-from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL_WKT
-from map_package.map.simplification import DensityPolicy
+from mapso import synthetic
+from mapso.map import Map
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL_WKT
+from mapso.map.config import TILE_PX, TARGET_SIMPLIFY_PX, WORLD_LON_DEGREES
+from mapso.map.simplification import DensityPolicy, SimplificationPolicy, ZoomPlan
 
 # Aggregation tests pin the bin size so they exercise real aggregation regardless of the
 # global TARGET_BIN_PX default (which is a tuning knob the app author may change freely -
 # doing so must NOT break the test suite). Pass this via build_source(..., simplification=).
 AGG_POLICY = DensityPolicy(target_bin_px=24)
+
+
+class FixedPlanPolicy(SimplificationPolicy):
+    """A density-independent pyramid (fixed min/max zoom, pinned bin size) so render-cache
+    tests get a known tile set regardless of the synthetic data's density."""
+
+    def __init__(self, min_zoom: int = 0, max_zoom: int = 8, target_bin_px: float = 24):
+        self.min_zoom, self.max_zoom, self.bin_px = min_zoom, max_zoom, target_bin_px
+
+    def plan(self, stats) -> ZoomPlan:
+        return ZoomPlan(
+            self.min_zoom, self.max_zoom,
+            lambda z: WORLD_LON_DEGREES / (2 ** z) * (self.bin_px / TILE_PX),
+            lambda z: WORLD_LON_DEGREES / (2 ** z) * (TARGET_SIMPLIFY_PX / TILE_PX),
+        )
 
 # --- real-data view constants (Europe = ports, SE Asia = fields) --------------------
 EUROPE_VIEW = {"zoom": 5, "bounds": {"_sw": {"lng": -30, "lat": 30}, "_ne": {"lng": 40, "lat": 70}}}

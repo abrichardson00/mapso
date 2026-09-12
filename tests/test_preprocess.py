@@ -4,7 +4,7 @@ import polars as pl
 import pytest
 from shapely.geometry import Point
 
-from map_package.map.preprocess import preprocess_df
+from mapso.map.preprocess import preprocess_df
 
 
 def test_latlon_polars_mixed_case():

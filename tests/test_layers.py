@@ -1,8 +1,8 @@
 import pytest
 
-from map_package.map import Map
-from map_package.map.simplification import NoSimplification
-from map_package import synthetic
+from mapso.map import Map
+from mapso.map.simplification import NoSimplification
+from mapso import synthetic
 
 
 def _map():
@@ -70,9 +70,25 @@ def test_default_tooltip_shows_data_columns_not_internals():
 
 
 def test_tooltip_config_variants():
+    # same-type layers need distinct explicit names (one auto-named layer per type)
     m = _map()
-    assert m._tooltip_template(m.add_circle_layer("pts", tooltip=False)) is None
-    only = m._tooltip_template(m.add_circle_layer("pts", tooltip=["category"]))
+    assert m._tooltip_template(m.add_circle_layer("pts", name="no_tt", tooltip=False)) is None
+    only = m._tooltip_template(m.add_circle_layer("pts", name="some_tt", tooltip=["category"]))
     assert "{{ category }}" in only and "{{ value }}" not in only
-    custom = m._tooltip_template(m.add_circle_layer("pts", tooltip="X: {{ value }}"))
+    custom = m._tooltip_template(m.add_circle_layer("pts", name="custom_tt", tooltip="X: {{ value }}"))
     assert custom == "X: {{ value }}"
+
+
+def test_add_layer_is_idempotent_and_allows_explicit_names():
+    # re-adding the auto-named layer is a no-op (same object back, no _2 duplicate);
+    # an explicit layer_name adds a second, same-type layer.
+    m = _map()
+    l1 = m.add_layer("pts", "circle")
+    l2 = m.add_layer("pts", "circle")
+    assert l1 is l2
+    assert list(m.layers["pts"]) == ["pts_circle_layer"]
+
+    base = m.add_layer("ln", "line")
+    second = m.add_layer("ln", "line", layer_name="extra_lines")
+    assert second is not base
+    assert set(m.layers["ln"]) == {"ln_line_layer", "extra_lines"}

@@ -10,7 +10,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -53,14 +53,25 @@ def _(DATA, MarimoMap, pl):
 
 @app.cell
 def _(m):
-    # what's aggregated into the current view (a lazy relation; .pl() to materialise)
-    m.get_data_in_bounds("pop").pl()
+    # live preview of the BOUNDS selection: the (aggregated) population bins in the
+    # current viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m.get_data_in_bounds("pop").limit(10).pl()
     return
 
 
 @app.cell
 def _(m):
-    m.get_data_in_polygons('pop')
+    # live preview of the POLYGON selection (full-resolution): the underlying points in
+    # the selected drawn polygon(s), first 10 rows.
+    m.get_data_in_selected_polygons("pop").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m.debug_summary()
     return
 
 

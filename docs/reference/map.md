@@ -1,2 +1,2 @@
 # Map
-::: map_package.map.Map
+::: mapso.map.Map

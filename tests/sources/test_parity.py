@@ -3,7 +3,7 @@ Storage behaviour of the unified ParquetSource: it is parquet-only (no in-memory
 survive construction), and its polygon-selection path reconstructs real geometry from the
 stored GeoJSON text (points and polygons alike).
 """
-from map_package.map import Map
+from mapso.map import Map
 from testutil import EUROPE_POLY, EUROPE_VIEW, EUROPE_WKT, SEA_POLY, SEA_WKT
 
 

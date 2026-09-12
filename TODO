@@ -1,5 +1,23 @@
+TODOS:
 
-Add logging level option when creating the map object, which then prints to console which updates are happening to the map
+- the zoom_hysteresis parameter to the map - how does this work, and is it messing things up?
+- Performance optimization on the simplification generation?
+- Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark option would be good. 
+- Allow specifying partition columns 
+- Add h3 cell id as a valid 'h3' column which then is used to create a geom column?
+- More likely just need some guard on the add_data function which basically blocks adding too much data, though the user can provide an 'override_big_data_warning=True' if they want
+- warning if map object placed at end of marimo cell where it is defined / add_data is called?
+- add 'get_bounds_polygon', 'get_selection_polygon' and 'get_selection_polygons' which return wkt polygons. 
+- add a LICENSE file in root of project? 
+- Add logging level option when creating the map object, which then prints to console which updates are happening to the map (I think this was done?)
+
+Future roadmap:
+- Add support for creation of h3 geoms for any chosen resolution (map input geom to this)
+
+
+
+
+OLD TODOS. PROBABLY DELETE ---------------------------------------------
 
 
 automatically generate 'centroid' column to put next to geom. And an 'area' column

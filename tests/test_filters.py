@@ -3,9 +3,9 @@ from datetime import datetime
 import polars as pl
 import pytest
 
-from map_package.map import Map
-from map_package.map.filters import RangeFilter, MultiSelectFilter
-from map_package import synthetic
+from mapso.map import Map
+from mapso.map.filters import RangeFilter, MultiSelectFilter
+from mapso import synthetic
 from testutil import AGG_POLICY, DATASETS, build_source
 
 WORLD = {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}
@@ -136,8 +136,22 @@ def test_client_side_defaults_to_false_server_side():
     m.add_filter("d", "category")                       # default
     m.add_filter("d", "value", client_side=True)        # explicit opt-in
     filters = m.filters["d"]
-    assert filters["d_multiselect_filter"].client_side is False
-    assert filters["d_range_filter"].client_side is True
+    assert filters["d_category_multiselect"].client_side is False
+    assert filters["d_value_range"].client_side is True
+
+
+def test_add_filter_is_idempotent():
+    # re-adding the same (source, column, filter type) is a no-op - a re-run notebook
+    # cell must not pile up _2/_3 duplicates; the original filter object is kept.
+    m = Map()
+    m.add_data("d", DATASETS["grid_points"], storage="duckdb")
+    f1 = m.add_filter("d", "category")
+    f2 = m.add_filter("d", "category")
+    assert f1 is f2
+    assert list(m.filters["d"]) == ["d_category_multiselect"]
+    # an explicit name is a different slot
+    f3 = m.add_filter("d", "category", filter_name="my_cat")
+    assert f3 is not f1 and "my_cat" in m.filters["d"]
 
 
 def test_add_filter_infers_type_from_scan():

@@ -1,3 +1,3 @@
 # UI
 
-:::map_package.ui.marimo
+:::mapso.ui.marimo

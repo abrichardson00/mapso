@@ -2,7 +2,7 @@ from testutil import AGG_POLICY, SEA_POLY, SEA_WKT
 
 
 def test_polygon_selection_centroid_is_a_point(fields_df):
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("fields", fields_df, selected_by=["polygon"])
@@ -22,7 +22,7 @@ def test_polygon_selection_centroid_is_a_point(fields_df):
 
 
 def test_delete_polygon_cleans_up(fields_df):
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("fields", fields_df, selected_by=["polygon"])
@@ -43,7 +43,7 @@ def test_delete_polygon_cleans_up(fields_df):
 def test_get_data_in_bounds_is_always_a_relation(countries_df):
     from duckdb import DuckDBPyRelation
 
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("countries", countries_df, selected_by=["bounds"])
@@ -73,7 +73,7 @@ def test_get_data_in_bounds_is_always_a_relation(countries_df):
 def test_empty_selection_is_zero_rows_with_schema(countries_df):
     from duckdb import DuckDBPyRelation
 
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("countries", countries_df, selected_by=["polygon", "bounds"])
@@ -96,7 +96,7 @@ def test_empty_selection_is_zero_rows_with_schema(countries_df):
 def test_getters_without_source_name_return_dicts(countries_df):
     from duckdb import DuckDBPyRelation
 
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("countries", countries_df, selected_by=["polygon", "bounds"])
@@ -114,8 +114,8 @@ def test_getters_without_source_name_return_dicts(countries_df):
 
 
 def test_polygon_selection_resolution_and_stability():
-    from map_package.map import Map
-    from map_package import synthetic
+    from mapso.map import Map
+    from mapso import synthetic
 
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map()
@@ -144,8 +144,8 @@ def test_polygon_selection_resolution_and_stability():
 
 
 def test_bounds_selection_full_resolution_flag():
-    from map_package.map import Map
-    from map_package import synthetic
+    from mapso.map import Map
+    from mapso import synthetic
 
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map()
@@ -167,8 +167,8 @@ def test_bounds_selection_full_resolution_flag():
 
 
 def test_filter_change_refetches_selection(countries_df):
-    from map_package.map import Map
-    from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+    from mapso.map import Map
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
 
     m = Map()
     m.add_data("countries", countries_df, selected_by=["polygon"])

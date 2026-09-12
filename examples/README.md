@@ -22,7 +22,7 @@ single notebook renders a wall of maps:
 
 - **04_points.py** — circle + text layers (world ports).
 - **05_lines.py** — line layer (~27k pipelines).
-- **06_polygons.py** — fill + fill-extrusion (~37k oil & gas fields).
+- **06_polygons.py** — fill layer (~37k oil & gas fields).
 - **07_heatmap.py** — heatmap (California earthquakes).
 - **08_earthquakes.py** — one dataset styled richly (size by magnitude, colour by depth)
   with a time-range filter and polygon selection returning the underlying quakes.
@@ -30,6 +30,12 @@ single notebook renders a wall of maps:
   circle), and a single mixed-geometry source via `add_geometry_layer` (fill for polygons,
   line for lines + polygon outlines, circles for points, in one call).
 - **10_population.py** — a heavy stress test (~13M points) using `storage="cube_parquet"`.
+
+Most notebooks also end with live preview cells below the map: the **bounds
+selection** and **polygon selection** as polars dataframes (first 10 rows), and a
+`m.debug_summary()` cell reporting what the render cache did on the last view update
+(refetch / skipped / world-cache push, buffered bounds, world-cache freshness). All of
+these re-run on every pan/zoom/draw because they reference the reactive map variable.
 
 Simplification is automatic — just `add_data` then a layer. The default policy keys off
 geometry complexity (vertex density), so sparse points stay full while vertex-heavy

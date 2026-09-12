@@ -7,8 +7,8 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from map_package.ui.marimo import MarimoMap
-    from map_package import synthetic
+    from mapso.ui.marimo import MarimoMap
+    from mapso import synthetic
 
     return MarimoMap, mo, synthetic
 

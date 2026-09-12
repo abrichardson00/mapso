@@ -1,6 +1,6 @@
 import pytest
 
-from map_package import synthetic
+from mapso import synthetic
 
 _PREFIXES = ("POINT", "MULTIPOINT", "POLYGON", "MULTIPOLYGON", "LINESTRING", "MULTILINESTRING")
 

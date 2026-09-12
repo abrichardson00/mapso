@@ -9,7 +9,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap, filter_options
+    from mapso.ui.marimo import MarimoMap, filter_options
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -75,6 +75,30 @@ def _(filters_changed, m, mo):
     else:
         summary = "_Draw a polygon to select earthquakes._"
     mo.md(summary)
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the BOUNDS selection: the (aggregated) quakes in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m.get_data_in_bounds("quakes").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the POLYGON selection (full-resolution): the exact quakes in the
+    # selected drawn polygon(s), first 10 rows.
+    m.get_data_in_selected_polygons("quakes").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m.debug_summary()
     return
 
 

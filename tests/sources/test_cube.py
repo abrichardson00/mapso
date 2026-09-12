@@ -6,7 +6,7 @@ test_invariants.py via the capability lists, not here.
 """
 import polars as pl
 
-from map_package.map import Map
+from mapso.map import Map
 from testutil import AGG_POLICY
 
 
@@ -32,9 +32,9 @@ def test_continuous_time_is_bucketed_and_filters_exactly():
     # a high-cardinality (continuous) timestamp becomes a bucketed cube dimension, so a
     # time-range filter on an aggregated view is exact to the bucket granularity.
     from datetime import datetime
-    from map_package import synthetic
-    from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
-    from map_package.map.filters import RangeFilter
+    from mapso import synthetic
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
+    from mapso.map.filters import RangeFilter
 
     df = synthetic.timestamped_points(n=3000)
     m = Map()
@@ -62,9 +62,9 @@ def test_subbucket_time_selection_is_proportional():
     # a time selection narrower than the bucket contributes PROPORTIONALLY (not the whole
     # bucket, nor nothing): aggregated count ~ true count for uniform data. Full-res is exact.
     from datetime import datetime
-    from map_package import synthetic
-    from map_package.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
-    from map_package.map.filters import RangeFilter
+    from mapso import synthetic
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
+    from mapso.map.filters import RangeFilter
 
     df = synthetic.timestamped_points(n=20000, span_hours=24 * 120, bbox=(-10, 35, 30, 65))
 

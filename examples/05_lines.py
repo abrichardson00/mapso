@@ -10,7 +10,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -41,7 +41,7 @@ def _(mo):
 @app.cell
 def _(MarimoMap, load):
     m = MarimoMap()
-    m.add_data("pipelines", load("pipelines.csv"))  # 'auto' -> parquet for line geometry
+    m.add_data("pipelines", load("pipelines.csv"), selected_by=["bounds", "polygon"])
     m.add_line_layer("pipelines", colormap="Archambault", color_by="Product", width=2, opacity=0.6)
     return (m,)
 
@@ -49,6 +49,30 @@ def _(MarimoMap, load):
 @app.cell
 def _(m, mo):
     mo.vstack([mo.md("### Pipelines — coloured by product"), m])
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m.debug_summary()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the BOUNDS selection: the (aggregated) pipelines in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m.get_data_in_bounds("pipelines").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
+    # (top-right control) to pull the underlying pipelines inside it, first 10 rows.
+    m.get_data_in_selected_polygons("pipelines").limit(10).pl()
     return
 
 

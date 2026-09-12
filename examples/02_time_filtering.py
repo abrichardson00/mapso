@@ -7,8 +7,8 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from map_package.ui.marimo import MarimoMap, filter_options
-    from map_package import synthetic
+    from mapso.ui.marimo import MarimoMap, filter_options
+    from mapso import synthetic
 
     return MarimoMap, filter_options, mo, synthetic
 
@@ -65,6 +65,30 @@ def _(filters_changed, m):
     # (calls `filters_changed()`) - no show()/widget handle needed
     filters_changed()
     len(m.get_data_in_polygons("events").pl())
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the BOUNDS selection: the (aggregated) data in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m.get_data_in_bounds("events").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
+    # (top-right control) to pull the underlying events inside it, first 10 rows.
+    m.get_data_in_selected_polygons("events").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug: per-source regime, what the last view update did (refetch /
+    # skipped / world-cache push) and why, the buffered bounds, and world-cache freshness.
+    m.debug_summary()
     return
 
 

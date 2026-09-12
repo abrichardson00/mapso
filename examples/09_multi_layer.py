@@ -9,8 +9,8 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
-    from map_package.map.simplification import NoSimplification
+    from mapso.ui.marimo import MarimoMap
+    from mapso.map.simplification import NoSimplification
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -57,7 +57,7 @@ def _(MarimoMap, load):
     m = MarimoMap()
     m.add_data("fields", load("fields.csv"))
     m.add_data("pipelines", load("pipelines.csv"))
-    m.add_data("ports", load("ports.csv"), selected_by=["polygon"])
+    m.add_data("ports", load("ports.csv"), selected_by=["bounds", "polygon"])
 
     m.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.5)
     m.add_line_layer("pipelines", color="#e15759", width=1.5, opacity=0.9)
@@ -68,8 +68,25 @@ def _(MarimoMap, load):
 
 @app.cell
 def _(m):
-    # ports were made polygon-selectable above - draw a polygon to pull the ports inside it
-    m.get_data_in_polygons("ports").pl()
+    # ports were made polygon-selectable above - draw + select a polygon to pull the
+    # ports inside it, first 10 rows as a polars dataframe
+    m.get_data_in_selected_polygons("ports").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the BOUNDS selection: the (aggregated) ports in the current
+    # viewport, first 10 rows
+    m.get_data_in_bounds("ports").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug (all three sources): regimes, last fetch decisions, buffered
+    # bounds, world-cache freshness
+    m.debug_summary()
     return
 
 

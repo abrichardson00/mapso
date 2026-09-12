@@ -10,7 +10,7 @@ A map widget for rendering larger-than-memory(?) datasets in a few lines
     === "code"
         ```python
         import polars as pl
-        from map_package.ui.marimo import Map
+        from mapso.ui.marimo import Map
 
         population_df = pl.read_csv('path/to/my/dataset.csv')
 
@@ -28,7 +28,7 @@ A map widget for rendering larger-than-memory(?) datasets in a few lines
     === "code"
         ```python
         import polars as pl
-        from map_package.ui.marimo import Map
+        from mapso.ui.marimo import Map
 
         population_df = pl.read_csv('path/to/my/dataset.csv')
 
@@ -38,7 +38,7 @@ A map widget for rendering larger-than-memory(?) datasets in a few lines
         map
         ```
 
-map_package dynamically serves datasets as vector tiles from an in-process DuckDB database. 
+mapso dynamically serves datasets as vector tiles from an in-process DuckDB database. 
 
 When used in a Marimo notebooks, one can interact with the map in a range of ways:
 
@@ -49,7 +49,7 @@ When used in a Marimo notebooks, one can interact with the map in a range of way
 - add ui elements for filtering the data
 
 
-Map_package is build on top of Maplibre - specifically the [py-maplibre](https://github.com/eoda-dev/py-maplibregl) wrapper. 
+mapso is build on top of Maplibre - specifically the [py-maplibre](https://github.com/eoda-dev/py-maplibregl) wrapper. 
 
 
 # Limitations 

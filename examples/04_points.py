@@ -9,7 +9,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -47,9 +47,33 @@ def _(MarimoMap, load, mo):
     # CIRCLE - coloured by country. Hover a point: the default tooltip lists every data
     # column + the feature count (aggregated when zoomed out).
     m_circle = MarimoMap()
-    m_circle.add_data("ports", load("ports.csv"))
+    m_circle.add_data("ports", load("ports.csv"), selected_by=["bounds", "polygon"])
     m_circle.add_circle_layer("ports", colormap="Apricot", color_by="COUNTRY", size=4, opacity=0.8)
     mo.vstack([mo.md("### Circle — coloured by country (hover for the default tooltip)"), m_circle])
+    return (m_circle,)
+
+
+@app.cell
+def _(m_circle):
+    # live preview of the BOUNDS selection: the (aggregated) ports in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m_circle.get_data_in_bounds("ports").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m_circle):
+    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
+    # (top-right control) to pull the underlying ports inside it, first 10 rows.
+    m_circle.get_data_in_selected_polygons("ports").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m_circle):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m_circle.debug_summary()
     return
 
 
@@ -62,6 +86,13 @@ def _(MarimoMap, load, mo):
     m_text.add_circle_layer("ports", color="#888888", size=3, tooltip=["PORT_NAME", "COUNTRY"])
     m_text.add_text_layer("ports", text_by="PORT_NAME", size=12, color="#000000", tooltip=False)
     mo.vstack([mo.md("### Text — port names; circle tooltip limited to name + country"), m_text])
+    return (m_text,)
+
+
+@app.cell
+def _(m_text):
+    # render-cache debug for this (small, no-simplification) map
+    m_text.debug_summary()
     return
 
 

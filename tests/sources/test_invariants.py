@@ -57,7 +57,7 @@ def test_mixed_geometry_aggregates_every_type(storage):
     # a mixed points+lines+polygons source keeps each geometry family at aggregated zoom
     # (grouped by family) instead of collapsing everything to points - so a fill / line /
     # circle layer each still has something to draw zoomed out.
-    from map_package import synthetic
+    from mapso import synthetic
 
     _, src = build_source(storage, synthetic.mixed(), simplification=AGG_POLICY)
     families = set(render(src, 1)["geom_family"].to_list())
@@ -69,7 +69,7 @@ def test_mixed_geometry_aggregates_every_type(storage):
 @pytest.mark.parametrize("storage", EXACT_AGGREGATED_FILTER)
 @pytest.mark.parametrize("dataset", ["grid_points", "clustered_points", "grid_polygons"])
 def test_exact_categorical_filter_on_aggregated_view(dataset, storage):
-    from map_package.map.filters import MultiSelectFilter
+    from mapso.map.filters import MultiSelectFilter
 
     df = DATASETS[dataset]
     _, src = build_source(storage, df, simplification=AGG_POLICY)
@@ -102,7 +102,7 @@ def test_exact_time_range_filter_on_aggregated_view(dataset, storage):
     # low-cardinality time is auto-detected as a cube dimension, so time filtering an
     # aggregated view is exact (high-cardinality/continuous time would need bucketing).
     from datetime import datetime
-    from map_package.map.filters import RangeFilter
+    from mapso.map.filters import RangeFilter
 
     df = DATASETS[dataset]
     _, src = build_source(storage, df, simplification=AGG_POLICY)

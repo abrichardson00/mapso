@@ -7,7 +7,7 @@ from pathlib import Path
 from testutil import EUROPE_POLY, EUROPE_WKT
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SRC = REPO_ROOT / "src" / "map_package"
+SRC = REPO_ROOT / "src" / "mapso"
 
 
 def test_core_import_does_not_pull_in_marimo():
@@ -27,15 +27,15 @@ def test_core_import_does_not_pull_in_marimo():
 
 
 def test_map_constructs_without_marimo_and_respects_theme():
-    from map_package.map import Map
+    from mapso.map import Map
     assert Map().theme == "dark"
     assert Map(theme="light").theme == "light"
 
 
 def test_adapters_are_map_subclasses():
-    from map_package.map import Map
-    from map_package.ui.marimo import MarimoMap, Map as MarimoAlias
-    from map_package.ui.jupyter import JupyterMap
+    from mapso.map import Map
+    from mapso.ui.marimo import MarimoMap, Map as MarimoAlias
+    from mapso.ui.jupyter import JupyterMap
 
     assert issubclass(MarimoMap, Map)
     assert issubclass(JupyterMap, Map)
@@ -43,13 +43,13 @@ def test_adapters_are_map_subclasses():
 
 
 def test_logger_is_silent_by_default():
-    from map_package.logs import LOGGER
+    from mapso.logs import LOGGER
     # a NullHandler keeps the library quiet unless the app configures logging
     assert any(isinstance(h, logging.NullHandler) for h in LOGGER.handlers)
 
 
 def test_handle_update_drives_selection_and_fires_callbacks(ports_df):
-    from map_package.map import Map
+    from mapso.map import Map
 
     m = Map()
     m.add_data("ports", ports_df, selected_by=["polygon"])

@@ -9,7 +9,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -40,9 +40,33 @@ def _(mo):
 @app.cell
 def _(MarimoMap, load, mo):
     m = MarimoMap()
-    m.add_data("quakes", load("california_earthquakes.csv"))
+    m.add_data("quakes", load("california_earthquakes.csv"), selected_by=["bounds", "polygon"])
     m.add_heatmap_layer("quakes", colormap="Amethyst", weight_by="Magnitude", size=20)
     mo.vstack([mo.md("### Earthquake density (weighted by magnitude)"), m])
+    return (m,)
+
+
+@app.cell
+def _(m):
+    # live preview of the BOUNDS selection: the (aggregated) quakes in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m.get_data_in_bounds("quakes").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
+    # (top-right control) to pull the underlying quakes inside it, first 10 rows.
+    m.get_data_in_selected_polygons("quakes").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m.debug_summary()
     return
 
 

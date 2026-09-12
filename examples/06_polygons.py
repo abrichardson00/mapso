@@ -10,7 +10,7 @@ def _():
     import polars as pl
     from pathlib import Path
 
-    from map_package.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -29,7 +29,7 @@ def _():
 @app.cell
 def _(mo):
     mo.md("""
-    # Polygon layers — fill & fill-extrusion
+    # Polygon layer — fill
 
     ~37k oil & gas fields (~3M vertices). Simplification is automatic; the polygons are
     coarsened for zoomed-out views and shown in full when you zoom in.
@@ -41,20 +41,33 @@ def _(mo):
 def _(MarimoMap, load, mo):
     # FILL - coloured by category
     m_fill = MarimoMap()
-    m_fill.add_data("fields", load("fields.csv"))  # 'auto' -> parquet for polygon geometry
+    m_fill.add_data("fields", load("fields.csv"), selected_by=["bounds", "polygon"])
     m_fill.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.6)
     mo.vstack([mo.md("### Fill — coloured by category"), m_fill])
+    return (m_fill,)
+
+
+@app.cell
+def _(m_fill):
+    # live preview of the BOUNDS selection: the (aggregated) fields in the current
+    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    m_fill.get_data_in_bounds("fields").limit(10).pl()
     return
 
 
 @app.cell
-def _(MarimoMap, load, mo):
-    # FILL EXTRUSION - the same polygons as 3D blocks (tilt: ctrl / right-drag)
-    m_extr = MarimoMap()
-    m_extr.add_data("fields", load("fields.csv"))  # 'auto' -> parquet for polygon geometry
-    m_extr.add_fill_extrusion_layer("fields", colormap="Antique", color_by="Field_type_category",
-                                    height=40000, opacity=0.85)
-    mo.vstack([mo.md("### Fill extrusion — 3D blocks (tilt the map to see height)"), m_extr])
+def _(m_fill):
+    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
+    # (top-right control) to pull the underlying fields inside it, first 10 rows.
+    m_fill.get_data_in_selected_polygons("fields").limit(10).pl()
+    return
+
+
+@app.cell
+def _(m_fill):
+    # render-cache debug: per-source regime, what the last view update did and why,
+    # the buffered bounds, and world-cache freshness.
+    m_fill.debug_summary()
     return
 
 
