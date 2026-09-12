@@ -90,8 +90,9 @@ src/mapso/
                       budget walk, plan/build split) + GeoParquetSource + dynamic source
     layers/           circle, fill, fill-extrusion, line, heatmap, text
     filters/          multiselect, range (server-side or client-side)
-    simplification.py zoom plans: DensityPolicy (default), LegacyPolicy, NoSimplification
     bundle.py         serialize a map to a parquet + manifest bundle
+  simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
+                      NoSimplification) + backends/ (compute engines that execute a plan)
   ui/marimo/          MarimoMap + filter_options / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks

@@ -58,7 +58,7 @@ class DataSourcesMixin:
             strings are detected automatically and don't need this.
         :type parse_dates: dict
         :param simplification: a SimplificationPolicy deciding how much to simplify per
-            zoom (see mapso.map.simplification). Defaults to DensityPolicy, whose
+            zoom (see mapso.simplification). Defaults to DensityPolicy, whose
             aggressiveness scales continuously with the dataset's spatial density.
         :type simplification: SimplificationPolicy
         """

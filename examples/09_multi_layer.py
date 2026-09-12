@@ -10,7 +10,7 @@ def _():
     from pathlib import Path
 
     from mapso.ui.marimo import MarimoMap
-    from mapso.map.simplification import NoSimplification
+    from mapso.simplification import NoSimplification
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:

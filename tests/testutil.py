@@ -12,8 +12,8 @@ import json
 from mapso import synthetic
 from mapso.map import Map
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL_WKT
-from mapso.map.config import TILE_PX, TARGET_SIMPLIFY_PX, WORLD_LON_DEGREES
-from mapso.map.simplification import DensityPolicy, SimplificationPolicy, ZoomPlan
+from mapso.config import TILE_PX, TARGET_SIMPLIFY_PX, WORLD_LON_DEGREES
+from mapso.simplification import DensityPolicy, SimplificationPolicy, ZoomPlan
 
 # Aggregation tests pin the bin size so they exercise real aggregation regardless of the
 # global TARGET_BIN_PX default (which is a tuning knob the app author may change freely -

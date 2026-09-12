@@ -45,11 +45,16 @@ import polars as pl
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
 from maplibre.sources import GeoJSONSource
 
-from mapso.config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
-from mapso.map.config import MIN_ZOOM_SIMPLIFIED, ZOOM_SIMPLIFICATION_STEP
+from mapso.config import (
+    DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES, ZOOM_SIMPLIFICATION_STEP,
+)
+from mapso.map.config import MIN_ZOOM_SIMPLIFIED
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
 from mapso.map.preprocess import preprocess_df
-from mapso.map.simplification import DEFAULT_POLICY, SimplificationPolicy
+from mapso.simplification import (
+    DEFAULT_POLICY, SimplificationPolicy, ZoomPlan, deepen_max_zoom,
+)
+from mapso.simplification.backends.duckdb import DuckDBBackend
 from mapso.map.sources.source import Source
 from mapso.logs import LOGGER
 
@@ -67,17 +72,6 @@ def _json_safe(value):
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return str(value)
-
-
-def _family_expr(geom_type_col: str = "geom_type") -> str:
-    """SQL mapping a duckdb geometry-type string to a coarse family used for grouping and
-    for picking the per-group geometry reducer."""
-    return f"""CASE
-        WHEN {geom_type_col} IN ('POINT', 'MULTIPOINT') THEN 'POINT'
-        WHEN {geom_type_col} IN ('LINESTRING', 'MULTILINESTRING') THEN 'LINE'
-        WHEN {geom_type_col} IN ('POLYGON', 'MULTIPOLYGON') THEN 'POLYGON'
-        ELSE 'OTHER'
-    END"""
 
 
 class ParquetSource(Source):
@@ -113,6 +107,7 @@ class ParquetSource(Source):
         self.con = con
         self._parse_dates = parse_dates or {}
         self._policy = simplification or DEFAULT_POLICY()
+        self._backend = DuckDBBackend(con)
 
         # column classification (dimensions / measures / passthrough)
         self._dimensions_override = dimensions
@@ -236,39 +231,8 @@ class ParquetSource(Source):
 
     def _scan_data(self):
         """One-time scan feeding the simplification policy its per-zoom plan."""
-        t = time.perf_counter()
-        result = self.con.sql(f"""
-            WITH sampled AS (
-                SELECT geom FROM {self.name} WHERE geom IS NOT NULL USING SAMPLE 10000 ROWS
-            )
-            SELECT
-                PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ST_NPoints(geom))  AS median_points_per_geom,
-                ST_XMax(ST_Extent_Agg(geom)) - ST_XMin(ST_Extent_Agg(geom))   AS extent_x,
-                ST_YMax(ST_Extent_Agg(geom)) - ST_YMin(ST_Extent_Agg(geom))   AS extent_y
-            FROM sampled
-        """).fetchone()
-        LOGGER.debug("%s: sampled scan %.3fs", self.name, time.perf_counter() - t)
-        median_points, extent_x, extent_y = result
-
-        t = time.perf_counter()
-        total_points = self.con.sql(
-            f"SELECT SUM(ST_NPoints(geom)) FROM {self.name} WHERE geom IS NOT NULL"
-        ).fetchone()[0] or 0
-        LOGGER.debug("%s: total-vertex scan %.3fs (%s vertices)", self.name,
-                     time.perf_counter() - t, f"{total_points:,}")
-
-        median_points = median_points or 1.0
-        extent_x = extent_x or 1.0
-        extent_y = extent_y or 1.0
-
-        self.is_point_like = median_points < 2.0
-        feature_count = self.con.sql(f"SELECT COUNT(*) FROM {self.name}").fetchone()[0]
-
-        from mapso.map.simplification import DatasetStats
-        stats = DatasetStats(
-            feature_count=feature_count, extent_x=extent_x, extent_y=extent_y,
-            is_point_like=self.is_point_like, median_points=median_points, total_vertices=total_points,
-        )
+        stats = self._backend.scan_stats(self.name)
+        self.is_point_like = stats.is_point_like
         self._plan = self._policy.plan(stats)
         self.min_zoom_simplified = self._plan.min_zoom
         self.max_zoom_simplified = self._plan.max_zoom
@@ -294,28 +258,18 @@ class ParquetSource(Source):
             return
         binlen = self._bin_length(self.max_zoom_simplified)
         t = time.perf_counter()
-        max_per_bin = self.con.sql(f"""
-            SELECT MAX(cnt) FROM (
-                SELECT COUNT(*) AS cnt FROM {self.name}
-                WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-                GROUP BY CAST(ST_X(centroid) / {binlen} AS INTEGER),
-                         CAST(ST_Y(centroid) / {binlen} AS INTEGER)
-            )
-        """).fetchone()[0] or 0
+        max_per_bin = self._backend.densest_bin(self.name, binlen)
         LOGGER.debug("%s: densest-bin scan (z%s) %.3fs", self.name,
                      self.max_zoom_simplified, time.perf_counter() - t)
-        if max_per_bin > self.DENSE_BIN_TARGET:
-            import math
-            extra = math.ceil(0.5 * math.log2(max_per_bin / self.DENSE_BIN_TARGET))
-            self.max_zoom_simplified = min(self.MAX_ZOOM_CAP, self.max_zoom_simplified + extra)
+        new_max = deepen_max_zoom(self.max_zoom_simplified, max_per_bin,
+                                  self.DENSE_BIN_TARGET, self.MAX_ZOOM_CAP)
+        if new_max != self.max_zoom_simplified:
             LOGGER.debug("deepened max_zoom_simplified to %s (densest bin held %s)",
-                         self.max_zoom_simplified, max_per_bin)
+                         new_max, max_per_bin)
+        self.max_zoom_simplified = new_max
 
     def _bin_length(self, zoom: int | float) -> float:
         return self._plan.bin_length(zoom)
-
-    def _simplify_tolerance(self, zoom: int | float) -> float:
-        return self._plan.simplify_tolerance(zoom)
 
     # ---- build: column classification (dimensions / measures / passthrough) -------
 
@@ -367,129 +321,18 @@ class ParquetSource(Source):
         LOGGER.debug("dims=%s measures=%s passthrough=%s time_bucket=%s",
                      dims, measures, passthrough, self._time_bucket)
 
-    def _group_measure_parts(self, from_base: bool) -> list[str]:
-        """Aggregate fragments for measures / passthrough / count.
-
-        Base rows hold raw values and n_geoms_aggregated = 1; cascade rows hold the
-        already-aggregated `_sum` / count, so the two cases differ only here.
-        """
-        parts = []
-        for m in self._measures:
-            if from_base:
-                parts.append(f"SUM({m}) AS {m}_sum")
-                parts.append(f"AVG({m}) AS {m}")
-            else:
-                parts.append(f"SUM({m}_sum) AS {m}_sum")
-                parts.append(f"SUM({m}_sum) / NULLIF(SUM(n_geoms_aggregated), 0) AS {m}")
-        for p in self._passthrough:
-            parts.append(f"MODE({p}) AS {p}" if from_base else f"arg_max({p}, n_geoms_aggregated) AS {p}")
-        # cast the SUM back to BIGINT: SUM(INT) is HUGEINT, which the column scan reads as a
-        # decimal and chokes on.
-        parts.append("CAST(SUM(n_geoms_aggregated) AS BIGINT) AS n_geoms_aggregated")
-        return parts
-
     # ---- build: per-zoom simplified tables ---------------------------------------
 
     def _generate_simplified_tables(self):
-        if self.max_zoom_simplified == 0:
-            return
-
-        zooms = [
-            ZOOM_SIMPLIFICATION_STEP * i
-            for i in range(
-                self.min_zoom_simplified // ZOOM_SIMPLIFICATION_STEP,
-                (self.max_zoom_simplified // ZOOM_SIMPLIFICATION_STEP) + 1,
-            )
-        ]
-
-        for i in reversed(range(len(zooms))):
-            zoom = zooms[i]
-            if (i + 1) < len(zooms):
-                source_table = f"zooms.{self.name}_{zooms[i + 1]}"
-                from_base = False
-            else:
-                source_table = self.name
-                from_base = True
-
-            binlen = self._bin_length(zoom)
-            tol = self._simplify_tolerance(zoom)
-
-            time_cols = list(self._time_bucket)
-            # columns we recompute below, so `* EXCLUDE` doesn't shadow them
-            exclude = ["area", "geom_type"] + time_cols
-            if not from_base:
-                exclude += ["lon_bin", "lat_bin", "geom_family"]
-            exclude_sql = ", ".join(exclude)
-
-            bucketed = "".join(
-                f"date_trunc('{self._time_bucket[c]}', {c}) AS {c}, " for c in time_cols
-            )
-
-            group_keys = ", ".join(["lon_bin", "lat_bin", "geom_family"] + self._dimensions)
-            select_parts = list(self._dimensions) + self._group_measure_parts(from_base)
-
-            t = time.perf_counter()
-            self.con.execute(f"""
-                CREATE TABLE zooms.{self.name}_{zoom} AS (
-                    WITH binned AS (
-                        SELECT
-                            * EXCLUDE ({exclude_sql}),
-                            {bucketed}
-                            {_family_expr('geom_type')} AS geom_family,
-                            CAST(ST_X(centroid) / {binlen} AS INTEGER) AS lon_bin,
-                            CAST(ST_Y(centroid) / {binlen} AS INTEGER) AS lat_bin
-                        FROM {source_table}
-                        WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-                    ),
-                    grouped AS (
-                        SELECT
-                            lon_bin, lat_bin, geom_family,
-                            {", ".join(select_parts)},
-                            ST_Union_Agg(geom) AS _union,
-                            ST_Point(
-                                SUM(ST_X(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0),
-                                SUM(ST_Y(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0)
-                            ) AS _wpoint
-                        FROM binned
-                        GROUP BY {group_keys}
-                    ),
-                    simplified AS (
-                        SELECT *, ST_Simplify(_union, {tol}) AS _simp FROM grouped
-                    ),
-                    final AS (
-                        SELECT
-                            * EXCLUDE (_union, _wpoint, _simp),
-                            CASE geom_family
-                                WHEN 'POINT' THEN _wpoint
-                                -- keep the real (unsimplified) union when simplification
-                                -- collapses it; NOT ST_Envelope, whose bounding box of a
-                                -- scattered / antimeridian-crossing union becomes a giant
-                                -- rectangle (the big-box aggregation artifact). A collapsed
-                                -- union is sub-tolerance, so keeping it raw is cheap.
-                                WHEN 'POLYGON' THEN CASE WHEN _simp IS NULL OR ST_IsEmpty(_simp)
-                                                         THEN _union ELSE _simp END
-                                WHEN 'LINE'    THEN CASE WHEN _simp IS NULL OR ST_IsEmpty(_simp)
-                                                         THEN _union ELSE _simp END
-                                ELSE _union
-                            END AS geom
-                        FROM simplified
-                    )
-                    SELECT
-                        * EXCLUDE geom,
-                        geom,
-                        ST_Centroid(geom) AS centroid,
-                        CASE WHEN geom_family = 'POINT' THEN 0.0 ELSE ST_Area_Spheroid(geom) END AS area,
-                        CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type
-                    FROM final
-                    WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-                );""")
-            n = self.con.sql(f"SELECT COUNT(*) FROM zooms.{self.name}_{zoom}").fetchone()[0]
-            self.con.execute(
-                f"CREATE INDEX {self.name}_{zoom}_idx ON zooms.{self.name}_{zoom} USING RTREE (geom);"
-            )
-            LOGGER.info("%s:   zooms.%s_%s built %.3fs (%s rows, from %s)",
-                        self.name, self.name, zoom, time.perf_counter() - t, f"{n:,}",
-                        "base table" if from_base else f"zooms.{self.name}_{zooms[i + 1]}")
+        """The per-zoom cascade, executed by the compute backend (DuckDB SQL today). Runs on
+        the FINALISED zoom range - after clustering deepening and the pyramid floor - with
+        the policy's per-zoom bin/tolerance functions."""
+        plan = ZoomPlan(self.min_zoom_simplified, self.max_zoom_simplified,
+                        self._plan.bin_length, self._plan.simplify_tolerance)
+        self._backend.build_zoom_tables(
+            self.name, plan, self._dimensions, self._measures,
+            self._passthrough, self._time_bucket,
+        )
 
     # ---- build: column scan (min/max, histograms, default filter types) ----------
 

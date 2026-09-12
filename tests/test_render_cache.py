@@ -15,7 +15,7 @@ import pytest
 from mapso import synthetic
 from mapso.map import Map
 from mapso.map.config import MIN_ZOOM_SIMPLIFIED
-from mapso.map.simplification import NoSimplification
+from mapso.simplification import NoSimplification
 from testutil import FixedPlanPolicy
 
 

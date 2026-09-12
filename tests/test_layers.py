@@ -1,7 +1,7 @@
 import pytest
 
 from mapso.map import Map
-from mapso.map.simplification import NoSimplification
+from mapso.simplification import NoSimplification
 from mapso import synthetic
 
 

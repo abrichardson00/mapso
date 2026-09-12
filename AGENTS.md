@@ -37,9 +37,11 @@ src/mapso/
                       dynamic_dataframe_source.py
     layers/           circle, point, fill, fill-extrusion, line, heatmap, text
     filters/          multi_select, range (server-side or client-side)
-    simplification.py zoom plans: DensityPolicy (default), LegacyPolicy, NoSimplification
     bundle.py         serialize a map to a parquet + manifest bundle
     helpers.py        spatial_duckdb_connect, WKT/bounds conversions
+  simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
+                      NoSimplification) + backends/ (compute engines that execute a
+                      plan: DuckDB today, e.g. Spark SQL + Sedona later)
   ui/marimo/          MarimoMap + filter_options / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
@@ -63,16 +65,17 @@ types. Its `__init__` runs the whole build:
 1. `CREATE TABLE {name}` in the shared in-memory DuckDB: WKT `geom` → real geometry, plus
    `centroid`/`area`/`geom_type`; date strings normalized (explicit `parse_dates` or auto
    ISO detection); RTREE index on `geom`.
-2. `_scan_data`: 10k-row sample (median points/geom, extent, total vertices) →
-   `SimplificationPolicy.plan()` (default `DensityPolicy`) picks pyramid min/max zoom;
-   `_deepen_for_clustering` deepens max zoom when the densest bin holds >8 features
-   (capped at z16).
+2. `_scan_data`: backend stats scan (10k-row sample: median points/geom, extent, total
+    vertices) → `SimplificationPolicy.plan()` (default `DensityPolicy`) picks pyramid
+    min/max zoom; `_deepen_for_clustering` deepens max zoom when the backend's densest-bin
+    probe finds >8 features (capped at z16, math in `simplification.deepen_max_zoom`).
 3. `_classify_columns`: each column → **dimension** (≤ `dimension_max_cardinality` (50)
    distinct; timestamps truncated to the finest bucket granularity that fits the budget),
    **measure** (numeric → mean + sum), or **passthrough** (MODE). Dimensions are GROUP BY
    keys, which is what makes filtering aggregated views exact.
-4. `_generate_simplified_tables`: per-zoom tables `zooms.{name}_{z}`, cascaded
-   finest→coarsest (each level aggregates the one below). Group by
+4. `_generate_simplified_tables` → `backend.build_zoom_tables`: per-zoom tables
+    `zooms.{name}_{z}`, cascaded finest→coarsest (each level aggregates the one below).
+    Group by
    (lon_bin × lat_bin × geom_family × dimensions); points → count-weighted point,
    lines/polygons → `ST_Simplify(ST_Union_Agg(...))` (keep the raw union if
    simplification collapses it — do NOT fall back to the envelope: the bbox of a
@@ -80,7 +83,14 @@ types. Its `__init__` runs the whole build:
 5. `scan_columns`: per-column stats (min/max, ≤500 distinct values, histograms,
    quantiles, default filter types) + geometry-type counts.
 6. `_export_parquet` → `_drop_tables`: every in-memory table is dropped; renders read
-   only from parquet.
+    only from parquet.
+
+The spatial-compute stages (the stats scan, densest-bin probe, and the cascade) run in a
+compute backend behind the `SimplificationBackend` interface
+(`simplification/backends/`): `DuckDBBackend` (backends/duckdb.py) today; the interface
+is engine-agnostic so Spark SQL + Sedona (essentially the same ST_* functions) can
+implement it. `ParquetSource` keeps the orchestration: policy selection, zoom-range
+finalisation, column classification, parquet export.
 
 **Rendering** (`get_data`/`plan_render`/`build_relation`): viewport queries stream from
 parquet with numeric bbox row-group pruning (files are written sorted by centroid so
