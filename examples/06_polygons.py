@@ -11,6 +11,7 @@ def _():
     from pathlib import Path
 
     from mapso.ui.marimo import MarimoMap
+    from mapso.simplification.policies import NoSimplification
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -41,7 +42,12 @@ def _(mo):
 def _(MarimoMap, load, mo):
     # FILL - coloured by category
     m_fill = MarimoMap()
-    m_fill.add_data("fields", load("fields.csv"), selected_by=["bounds", "polygon"])
+    m_fill.add_data(
+        "fields", 
+        load("fields.csv"), 
+        selected_by=["bounds", "polygon"],
+        # simplification=NoSimplification(),
+        override_big_data_warning=True)
     m_fill.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.6)
     mo.vstack([mo.md("### Fill — coloured by category"), m_fill])
     return (m_fill,)

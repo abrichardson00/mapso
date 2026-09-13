@@ -1,5 +1,6 @@
 import marimo as mo
 import altair as alt
+import polars as pl
 from mapso.config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
 from mapso.map.sources import Source
 from mapso.map.filters import RangeFilter
@@ -91,7 +92,17 @@ def _range_chart(source: Source, filter: RangeFilter):
     else:
         raise ValueError("Trying to add a range filter on a non numeric / timestamp value...")
 
-    histogram = source.columns[col]["histogram"]
+    histogram = source.columns[col].get("histogram")
+    if histogram is None:
+        # degenerate column: scan_columns scans no histogram when min == max (a constant
+        # column, e.g. a date column with one distinct date in the data). Fall back to a
+        # minimal bar so the chart (and its x-domain) still renders; brushing such a
+        # column is a no-op, which is the correct behaviour for a constant range.
+        lo, hi = source.columns[col].get("min"), source.columns[col].get("max")
+        if lo is None or hi is None:
+            raise ValueError(f"can't chart a range filter for {col!r}: the column has no values")
+        values = [lo] if lo == hi else [lo, hi]
+        histogram = pl.DataFrame({col: values, "count": [1] * len(values)})
 
     # An explicit x-ONLY interval brush. Without this, marimo auto-detects the selection
     # type for a bar chart and can add a 2-D (x+y) brush, so the returned rows depend on

@@ -27,8 +27,10 @@ class SimplificationBackend(ABC):
         ...
 
     @abstractmethod
-    def densest_bin(self, table, bin_length: float) -> int:
-        """Max features in any lon/lat grid cell of `bin_length` degrees (clustering probe)."""
+    def densest_bin(self, table, bin_lengths: dict[str, float]) -> int:
+        """Max features in any lon/lat grid cell (clustering probe). `bin_lengths` maps
+        each geometry family (POINT/LINE/POLYGON/OTHER) to its bin length in degrees, so
+        the probe measures the same per-family placement grid the tiles are built on."""
         ...
 
     @abstractmethod

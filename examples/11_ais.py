@@ -8,34 +8,34 @@ app = marimo.App(width="medium", sql_output="polars")
 def _():
     import marimo as mo
     import polars as pl
-    from mapso.ui.marimo import MarimoMap
+    from mapso.ui.marimo import MarimoMap, filter_options, layer_options
     from mapso.logs import configure_logging
+    from mapso.simplification.policies import NoSimplification
 
     configure_logging('INFO')
-    return MarimoMap, mo, pl
+    return MarimoMap, filter_options, mo, pl
 
 
 @app.cell
-def _(MarimoMap, pl):
-    m = MarimoMap()
-    m.add_data("ais", pl.read_csv('test_data/ais_data.csv').head(50000).rename({'event_linestring' : 'geom'}), selected_by=["bounds", "polygon"], persist_parquet_files=True)
-    return (m,)
-
-
-@app.cell
-def _(m):
-    print('adding line layer')
+def _(MarimoMap, filter_options, pl):
+    m = MarimoMap(globe=False)
+    m.add_data(
+        "ais", 
+        pl.read_csv('test_data/ais_data.csv').sample(80000).rename({'event_linestring' : 'geom'}), 
+        # simplification=NoSimplification(),
+        partitions=['event_date_end'],
+        selected_by=["bounds", "polygon", "click"], 
+        persist_parquet_files=True)
     m.add_line_layer("ais", colormap="Archambault", color_by="vessel_type_detail_level_2", width=1, opacity=0.6)
-    print('line layer added')
+    m.add_filter('ais', 'event_date_end', filter_type='range')
 
-    m.layers
-    return
+    filters, filters_changed = filter_options(m)
+    return filters, m
 
 
 @app.cell
-def _(m):
-    m.add_filter('ais', 'event_date_end', filter_type='range')
-    m.filters
+def _(filters):
+    filters
     return
 
 
@@ -53,6 +53,12 @@ def _(m):
 
 @app.cell
 def _(m):
+    m.get_data_in_selected_polygons('ais').limit(5)
+    return
+
+
+@app.cell
+def _(m):
     m.get_data_in_bounds('ais').limit(5)
     return
 
@@ -60,6 +66,15 @@ def _(m):
 @app.cell
 def _(m):
     m.get_data_in_polygons('ais').limit(5)
+    return
+
+
+@app.cell
+def _(m):
+    # re-runs on every map click: the data at the cursor, nearest first
+    # if m.new_click is None:
+    #     return mo.md("Click anywhere on the map to fetch the data row(s) at the cursor.")
+    m.get_clicked_data('ais').limit(5)
     return
 
 

@@ -4,7 +4,7 @@ from typing import Literal, Callable
 from mapso.map.sources import Source
 from mapso.map.layers.layer import Layer
 from mapso.map.filters import Filter
-from mapso.map.helpers import spatial_duckdb_connect
+from mapso.map.helpers import spatial_duckdb_connect, normalize_theme
 from mapso.logs import LOGGER
 from mapso.map.mixins import (
     DataSourcesMixin,
@@ -38,12 +38,26 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
 
     def __init__(
         self,
-        theme: Literal["dark", "light"] = "dark",
+        globe: bool = True,
+        # the strings are the values of maplibre's Carto/OpenFreeMap enums - kept literal
+        # here so they show on hover; test_theme_literal_stays_in_sync_with_maplibre_basemaps
+        # fails if this drifts from config.BASEMAP_STYLES (derived from those enums).
+        theme: Literal[
+            "dark-matter", "dark-matter-nolabels",
+            "positron", "positron-nolabels",
+            "voyager", "voyager-nolabels",
+            "liberty", "bright",
+        ] = "dark-matter-nolabels",
+        height: int = 500,
         render_buffer_fraction: float = 0.2,
         zoom_hysteresis: float = 1.0,
     ):
 
-        self.theme = theme
+        self.globe = globe
+        # a basemap style string (a value of maplibre's Carto/OpenFreeMap enums); the legacy
+        # "dark"/"light" values are accepted as aliases for the matching no-labels style.
+        self.theme = normalize_theme(theme)
+        self.height = height
 
         # dynamic-regime render hysteresis: each viewport fetch reads a BUFFERED superset
         # of the bounds (this fraction of the viewport size, per side), and a refetch
@@ -56,6 +70,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         self.sources: dict[str, Source] = {}
         self.bound_selectable_sources = []
         self.polygon_selectable_sources = []
+        self.click_selectable_sources = []
         self.source_polars_schemas: dict[str, dict] = {}
 
         # layers/filters changed by the UI
@@ -90,6 +105,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         self.prev_zoom = None
         self.new_click = None
         self.old_click = None
+        self.click_zoom = None  # the zoom when the last click happened (for pick radius)
         self.drawn_polygons = {}
         self.old_drawn_polygons = {}
         self.selected_polygon_ids = set()

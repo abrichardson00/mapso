@@ -3,9 +3,12 @@ DuckDB compute backend: the engine-specific stages of the simplification pipelin
 executed as DuckDB (spatial extension) SQL on the shared in-memory connection:
 
 - `scan_stats`: the one-time sampled scan feeding a SimplificationPolicy its DatasetStats
-- `densest_bin`: the clustering probe (max features in any lon/lat grid cell)
+- `densest_bin`: the clustering probe (max features in any cell of the per-family
+  placement grid: points by centroid, lines/polygons by bbox center)
 - `build_zoom_tables`: the per-zoom cascaded simplification, filling the shared `zooms`
-  schema with one table per zoom level (the source spills those to parquet afterwards)
+  schema with one table per zoom level (the source spills those to parquet afterwards).
+  Features bin on per-family grids (points on the point scale, lines/polygons on their
+  own, usually coarser scale), so `lon_bin`/`lat_bin` are family-local grid indices
 
 The SQL here uses only ST_* spatial functions plus plain SQL aggregates, so a backend on
 a different engine (e.g. Spark SQL + Sedona, which exposes essentially the same geometry
@@ -19,7 +22,7 @@ from duckdb import DuckDBPyConnection
 from mapso.config import ZOOM_SIMPLIFICATION_STEP
 from mapso.logs import LOGGER
 from mapso.simplification.backends import SimplificationBackend
-from mapso.simplification.base import DatasetStats, ZoomPlan
+from mapso.simplification.base import FAMILIES, DatasetStats, ZoomPlan
 
 __all__ = ["DuckDBBackend"]
 
@@ -33,6 +36,25 @@ def _family_expr(geom_type_col: str = "geom_type") -> str:
         WHEN {geom_type_col} IN ('POLYGON', 'MULTIPOLYGON') THEN 'POLYGON'
         ELSE 'OTHER'
     END"""
+
+
+def _placement_exprs() -> tuple[str, str]:
+    """SQL (x, y) placement coordinates for bin assignment: points keep the centroid
+    (unchanged behaviour - a point's bbox center is the point itself), other families use
+    the bbox center, which always lies inside the feature's extent (a centroid can fall
+    outside its own geometry, e.g. in a horseshoe polygon's opening or a hole)."""
+    fam = _family_expr("geom_type")
+    return (
+        f"CASE WHEN {fam} = 'POINT' THEN ST_X(centroid) ELSE (ST_XMin(geom) + ST_XMax(geom)) / 2 END",
+        f"CASE WHEN {fam} = 'POINT' THEN ST_Y(centroid) ELSE (ST_YMin(geom) + ST_YMax(geom)) / 2 END",
+    )
+
+
+def _bin_divisor_expr(bin_lengths: dict[str, float]) -> str:
+    """SQL CASE mapping a row's geom_family to its bin length (degrees) - the per-family
+    bin grids. `bin_lengths` must cover every family (see FAMILIES)."""
+    cases = " ".join(f"WHEN '{f}' THEN {b}" for f, b in bin_lengths.items())
+    return f"CASE geom_family {cases} ELSE {bin_lengths['OTHER']} END"
 
 
 def _group_measure_parts(measures: list[str], passthrough: list[str], from_base: bool) -> list[str]:
@@ -97,13 +119,26 @@ class DuckDBBackend(SimplificationBackend):
             total_vertices=total_vertices,
         )
 
-    def densest_bin(self, name: str, bin_length: float) -> int:
+    def densest_bin(self, name: str, bin_lengths: dict[str, float]) -> int:
+        """Max features in any cell of the per-family placement grid (same placement and
+        grid as build_zoom_tables, so the probe measures the tiles' actual occupancy)."""
+        place_x, place_y = _placement_exprs()
+        divisor = _bin_divisor_expr(bin_lengths)
         return self.con.sql(f"""
             SELECT MAX(cnt) FROM (
-                SELECT COUNT(*) AS cnt FROM {name}
-                WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-                GROUP BY CAST(ST_X(centroid) / {bin_length} AS INTEGER),
-                         CAST(ST_Y(centroid) / {bin_length} AS INTEGER)
+                SELECT COUNT(*) AS cnt FROM (
+                    SELECT
+                        geom_family,
+                        CAST({place_x} / {divisor} AS INTEGER) AS bin_x,
+                        CAST({place_y} / {divisor} AS INTEGER) AS bin_y
+                    FROM (
+                        SELECT geom, centroid, geom_type,
+                               {_family_expr('geom_type')} AS geom_family
+                        FROM {name}
+                        WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+                    ) placed
+                ) binned
+                GROUP BY geom_family, bin_x, bin_y
             )
         """).fetchone()[0] or 0
 
@@ -136,7 +171,8 @@ class DuckDBBackend(SimplificationBackend):
                 source_table = name
                 from_base = True
 
-            binlen = plan.bin_length(zoom)
+            # per-family bin grids: points on the point scale, lines/polygons on theirs
+            bin_lengths = {f: plan.bin_length(zoom, f) for f in FAMILIES}
             tol = plan.simplify_tolerance(zoom)
 
             time_cols = list(time_buckets)
@@ -151,6 +187,33 @@ class DuckDBBackend(SimplificationBackend):
             group_keys = ", ".join(["lon_bin", "lat_bin", "geom_family"] + dimensions)
             select_parts = list(dimensions) + _group_measure_parts(measures, passthrough, from_base)
 
+            # optional per-group detail budget: only the N largest members (ST_Length for
+            # lines, ST_Area for polygons) join the DRAWN union. Counts and measures still
+            # aggregate over every member (no FILTER on them), so feature conservation,
+            # exact filtering and density encoding stay exact. Points are never dropped
+            # (they merge to one weighted point anyway; size is meaningless for them).
+            top_n = plan.max_features_per_bin
+            if top_n:
+                size = "CASE WHEN geom_family = 'POLYGON' THEN ST_Area(geom) ELSE ST_Length(geom) END"
+                ranked_cte = f"""
+                    ranked AS (
+                        SELECT *,
+                               CASE WHEN geom_family = 'POINT' THEN 0
+                                    ELSE ROW_NUMBER() OVER (
+                                         PARTITION BY {group_keys}
+                                         ORDER BY {size} DESC
+                                     ) END AS _rank
+                        FROM binned
+                    ),
+                """
+                union_expr = f"ST_Union_Agg(geom) FILTER (WHERE _rank <= {top_n})"
+                grouped_from = "ranked"
+            else:
+                ranked_cte, union_expr, grouped_from = "", "ST_Union_Agg(geom)", "binned"
+
+            place_x, place_y = _placement_exprs()
+            divisor = _bin_divisor_expr(bin_lengths)
+
             t = time.perf_counter()
             self.con.execute(f"""
                 CREATE TABLE zooms.{name}_{zoom} AS (
@@ -159,21 +222,22 @@ class DuckDBBackend(SimplificationBackend):
                             * EXCLUDE ({exclude_sql}),
                             {bucketed}
                             {_family_expr('geom_type')} AS geom_family,
-                            CAST(ST_X(centroid) / {binlen} AS INTEGER) AS lon_bin,
-                            CAST(ST_Y(centroid) / {binlen} AS INTEGER) AS lat_bin
+                            CAST({place_x} / {divisor} AS INTEGER) AS lon_bin,
+                            CAST({place_y} / {divisor} AS INTEGER) AS lat_bin
                         FROM {source_table}
                         WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
                     ),
+                    {ranked_cte}
                     grouped AS (
                         SELECT
                             lon_bin, lat_bin, geom_family,
                             {", ".join(select_parts)},
-                            ST_Union_Agg(geom) AS _union,
+                            {union_expr} AS _union,
                             ST_Point(
                                 SUM(ST_X(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0),
                                 SUM(ST_Y(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0)
                             ) AS _wpoint
-                        FROM binned
+                        FROM {grouped_from}
                         GROUP BY {group_keys}
                     ),
                     simplified AS (

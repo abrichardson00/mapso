@@ -1,4 +1,13 @@
+import polars as pl
+import pytest
+
 from testutil import AGG_POLICY, SEA_POLY, SEA_WKT
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+
+
+def _click(m, lng, lat):
+    """Feed a maplibre `clicked` trait change through the same path the widget uses."""
+    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
 
 
 def test_polygon_selection_centroid_is_a_point(fields_df):
@@ -188,3 +197,230 @@ def test_filter_change_refetches_selection(countries_df):
     n_west = len(m.get_data_in_polygon("countries", "p1").pl())
 
     assert 0 < n_west < n_all
+
+
+# ---- click selection (the feature at the last map click) ---------------------------
+
+
+def test_click_selection_before_any_click_is_zero_rows_with_schema(countries_df):
+    from duckdb import DuckDBPyRelation
+
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["click"])
+    m.current_zoom = 3
+
+    # no click yet -> a real 0-row relation (NOT an error), like get_data_in_polygons
+    # before anything is drawn
+    rel = m.get_clicked_data("countries")
+    assert isinstance(rel, DuckDBPyRelation)
+    pdf = rel.pl()
+    assert len(pdf) == 0
+    assert {"geom", "centroid", "Country"}.issubset(pdf.columns)
+
+    # dict form is empty relations too
+    res = m.get_clicked_data()
+    assert set(res) == {"countries"}
+    assert len(res["countries"].pl()) == 0
+
+
+def test_click_selection_requires_click_selectable_source(countries_df):
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["polygon"])
+    m.current_zoom = 3
+    _click(m, 2.79, 46.57)
+    with pytest.raises(ValueError, match="click-selectable"):
+        m.get_clicked_data("countries")
+
+
+def test_click_selection_returns_clicked_feature_first(countries_df):
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["click"])
+    m.add_layer("countries", "circle")
+    m.current_zoom = 3
+    m.bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+
+    # click exactly on France's centroid point
+    row = countries_df.filter(pl.col("Country") == "France").row(0, named=True)
+    _click(m, row["longitude"], row["latitude"])
+
+    sel = m.get_clicked_data("countries").pl()
+    assert len(sel) >= 1
+    assert sel["Country"][0] == "France"  # nearest to the click is first
+    assert {"geom", "centroid"}.issubset(sel.columns)
+    assert str(sel["geom"][0]).upper().startswith("POINT")
+
+
+def test_click_selection_empty_is_zero_rows_with_schema(countries_df):
+    from duckdb import DuckDBPyRelation
+
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["click"])
+    m.add_layer("countries", "circle")
+    m.current_zoom = 3
+    m.bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+
+    # open ocean, far from any country point -> 0 rows, correct schema
+    _click(m, -170.0, -45.0)
+    rel = m.get_clicked_data("countries")
+    assert isinstance(rel, DuckDBPyRelation)
+    pdf = rel.pl()
+    assert len(pdf) == 0
+    assert {"geom", "centroid", "Country"}.issubset(pdf.columns)
+    # 0-row schema survives conversion to polars AND pandas
+    assert list(rel.df().columns) == list(pdf.columns)
+
+
+def test_click_selection_within_meters_override():
+    from mapso.map import Map
+    from mapso import synthetic
+
+    df = synthetic.grid_points(nx=15, ny=15)  # spacing ~14.3 lon / ~5.7 lat degrees
+    m = Map()
+    m.add_data("pts", df, selected_by=["click"])
+    m.current_zoom = 5
+    m.bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+
+    # click exactly on a grid point -> that point is the only one in range
+    _click(m, 0.0, 0.0)
+    sel = m.get_clicked_data("pts").pl()
+    assert len(sel) == 1
+    assert sel["geom"][0] == "POINT (0 0)"
+
+    # (2,2) is off-grid: the default (screen-pixel) radius at z5 is too small to reach the
+    # nearest point (~310 km), an explicit radius reaches it
+    _click(m, 2.0, 2.0)
+    assert len(m.get_clicked_data("pts").pl()) == 0
+    sel = m.get_clicked_data("pts", within_meters=350_000).pl()
+    assert len(sel) == 1
+    assert sel["geom"][0] == "POINT (0 0)"
+
+
+def test_click_selection_full_resolution_flag():
+    import numpy as np
+    import re
+
+    from mapso.map import Map
+    from mapso import synthetic
+
+    df = synthetic.clustered_points(n=2000, clusters=6)
+    m = Map()
+    m.add_data("pts", df, selected_by=["click"], storage="parquet", simplification=AGG_POLICY)
+    m.add_layer("pts", "circle")
+    m.show()
+    src = m.sources["pts"]
+    assert src.max_zoom_simplified > 0  # need an aggregated level to contrast against
+
+    # click at the densest point of the data, while viewing the coarsest tile
+    coords = [re.match(r"POINT \(([-\d.]+) ([-\d.]+)\)", g) for g in df["geom"].to_list()]
+    lng = np.array([float(c.group(1)) for c in coords])
+    lat = np.array([float(c.group(2)) for c in coords])
+    close = (np.abs(lng[:, None] - lng[None, :]) < 5) & (np.abs(lat[:, None] - lat[None, :]) < 5)
+    i = int(close.sum(axis=1).argmax())
+
+    m.current_zoom = src.min_zoom_simplified
+    m.bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+    _click(m, float(lng[i]), float(lat[i]))
+
+    full = m.get_clicked_data("pts").pl()                       # default: full resolution
+    approx = m.get_clicked_data("pts", full_resolution=False).pl()
+
+    assert len(approx) >= 1
+    assert len(full) > len(approx)   # the raw points inside the pick radius vs the bins
+
+
+def test_click_selection_honours_filters(countries_df):
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["click"])
+    m.add_layer("countries", "circle")
+    m.add_filter("countries", "longitude")
+    m.current_zoom = 3
+    m.bounds_wkt = GLOBAL_MAP_BOUNDS_WKT
+
+    row = countries_df.filter(pl.col("Country") == "France").row(0, named=True)
+    _click(m, row["longitude"], row["latitude"])
+    assert len(m.get_clicked_data("countries").pl()) >= 1
+
+    # push the longitude range past France -> it drops out of the click selection too
+    flt = next(iter(m.filters["countries"].values()))
+    flt.range_lower, flt.range_upper = row["longitude"] + 0.1, 180.0
+    assert len(m.get_clicked_data("countries").pl()) == 0
+
+
+def test_get_clicked_data_without_source_name_returns_dict(countries_df):
+    from duckdb import DuckDBPyRelation
+
+    from mapso.map import Map
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["click"])
+    m.current_zoom = 3
+    _click(m, 2.79, 46.57)
+
+    res = m.get_clicked_data()
+    assert set(res) == {"countries"}
+    assert isinstance(res["countries"], DuckDBPyRelation)
+    assert res["countries"].pl()["Country"][0] == "France"
+
+
+# ---- the selection geometries themselves (as WKT), not the data in them ---------------
+
+
+def test_get_bounds_polygon(countries_df):
+    from mapso.map import Map
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["bounds"])
+    m.add_layer("countries", "circle")
+
+    # no view yet -> the whole-world bounds (the same fallback get_data_in_bounds uses)
+    assert m.get_bounds_polygon() == GLOBAL_MAP_BOUNDS_WKT
+
+    # once the viewport is known -> the actual viewport
+    m.bounds_wkt = "POLYGON((-10 40, -10 60, 20 60, 20 40, -10 40))"
+    assert m.get_bounds_polygon() == "POLYGON((-10 40, -10 60, 20 60, 20 40, -10 40))"
+
+
+def test_get_selected_polygon_and_selection_polygons(countries_df):
+    from mapso.map import Map
+
+    p2_poly = {"type": "Polygon",
+               "coordinates": [[[125, 0], [125, 10], [135, 10], [135, 0], [125, 0]]]}
+
+    m = Map()
+    m.add_data("countries", countries_df, selected_by=["polygon"])
+    m.add_layer("countries", "fill")
+    m.current_zoom = 12
+    m.bounds_wkt = SEA_WKT
+
+    # nothing drawn yet -> all three are empty
+    assert m.get_selected_polygon() == []
+    assert m.get_not_selected_polygons() == []
+    assert m.get_selection_polygons() == []
+
+    # draw two polygons
+    m.handle_update({"type": "change", "name": "draw_features_created",
+                     "new": [{"id": "p1", "geometry": SEA_POLY}]})
+    m.handle_update({"type": "change", "name": "draw_features_created",
+                     "new": [{"id": "p2", "geometry": p2_poly}]})
+    assert m.get_selection_polygons() == [m.drawn_polygons["p1"], m.drawn_polygons["p2"]]
+
+    # select p1 -> it is the selected one, p2 the not-selected one (a partition of drawn)
+    m.handle_update({"type": "change", "name": "draw_features_selected",
+                     "new": [{"id": "p1", "geometry": SEA_POLY}]})
+    assert m.get_selected_polygon() == [m.drawn_polygons["p1"]]
+    assert m.get_not_selected_polygons() == [m.drawn_polygons["p2"]]
+    # the returned WKT is exactly what was drawn, and a POLYGON
+    assert m.get_selected_polygon()[0].upper().startswith("POLYGON")
+    assert sorted(m.get_selected_polygon() + m.get_not_selected_polygons()) \
+        == sorted(m.get_selection_polygons())

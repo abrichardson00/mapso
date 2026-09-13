@@ -7,7 +7,9 @@ from mapso.config import (
     WORLD_LON_DEGREES,
     TILE_PX,
     TARGET_BIN_PX,
+    TARGET_BIN_PX_NONPOINT,
     TARGET_SIMPLIFY_PX,
+    MAX_FEATURES_PER_BIN,
 )
 from mapso.simplification.base import DatasetStats, SimplificationPolicy, ZoomPlan
 
@@ -41,6 +43,8 @@ class DensityPolicy(SimplificationPolicy):
         max_zoom_cap: int = 14,
         target_bin_px: float = None,
         target_simplify_px: float = None,
+        target_bin_px_nonpoint: float = None,
+        max_features_per_bin: int = None,
     ):
         self.target_per_bin = target_per_bin
         self.max_zoom_cap = max_zoom_cap
@@ -49,6 +53,20 @@ class DensityPolicy(SimplificationPolicy):
         # caller that pinned its own value (and so tests don't depend on the global).
         self.target_bin_px = TARGET_BIN_PX if target_bin_px is None else target_bin_px
         self.target_simplify_px = TARGET_SIMPLIFY_PX if target_simplify_px is None else target_simplify_px
+        # lines/polygons bin on their own scale. They're far larger than a screen px, so a
+        # point-calibrated bin merges almost nothing for them; a coarser non-point bin
+        # collapses many segments into fewer unioned features without touching vertex
+        # detail (that's TARGET_SIMPLIFY_PX's job). Fallback chain: the explicit param,
+        # then a pinned target_bin_px (single-scale shorthand - pins every family, keeping
+        # pre-non-point-scale behaviour), then the global TARGET_BIN_PX_NONPOINT default.
+        self.target_bin_px_nonpoint = (
+            target_bin_px_nonpoint if target_bin_px_nonpoint is not None
+            else target_bin_px if target_bin_px is not None
+            else TARGET_BIN_PX_NONPOINT
+        )
+        # per-group detail budget (largest-N members in the drawn union); global default
+        self.max_features_per_bin = (MAX_FEATURES_PER_BIN if max_features_per_bin is None
+                                     else max_features_per_bin)
 
     def plan(self, stats: DatasetStats) -> ZoomPlan:
         area = max(stats.extent_x * stats.extent_y, 1e-9)
@@ -62,10 +80,15 @@ class DensityPolicy(SimplificationPolicy):
             k = WORLD_LON_DEGREES * bin_px / TILE_PX
             z_star = math.log2(max(k * math.sqrt(density / self.target_per_bin), 1.0))
             max_zoom = max(0, min(self.max_zoom_cap, math.ceil(z_star)))
+        # non-point families may run their own (usually coarser) grid
+        bin_px_nonpoint = self.target_bin_px_nonpoint
         # closures over this policy's px sizes (not the module-level config functions)
         return ZoomPlan(
             0,
             max_zoom,
-            lambda z: WORLD_LON_DEGREES / (2**z) * (bin_px / TILE_PX),
+            lambda z, family="POINT": WORLD_LON_DEGREES / (2**z) * (
+                (bin_px_nonpoint if family != "POINT" else bin_px) / TILE_PX
+            ),
             lambda z: WORLD_LON_DEGREES / (2**z) * (simplify_px / TILE_PX),
+            self.max_features_per_bin,
         )

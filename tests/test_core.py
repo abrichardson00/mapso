@@ -28,8 +28,9 @@ def test_core_import_does_not_pull_in_marimo():
 
 def test_map_constructs_without_marimo_and_respects_theme():
     from mapso.map import Map
-    assert Map().theme == "dark"
-    assert Map(theme="light").theme == "light"
+    assert Map().theme == "dark-matter-nolabels"      # default
+    assert Map(theme="positron").theme == "positron"  # carto style name passes through
+    assert Map(theme="light").theme == "voyager-nolabels"  # legacy "dark"/"light" alias
 
 
 def test_adapters_are_map_subclasses():
@@ -40,6 +41,42 @@ def test_adapters_are_map_subclasses():
     assert issubclass(MarimoMap, Map)
     assert issubclass(JupyterMap, Map)
     assert MarimoAlias is MarimoMap
+
+
+def _literal_str_options(t):
+    """Collect the string members of a ``Literal`` annotation, unwrapping any ``| None``."""
+    import typing
+
+    if typing.get_origin(t) is typing.Union:
+        out = set()
+        for a in typing.get_args(t):
+            out |= _literal_str_options(a)
+        return out
+    if typing.get_origin(t) is typing.Literal:
+        return {v for v in typing.get_args(t) if isinstance(v, str)}
+    return set()
+
+
+def test_theme_literal_stays_in_sync_with_maplibre_basemaps():
+    # The theme Literal in Map/MarimoMap.__init__ is hand-written so it shows on hover;
+    # this guards that it never drifts from the set derived from maplibre's enums.
+    import inspect
+    import typing
+
+    from mapso.map import Map
+    from mapso.map.helpers import BASEMAP_STYLES
+    from mapso.ui.marimo import MarimoMap
+
+    for klass in (Map, MarimoMap):
+        theme_hint = typing.get_type_hints(klass.__init__)["theme"]
+        opts = _literal_str_options(theme_hint)
+        assert opts == set(BASEMAP_STYLES), (
+            f"{klass.__name__}.__init__ theme Literal drifted from maplibre's basemap "
+            f"styles (diff: {sorted(opts ^ set(BASEMAP_STYLES))}); update it to match"
+        )
+        # the default theme must itself be a valid style (None for MarimoMap's auto-follow)
+        default = inspect.signature(klass.__init__).parameters["theme"].default
+        assert default is None or default in set(BASEMAP_STYLES)
 
 
 def test_logger_is_silent_by_default():

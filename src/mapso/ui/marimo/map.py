@@ -1,5 +1,6 @@
 import time
 from contextlib import contextmanager
+from typing import Literal
 
 import marimo as mo
 
@@ -39,7 +40,16 @@ class MarimoMap(Map, mo.ui.anywidget):
     replayed when the frontend mounts - the same mechanism the old show() path relied on.
     """
 
-    def __init__(self, theme: str = None, render_buffer_fraction: float = 0.2,
+    def __init__(self, globe: bool = True,
+                 # same Literal as Map.__init__; kept in sync by
+                 # test_theme_literal_stays_in_sync_with_maplibre_basemaps
+                 theme: Literal[
+                     "dark-matter", "dark-matter-nolabels",
+                     "positron", "positron-nolabels",
+                     "voyager", "voyager-nolabels",
+                     "liberty", "bright",
+                 ] | None = None,
+                 height: int = 500, render_buffer_fraction: float = 0.2,
                  zoom_hysteresis: float = 1.0):
         if theme is None:
             # follow the notebook theme; app_meta() can be absent outside a running
@@ -49,7 +59,8 @@ class MarimoMap(Map, mo.ui.anywidget):
             except Exception:
                 theme = "dark"
 
-        Map.__init__(self, theme=theme, render_buffer_fraction=render_buffer_fraction,
+        Map.__init__(self, globe=globe, theme=theme, height=height,
+                     render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis)
         self._create_maplibre_shell()           # empty widget: projection, controls, draw
         mo.ui.anywidget.__init__(self, self.m)  # wrap it as the marimo element (sets self.widget = self.m)

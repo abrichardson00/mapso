@@ -1,12 +1,49 @@
+import math
+
 import numpy as np
+import polars as pl
 import matplotlib.pyplot as plt
 import duckdb
 from duckdb import DuckDBPyConnection
 from io import BytesIO
 from pypalettes import load_cmap
+from maplibre.basemaps import Basemap, Carto, OpenFreeMap
 
 
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
+
+# a WKT coordinate pair ("lon lat"); counting these over a WKT string counts its vertices
+_WKT_VERTEX_RE = r"-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?"
+
+
+def estimate_non_point_vertices(geom: pl.Series, max_sample: int = 200_000) -> int:
+    """
+    Estimate the total number of vertices (coordinate pairs) in the non-POINT rows of a
+    WKT geometry column. Used by the add_data big-input guard: line/polygon vertices are
+    what make the GeoJSON pushed to the browser large (the whole dataset is rendered at
+    coarsest zoom on load), while POINT rows don't count - point renders are bounded
+    regardless of row count (bin-merged at coarse zooms, full-res fallback row-capped).
+
+    Exact for small columns; for larger ones a strided sample is scaled up, so the result
+    is an estimate that only errs in the expensive direction by sampling noise.
+    """
+    n = geom.len()
+    if n == 0:
+        return 0
+    is_point = geom.str.starts_with("POINT")
+    n_non_point = int((~is_point).sum())
+    if n_non_point == 0:
+        return 0
+    if n <= max_sample:
+        return int(geom.filter(~is_point).str.count_matches(_WKT_VERTEX_RE).sum())
+    step = n // max_sample
+    sample = geom.gather(pl.arange(0, n, step))
+    s_is_point = sample.str.starts_with("POINT")
+    s_non_point = int((~s_is_point).sum())
+    if s_non_point == 0:
+        return 0
+    sample_verts = int(sample.filter(~s_is_point).str.count_matches(_WKT_VERTEX_RE).sum())
+    return int(sample_verts * n_non_point / s_non_point)
 
 
 def spatial_duckdb_connect() -> DuckDBPyConnection:
@@ -115,6 +152,14 @@ def buffer_bounds_numbers(west, south, east, north, buffer_fraction: float = 0.1
     )
 
 
+def meters_per_pixel(zoom: float, lat: float) -> float:
+    """
+    The ground size of one screen pixel (metres) on a web-mercator map at `zoom` and
+    `lat` (the standard slippy-map formula; shrinks towards the poles with cos(lat)).
+    """
+    return 40_075_016.686 * math.cos(math.radians(lat)) / (256 * (2 ** zoom))
+
+
 def remove_multi_from_geom_type(geom_type: str) -> str:
     return geom_type.removeprefix('MULTI') 
 
@@ -149,3 +194,33 @@ def geojson_polygon_to_wkt(geometry: dict) -> str:
         wkt_rings.append(f"({points})")
 
     return f"POLYGON ({', '.join(wkt_rings)})"
+
+
+# --- basemap/theme -----------------------------------------------------------
+
+# Every basemap style maplibre offers, derived straight from its enums so the valid theme
+# set is never hand-maintained to match maplibre. Stored as the enums' string values (so
+# they can be spelled out in the Map() signature for hover); Carto is listed first, so a
+# name shared by both (e.g. "positron") resolves to Carto.
+BASEMAP_STYLES: tuple[str, ...] = tuple(dict.fromkeys(s.value for s in [*Carto, *OpenFreeMap]))
+
+# The old "dark"/"light" theme values (and the marimo app themes) resolve to a carto style.
+_THEME_ALIASES = {"dark": "dark-matter-nolabels", "light": "voyager-nolabels"}
+
+
+def normalize_theme(theme: str) -> str:
+    """Resolve a theme to a basemap style string (a member of BASEMAP_STYLES). Accepts a
+    style name (passed through) or the legacy "dark"/"light" aliases; raises on anything
+    else so a bad theme fails fast at Map() construction."""
+    theme = _THEME_ALIASES.get(theme, theme)
+    if theme not in BASEMAP_STYLES:
+        raise ValueError(f"unknown theme {theme!r}; expected one of {list(BASEMAP_STYLES)}")
+    return theme
+
+
+def basemap_style_url(theme: str) -> str:
+    """The basemap style URL for a theme string (a member of BASEMAP_STYLES)."""
+    try:
+        return Basemap.carto_url(theme)
+    except ValueError:
+        return Basemap.openfreemap_url(theme)

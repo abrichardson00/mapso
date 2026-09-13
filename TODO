@@ -1,18 +1,18 @@
 TODOS:
 
-- the zoom_hysteresis parameter to the map - how does this work, and is it messing things up?
-- Performance optimization on the simplification generation?
-- Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark option would be good. 
-- Allow specifying partition columns 
-- Add h3 cell id as a valid 'h3' column which then is used to create a geom column?
-- More likely just need some guard on the add_data function which basically blocks adding too much data, though the user can provide an 'override_big_data_warning=True' if they want
+
+- More complete examples for marimo. Move all the current examples into examples/marimo/... Make an example notebook which uses dynamic dataframe source (see existing marimo notebooks for how reactivity works). Also check if dynamic dataframe source still works. 
+-Tell me more about an option which was previously mentioned for adding spatial/geohash partitioning for viewport pruning (composes with column partitions). What optimizations does geoparquet (which is being used) support? What actually is the point of this? Is it overkill? Also what about h3 instead of geohash?
+- the zoom_hysteresis parameter to the map - how does this work?
 - warning if map object placed at end of marimo cell where it is defined / add_data is called?
-- add 'get_bounds_polygon', 'get_selection_polygon' and 'get_selection_polygons' which return wkt polygons. 
 - add a LICENSE file in root of project? 
-- Add logging level option when creating the map object, which then prints to console which updates are happening to the map (I think this was done?)
+
 
 Future roadmap:
-- Add support for creation of h3 geoms for any chosen resolution (map input geom to this)
+- Add backend support for PMTiles/MVT? It should be possible to map PMTiles to the parquet format we have (or mapbox-vector-tile library). Could be cool actually to make a custom overture-maps backend - they provide PMTiles and geoparquet for the full res data. We could just fetch (and then store our own) zoom aggregations from the PMTiles up to a certain zoom, but then make the full res data query directly from something like: read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*', filename=true, hive_partitioning=1).
+- guard works. Could be cool to have a 'compulsory filter' as an alternative option to 'override' here. Thinking if we have a huge dataset hosted on blob storage, partitioned by day - then could show a few days at time, while asserting that one couldn't show years worth of data.
+- Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark+Sedona option would be good. 
+- Add support for creation of h3 geoms for any chosen resolution (map input geom to this)???
 
 
 

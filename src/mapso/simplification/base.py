@@ -28,29 +28,51 @@ class DatasetStats:
 
 
 class ZoomPlan:
-    """A policy's output: the zoom range to pre-simplify and the per-zoom bin/tolerance."""
+    """A policy's output: the zoom range to pre-simplify and the per-zoom bin/tolerance.
+
+    The bin grid is per geometry family: point features bin on the ``POINT`` scale,
+    lines/polygons on their own (usually coarser) scale, so a plan can merge line/polygon
+    fragments more aggressively without touching point behaviour. `lon_bin`/`lat_bin`
+    values are family-local grid indices - never comparable across families.
+    """
 
     def __init__(
         self,
         min_zoom: int,
         max_zoom: int,
-        bin_length: Callable[[float], float],
+        bin_length: Callable[..., float],
         simplify_tolerance: Callable[[float], float],
+        max_features_per_bin: int | None = None,
+        deepen_for_clustering: bool = True,
     ):
         self.min_zoom = min_zoom
         self.max_zoom = max_zoom
         self._bin_length = bin_length
         self._simplify_tolerance = simplify_tolerance
+        # optional per-group detail budget: only the N largest non-point members join the
+        # drawn union (counts/measures still cover every member); None = keep all
+        self.max_features_per_bin = max_features_per_bin
+        # whether the source may push `max_zoom` deeper when the densest bin at it still
+        # holds many features. Policies that state a FINAL max zoom (e.g. NoSimplification's
+        # 0 = always full resolution) opt out, so the deepener can't override their intent.
+        self.deepen_for_clustering = deepen_for_clustering
 
-    def bin_length(self, zoom):
-        return self._bin_length(zoom)
+    def bin_length(self, zoom, family: str = "POINT"):
+        return self._bin_length(zoom, family)
 
     def simplify_tolerance(self, zoom):
         return self._simplify_tolerance(zoom)
 
 
-def tile_bin_length(zoom):
-    """Grid cell size (deg lon) for a bin ~TARGET_BIN_PX wide on screen at this zoom."""
+# the coarse geometry families (see the backend _family_expr mapping), in the order
+# per-family values are supplied / consumed
+FAMILIES = ("POINT", "LINE", "POLYGON", "OTHER")
+
+
+def tile_bin_length(zoom, family: str = "POINT"):
+    """Grid cell size (deg lon) for a bin ~TARGET_BIN_PX wide on screen at this zoom.
+    `family` is part of the ZoomPlan signature; this global helper uses one scale for all
+    families (per-family scales are a DensityPolicy feature)."""
     return WORLD_LON_DEGREES / (2**zoom) * (TARGET_BIN_PX / TILE_PX)
 
 

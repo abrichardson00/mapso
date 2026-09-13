@@ -22,17 +22,23 @@ AGG_POLICY = DensityPolicy(target_bin_px=24)
 
 
 class FixedPlanPolicy(SimplificationPolicy):
-    """A density-independent pyramid (fixed min/max zoom, pinned bin size) so render-cache
+    """A density-independent pyramid (fixed min/max zoom, pinned bin sizes) so render-cache
     tests get a known tile set regardless of the synthetic data's density."""
 
-    def __init__(self, min_zoom: int = 0, max_zoom: int = 8, target_bin_px: float = 24):
+    def __init__(self, min_zoom: int = 0, max_zoom: int = 8, target_bin_px: float = 24,
+                 target_bin_px_nonpoint: float = None, max_features_per_bin: int = None):
         self.min_zoom, self.max_zoom, self.bin_px = min_zoom, max_zoom, target_bin_px
+        self.bin_px_nonpoint = (target_bin_px if target_bin_px_nonpoint is None
+                                else target_bin_px_nonpoint)
+        self.max_features_per_bin = max_features_per_bin
 
     def plan(self, stats) -> ZoomPlan:
         return ZoomPlan(
             self.min_zoom, self.max_zoom,
-            lambda z: WORLD_LON_DEGREES / (2 ** z) * (self.bin_px / TILE_PX),
+            lambda z, family="POINT": WORLD_LON_DEGREES / (2 ** z) * (
+                (self.bin_px_nonpoint if family != "POINT" else self.bin_px) / TILE_PX),
             lambda z: WORLD_LON_DEGREES / (2 ** z) * (TARGET_SIMPLIFY_PX / TILE_PX),
+            self.max_features_per_bin,
         )
 
 # --- real-data view constants (Europe = ports, SE Asia = fields) --------------------

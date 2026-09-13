@@ -3,8 +3,9 @@ Simplification policies: pluggable strategies that decide, from a one-time scan 
 dataset, HOW MUCH to simplify at each zoom.
 
 A policy maps a `DatasetStats` -> `ZoomPlan` (which zoom levels to pre-simplify, plus the
-bin size and polygon tolerance at each zoom). Swapping the policy is how we trial and
-benchmark different simplification approaches without touching the sources:
+per-family bin size - points vs lines/polygons - and polygon tolerance at each zoom).
+Swapping the policy is how we trial and benchmark different simplification approaches
+without touching the sources:
 
     m.add_data("d", df, simplification=DensityPolicy(target_per_bin=4))
 

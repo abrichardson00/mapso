@@ -41,7 +41,10 @@ def _(mo):
 @app.cell
 def _(MarimoMap, load):
     m = MarimoMap()
-    m.add_data("pipelines", load("pipelines.csv"), selected_by=["bounds", "polygon"])
+    # 5.3M line vertices - over the default max_input_vertices (the rendered payload is
+    # big, but the browser copes), so opt out of the guard explicitly
+    m.add_data("pipelines", load("pipelines.csv"), selected_by=["bounds", "polygon"],
+               override_big_data_warning=True)
     m.add_line_layer("pipelines", colormap="Archambault", color_by="Product", width=2, opacity=0.6)
     return (m,)
 

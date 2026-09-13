@@ -226,6 +226,9 @@ class InteractionMixin:
 
         if change["type"] == "change" and name == "clicked":
             self.new_click = np.array([change["new"]["lng"], change["new"]["lat"]])
+            # the view doesn't change on a click, so this is exactly the click's zoom -
+            # the click selection's default pick radius is a screen-pixel count at THIS zoom
+            self.click_zoom = self.current_zoom
             self.old_click = np.array([181, 91])
             if "old" in change and len(change["old"]) > 0:
                 self.old_click = np.array([change["old"]["lng"], change["old"]["lat"]])

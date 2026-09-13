@@ -5,8 +5,8 @@ import time
 
 from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
-from maplibre.basemaps import Carto
 from maplibre.controls import FullscreenControl
+from mapso.map.helpers import basemap_style_url
 from mapso.map.sources import ParquetSource
 from mapso.logs import LOGGER
 
@@ -37,7 +37,11 @@ class WidgetMixin:
         """Create an empty Maplibre widget (projection, controls, draw) with no data yet."""
         t = time.perf_counter()
         self.m: MaplibreMap = MaplibreMap(
-            MapOptions(style=Carto.DARK_MATTER_NOLABELS if self.theme == "dark" else Carto.VOYAGER_NOLABELS), height=500
+            MapOptions(style=basemap_style_url(self.theme)),
+            max_zoom=(
+                15 if self.globe else None
+            ),  # ^^^ maplibre layers seem sometimes buggy on globe view > 15  TODO: investigate this properly
+            height=self.height,
         )
 
         # NOTE: Potential bug in py-maplibre, messages like set-projection sometimes dont get set
@@ -46,7 +50,7 @@ class WidgetMixin:
         # mounts still arrive (this is what makes shell-then-populate work).
         self.m._use_message_queue = False
 
-        self.m.set_projection(type="vertical-perspective")
+        self.m.set_projection(type="vertical-perspective" if self.globe else "mercator")
         self.m.add_control(FullscreenControl())
         self.m.add_mapbox_draw()
         LOGGER.info("map: widget shell created %.3fs", time.perf_counter() - t)
@@ -59,12 +63,15 @@ class WidgetMixin:
             if isinstance(source, ParquetSource):
                 t = time.perf_counter()
                 self.m.add_source(source.name, source.maplibre_source)
-                LOGGER.info("map: add_source %s %.3fs (%d features)", source.name,
-                            time.perf_counter() - t, _n_features(source.maplibre_source))
+                LOGGER.info(
+                    "map: add_source %s %.3fs (%d features)",
+                    source.name,
+                    time.perf_counter() - t,
+                    _n_features(source.maplibre_source),
+                )
                 t = time.perf_counter()
                 self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
-                LOGGER.info("map: add_source %s (centroid) %.3fs", source.centroid_name,
-                            time.perf_counter() - t)
+                LOGGER.info("map: add_source %s (centroid) %.3fs", source.centroid_name, time.perf_counter() - t)
             for layer in self.layers[source_name].values():
                 t = time.perf_counter()
                 self.m.add_layer(layer.to_maplibre())

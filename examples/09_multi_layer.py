@@ -55,8 +55,10 @@ def _(mo):
 @app.cell
 def _(MarimoMap, load):
     m = MarimoMap()
-    m.add_data("fields", load("fields.csv"))
-    m.add_data("pipelines", load("pipelines.csv"))
+    # fields/pipelines are over the default max_input_vertices (big rendered payloads,
+    # which the browser copes with), so opt out of the guard explicitly
+    m.add_data("fields", load("fields.csv"), override_big_data_warning=True)
+    m.add_data("pipelines", load("pipelines.csv"), override_big_data_warning=True)
     m.add_data("ports", load("ports.csv"), selected_by=["bounds", "polygon"])
 
     m.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.5)

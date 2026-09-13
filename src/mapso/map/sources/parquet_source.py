@@ -33,10 +33,25 @@ One source, one code path, for ALL geometry types (points, lines, polygons, and 
   the aggregated tiles. A filter that narrows to a single id makes the result tiny, so it
   is rendered exactly -- at any zoom, even fully zoomed out. Aggregation is thus purely an
   optimisation for the wide / unfiltered case; a selective filter always shows real data.
+
+- **Optional partitioned build (add_data(partitions=[...])).** For large inputs the build
+  can run one partition at a time: the data is filtered to a single (col1=v1, col2=v2, ...)
+  combination, run through the SAME cascade with the GLOBAL zoom plan and column
+  classification, and written to its own hive directory
+  {parquet_dir}/{name}/{col1}={v1}/{col2}={v2}/ (full.parquet, z4.parquet, ...), then
+  dropped before the next partition - so peak build memory is the largest partition plus
+  its cascade, not the whole dataset. Partition columns are hive metadata: they are NOT
+  in the file contents, and reads restore them from the directory names via DuckDB hive
+  partitioning (hive_types pins their original types), which also prunes to the
+  directories matching a filter on a partition column. Because partition columns are
+  forced to be dimensions (part of the tile group key), tile groups never collide across
+  partitions: the union of the partition files is exactly the unpartitioned build, and
+  everything downstream (filters, selection, render cache) is unchanged.
 """
 
 import json
 import os
+import shutil
 import tempfile
 import time
 
@@ -50,11 +65,13 @@ from mapso.config import (
 )
 from mapso.map.config import MIN_ZOOM_SIMPLIFIED
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from mapso.map.partitions import validate_partitions
 from mapso.map.preprocess import preprocess_df
 from mapso.simplification import (
     DEFAULT_POLICY, SimplificationPolicy, ZoomPlan, deepen_max_zoom,
 )
 from mapso.simplification.backends.duckdb import DuckDBBackend
+from mapso.simplification.base import FAMILIES
 from mapso.map.sources.source import Source
 from mapso.logs import LOGGER
 
@@ -102,6 +119,7 @@ class ParquetSource(Source):
         persist_parquet_files: bool = False,
         parse_dates: dict = None,
         simplification: SimplificationPolicy = None,
+        partitions: list[str] = None,
     ):
         super().__init__(name)
         self.con = con
@@ -125,8 +143,25 @@ class ParquetSource(Source):
             self._parquet_dir = os.path.join("temp")
         else:
             self._parquet_dir = tempfile.mkdtemp(prefix=f"mapsrc_{name}_")
+        self._src_dir = os.path.join(self._parquet_dir, self.name)
         self._parquet_files: dict = {}
         self._zoom_levels: list[int] = []
+
+        # partitioning (see mapso.map.partitions): when set, the build runs one partition
+        # at a time and writes hive-style {col}={value} directories under _src_dir.
+        self._partition_columns: list[str] = []
+        self._partition_specs: list[dict] = []  # existing (col -> value) combinations
+        self._partition_types: dict[str, str] = {}  # partition col -> DuckDB type (hive_types)
+        self._preprocessed: pl.DataFrame | None = None
+        if partitions:
+            self._preprocessed = preprocess_df(df)
+            self._partition_columns = list(partitions)
+            # validates columns/nulls/cardinality/path-safe values; returns the existing
+            # (col -> value) combinations, one per partition directory
+            self._partition_specs = validate_partitions(
+                self._preprocessed, self._partition_columns,
+                self._dimension_max_cardinality, _RESERVED_COLUMNS,
+            )
 
         # build in-memory -> scan -> spill to parquet -> drop in-memory -> render
         t_start = time.perf_counter()
@@ -143,9 +178,16 @@ class ParquetSource(Source):
         _timed("base table (WKT->geom, index)", lambda: self._add_data(df))
         _timed("scan data (zoom plan)", self._scan_data)
         _timed("classify columns", self._classify_columns)
-        _timed("simplified tables (cascade)", self._generate_simplified_tables)
+        if self._partition_columns:
+            # the global table has done its job (zoom plan + classification); drop it so
+            # the per-partition builds peak at one partition + its cascade, not the whole
+            # dataset + its cascade
+            _timed("drop global base table", self._drop_tables)
+            _timed("partitioned build", self._build_partitions)
+        else:
+            _timed("simplified tables (cascade)", self._generate_simplified_tables)
+            _timed("export parquet", self._export_parquet)
         _timed("column scan (stats)", self.scan_columns)
-        _timed("export parquet", self._export_parquet)
         _timed("drop in-memory tables", self._drop_tables)
         _timed("initial render", self._setup_render)
         LOGGER.info(
@@ -167,9 +209,16 @@ class ParquetSource(Source):
                 self.con.execute(f"DROP TABLE IF EXISTS zooms.{table_name};")
 
     def _add_data(self, df: pl.DataFrame):
-        t = time.perf_counter()
         df_preprocessed = preprocess_df(df)
         LOGGER.debug("preprocessed columns: %s", df_preprocessed.columns)
+        self._create_base_table(df_preprocessed)
+
+    def _create_base_table(self, df_preprocessed: pl.DataFrame, index: bool = True):
+        """Create the `{name}` base table from a preprocessed polars frame (WKT -> real
+        geometry + derived columns). The per-partition builds reuse this with the same
+        table name, one partition at a time (no RTREE index - nothing queries it spatially
+        before the parquet export)."""
+        t = time.perf_counter()
         self.con.execute(f"""
             CREATE TABLE {self.name} AS (
                 WITH geom_table AS (
@@ -190,9 +239,10 @@ class ParquetSource(Source):
         t = time.perf_counter()
         self._normalize_date_strings()
         LOGGER.debug("%s: date normalisation %.3fs", self.name, time.perf_counter() - t)
-        t = time.perf_counter()
-        self.con.execute(f"CREATE INDEX {self.name}_idx ON {self.name} USING RTREE (geom);")
-        LOGGER.debug("%s: rtree index %.3fs", self.name, time.perf_counter() - t)
+        if index:
+            t = time.perf_counter()
+            self.con.execute(f"CREATE INDEX {self.name}_idx ON {self.name} USING RTREE (geom);")
+            LOGGER.debug("%s: rtree index %.3fs", self.name, time.perf_counter() - t)
 
     def _normalize_date_strings(self):
         """
@@ -236,7 +286,8 @@ class ParquetSource(Source):
         self._plan = self._policy.plan(stats)
         self.min_zoom_simplified = self._plan.min_zoom
         self.max_zoom_simplified = self._plan.max_zoom
-        self._deepen_for_clustering()
+        if self._plan.deepen_for_clustering:
+            self._deepen_for_clustering()
         # MIN_ZOOM_SIMPLIFIED is the pyramid floor: below it a zoom would render the
         # coarsest tile anyway, so start the pre-simplified tiles there. Applied only when
         # the (deepened) pyramid reaches the floor - a shallower pyramid keeps its own
@@ -256,11 +307,11 @@ class ParquetSource(Source):
         """
         if self.max_zoom_simplified >= self.MAX_ZOOM_CAP:
             return
-        binlen = self._bin_length(self.max_zoom_simplified)
+        z = self.max_zoom_simplified
+        bin_lengths = {f: self._bin_length(z, f) for f in FAMILIES}
         t = time.perf_counter()
-        max_per_bin = self._backend.densest_bin(self.name, binlen)
-        LOGGER.debug("%s: densest-bin scan (z%s) %.3fs", self.name,
-                     self.max_zoom_simplified, time.perf_counter() - t)
+        max_per_bin = self._backend.densest_bin(self.name, bin_lengths)
+        LOGGER.debug("%s: densest-bin scan (z%s) %.3fs", self.name, z, time.perf_counter() - t)
         new_max = deepen_max_zoom(self.max_zoom_simplified, max_per_bin,
                                   self.DENSE_BIN_TARGET, self.MAX_ZOOM_CAP)
         if new_max != self.max_zoom_simplified:
@@ -268,8 +319,8 @@ class ParquetSource(Source):
                          new_max, max_per_bin)
         self.max_zoom_simplified = new_max
 
-    def _bin_length(self, zoom: int | float) -> float:
-        return self._plan.bin_length(zoom)
+    def _bin_length(self, zoom: int | float, family: str = "POINT") -> float:
+        return self._plan.bin_length(zoom, family)
 
     # ---- build: column classification (dimensions / measures / passthrough) -------
 
@@ -285,6 +336,13 @@ class ParquetSource(Source):
 
     def _classify_columns(self):
         described = self.con.sql(f"DESCRIBE {self.name}").pl()
+        if self._partition_columns:
+            # the hive read restores partition columns from the directory names; pin them
+            # to their real (post date-normalisation) types so the read schema matches the
+            # unpartitioned build
+            self._partition_types = {row["column_name"]: row["column_type"]
+                                     for row in described.iter_rows(named=True)
+                                     if row["column_name"] in self._partition_columns}
         dims, measures, passthrough = [], [], []
         for row in described.iter_rows(named=True):
             col, dtype = row["column_name"], row["column_type"]
@@ -317,6 +375,18 @@ class ParquetSource(Source):
             else:
                 passthrough.append(col)
 
+        # partition columns are FORCED to be dimensions: with the partition value in the
+        # tile group key, groups can never collide across partitions, so a plain union of
+        # the partition files equals the unpartitioned build, and filtering on a partition
+        # column stays exact on aggregated views (and prunes to that partition's files)
+        for c in self._partition_columns:
+            if c in measures:
+                measures.remove(c)
+            if c in passthrough:
+                passthrough.remove(c)
+            if c not in dims:
+                dims.append(c)
+
         self._dimensions, self._measures, self._passthrough = dims, measures, passthrough
         LOGGER.debug("dims=%s measures=%s passthrough=%s time_bucket=%s",
                      dims, measures, passthrough, self._time_bucket)
@@ -328,28 +398,123 @@ class ParquetSource(Source):
         the FINALISED zoom range - after clustering deepening and the pyramid floor - with
         the policy's per-zoom bin/tolerance functions."""
         plan = ZoomPlan(self.min_zoom_simplified, self.max_zoom_simplified,
-                        self._plan.bin_length, self._plan.simplify_tolerance)
+                        self._plan.bin_length, self._plan.simplify_tolerance,
+                        self._plan.max_features_per_bin)
         self._backend.build_zoom_tables(
             self.name, plan, self._dimensions, self._measures,
             self._passthrough, self._time_bucket,
         )
 
+    # ---- build: partitioned (one partition at a time) -----------------------------
+
+    def _build_partitions(self):
+        """
+        The partitioned build: the global base table is already dropped; here each
+        partition's rows are filtered out of the input frame, run through the SAME cascade
+        (global zoom range, global column classification - so every partition gets an
+        identical schema and the same zoom levels), written to its own hive directory, and
+        dropped before the next partition. Peak memory is one partition + its cascade, not
+        the whole dataset + its cascade.
+        """
+        # a re-add may use different partition columns than before: stale {col}={value}
+        # dirs would otherwise be swept in by the partition globs
+        shutil.rmtree(self._src_dir, ignore_errors=True)
+        t_all = time.perf_counter()
+        for i, spec in enumerate(self._partition_specs):
+            t = time.perf_counter()
+            sub = self._preprocessed
+            for c in self._partition_columns:
+                sub = sub.filter(pl.col(c) == spec[c])
+            part_dir = self._partition_dir(spec)
+            os.makedirs(part_dir, exist_ok=True)
+
+            self._create_base_table(sub, index=False)
+            n_rows = self.con.sql(f"SELECT COUNT(*) FROM {self.name}").fetchone()[0]
+            self._generate_simplified_tables()
+
+            if i == 0:
+                # the zoom set is identical for every partition (global plan); the read
+                # globs cover all partitions at once
+                self._zoom_levels = self._discover_zoom_levels()
+                self._parquet_files = {"full": self._partition_glob("full.parquet")}
+                self._parquet_files.update(
+                    {z: self._partition_glob(f"z{z}.parquet") for z in self._zoom_levels}
+                )
+
+            self._write_parquet(self.name, os.path.join(part_dir, "full.parquet"))
+            for zoom in self._zoom_levels:
+                self._write_parquet(
+                    f"zooms.{self.name}_{zoom}", os.path.join(part_dir, f"z{zoom}.parquet")
+                )
+            self._drop_tables()
+            LOGGER.info("%s:   partition %s built (%s rows) in %.3fs", self.name,
+                        "/".join(f"{c}={spec[c]}" for c in self._partition_columns),
+                        f"{n_rows:,}", time.perf_counter() - t)
+        LOGGER.info("%s: %d partition(s) built in %.3fs", self.name,
+                    len(self._partition_specs), time.perf_counter() - t_all)
+        # nothing after the build needs the full frame again (partition filtering is done)
+        self._preprocessed = None
+
+    def _partition_dir(self, spec: dict) -> str:
+        return os.path.join(self._src_dir, *[f"{c}={spec[c]}" for c in self._partition_columns])
+
+    def _partition_glob(self, fname: str) -> str:
+        """The read pattern covering every partition's `fname` (hive-style {col}=* dirs)."""
+        return os.path.join(self._src_dir, *["*"] * len(self._partition_columns), fname)
+
+    def _read_sql(self, path: str) -> str:
+        """
+        A FROM fragment reading the parquet at `path` (a single file, or a partition glob).
+        For partitioned sources the partition columns are restored from the {col}={value}
+        directory names via DuckDB hive partitioning, pinned to their original types with
+        hive_types - so the read schema matches the unpartitioned build exactly, and a
+        WHERE on a partition column prunes to that partition's files.
+        """
+        if not self._partition_columns:
+            return f"read_parquet('{path}')"
+        hive_types = ", ".join(
+            f"'{c}': '{self._partition_types[c]}'" for c in self._partition_columns
+        )
+        return f"read_parquet('{path}', hive_types={{{hive_types}}})"
+
     # ---- build: column scan (min/max, histograms, default filter types) ----------
+
+    # storage-internal columns of the exported parquet (geometry encoding + bbox/centroid
+    # helpers); never surfaced as filterable/data columns
+    _SCAN_SKIP_COLUMNS = {"geometry", "geom", "xmin", "xmax", "ymin", "ymax",
+                          "centroid_lng", "centroid_lat"}
 
     def scan_columns(self):
         """Populate self.columns with per-column metadata layers use for data-driven
-        colour/size and for inferring default filter types."""
+        colour/size and for inferring default filter types. For partitioned sources the
+        in-memory tables are gone by this point, so the stats come from the exported
+        parquet - exactly what the read path sees."""
+        if self._partition_columns:
+            base_src = self._read_sql(self._parquet_files["full"])
+            tile_src = (self._read_sql(self._parquet_files[self.min_zoom_simplified])
+                        if self.max_zoom_simplified > 0 else None)
+            describe_sql = f"DESCRIBE SELECT * FROM {base_src}"
+            skip_columns = self._SCAN_SKIP_COLUMNS
+        else:
+            base_src = self.name
+            tile_src = (f"zooms.{self.name}_{self.min_zoom_simplified}"
+                        if self.max_zoom_simplified > 0 else None)
+            describe_sql = f"DESCRIBE {self.name}"
+            skip_columns = set()
+
         table_columns = (
-            self.con.sql(f"DESCRIBE {self.name}").pl()[["column_name", "column_type"]]
+            self.con.sql(describe_sql).pl()[["column_name", "column_type"]]
             .rename({"column_type": "data_type"})
         )
         for row in table_columns.iter_rows(named=True):
             col = row["column_name"]
+            if col in skip_columns:
+                continue
             self.columns[col] = {}
             if row["data_type"] == "VARCHAR":
                 self.columns[col]["data_type"] = row["data_type"]
                 distinct_vals = self.con.sql(
-                    f"SELECT DISTINCT {col} FROM {self.name} WHERE {col} IS NOT NULL ORDER BY {col}"
+                    f"SELECT DISTINCT {col} FROM {base_src} WHERE {col} IS NOT NULL ORDER BY {col}"
                 ).pl()[col]
                 if len(distinct_vals) <= 500:
                     self.columns[col]["distinct_values"] = distinct_vals
@@ -365,12 +530,37 @@ class ParquetSource(Source):
                 self.columns[col]["data_type"] = row["data_type"]
                 not_null = f"{col} IS NOT NULL" if is_timestamp else f"(NOT isnan({col})) AND ({col} IS NOT NULL)"
 
-                mins = [self.con.sql(f"SELECT MIN({col}) AS {col} FROM {self.name} WHERE {not_null}").pl()[col].item(0)]
-                maxs = [self.con.sql(f"SELECT MAX({col}) AS {col} FROM {self.name} WHERE {not_null}").pl()[col].item(0)]
-                if self.max_zoom_simplified > 0:
-                    zoom_table = f"zooms.{self.name}_{self.min_zoom_simplified}"
-                    mins.append(self.con.sql(f"SELECT MIN({col}) AS {col} FROM {zoom_table} WHERE {not_null}").pl()[col].item(0))
-                    maxs.append(self.con.sql(f"SELECT MAX({col}) AS {col} FROM {zoom_table} WHERE {not_null}").pl()[col].item(0))
+                if col in self._partition_columns:
+                    # DuckDB 1.5.5 has an internal error (MIN/MAX over a hive-restored
+                    # timestamp column, single-file glob) - and a partition column's min/max
+                    # is exactly the min/max of its partition values, which we already hold
+                    min_value = min(spec[col] for spec in self._partition_specs)
+                    max_value = max(spec[col] for spec in self._partition_specs)
+                    self.columns[col]["min"] = min_value
+                    self.columns[col]["max"] = max_value
+                    # histogram = the per-partition counts (GROUP BY works; a partition
+                    # column has at most dimension_max_cardinality values)
+                    self.columns[col]["histogram"] = self.con.sql(
+                        f"SELECT {col} AS {col}, COUNT(*) AS count "
+                        f"FROM {base_src} GROUP BY {col} ORDER BY {col}"
+                    ).pl()
+                    self.columns[col]["default_filter_type"] = "range"
+                    if not is_timestamp and max_value != min_value:
+                        lo, hi = min_value, max_value
+                        self.columns[col]["normalize_mapping"] = (
+                            lambda x, lo=lo, hi=hi: (x - lo) / (hi - lo) if hi != lo else 0.0
+                        )
+                        ps = [i / 20 for i in range(21)]
+                        self.columns[col]["quantiles"] = self.con.sql(
+                            f"SELECT quantile_cont({col}, {ps}) FROM {base_src} WHERE {not_null}"
+                        ).fetchone()[0]
+                    continue
+
+                mins = [self.con.sql(f"SELECT MIN({col}) AS {col} FROM {base_src} WHERE {not_null}").pl()[col].item(0)]
+                maxs = [self.con.sql(f"SELECT MAX({col}) AS {col} FROM {base_src} WHERE {not_null}").pl()[col].item(0)]
+                if tile_src is not None:
+                    mins.append(self.con.sql(f"SELECT MIN({col}) AS {col} FROM {tile_src} WHERE {not_null}").pl()[col].item(0))
+                    maxs.append(self.con.sql(f"SELECT MAX({col}) AS {col} FROM {tile_src} WHERE {not_null}").pl()[col].item(0))
 
                 min_value = min([v for v in mins if v is not None], default=None)
                 max_value = max([v for v in maxs if v is not None], default=None)
@@ -383,13 +573,13 @@ class ParquetSource(Source):
                         self.columns[col]["histogram"] = self.con.sql(f"""--sql
                             WITH bounds AS (
                                 SELECT epoch(MIN({col})) AS mn, epoch(MAX({col})) AS mx
-                                FROM {self.name} WHERE {col} IS NOT NULL
+                                FROM {base_src} WHERE {col} IS NOT NULL
                             ),
                             with_bins AS (
                                 SELECT
                                     FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) AS bin,
                                     CAST(to_timestamp(((FLOOR({bin_size} * (epoch({col}) - mn) / (mx - mn)) / {bin_size}) * (mx - mn)) + mn) AS TIMESTAMP) AS {col}
-                                FROM {self.name}, bounds WHERE {col} IS NOT NULL
+                                FROM {base_src}, bounds WHERE {col} IS NOT NULL
                             )
                             SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
                         """).pl()
@@ -407,7 +597,7 @@ class ParquetSource(Source):
                                         SELECT
                                             FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) AS bin,
                                             ((FLOOR({bin_size} * ({col} - {min_value}) / ({dist})) / {bin_size}) * {dist}) + {min_value} AS {col}
-                                        FROM {self.name}
+                                        FROM {base_src}
                                     )
                                     SELECT FIRST({col}) AS {col}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {col}
                                     """).pl()
@@ -422,18 +612,16 @@ class ParquetSource(Source):
                             # n_geoms_aggregated on the most-aggregated tile (it is 1 for
                             # every base row, so its spread only exists in the tiles).
                             if not is_timestamp:
-                                qsrc = (
-                                    f"zooms.{self.name}_{self.min_zoom_simplified}"
-                                    if col == "n_geoms_aggregated" and self.max_zoom_simplified > 0
-                                    else self.name
-                                )
+                                qsrc = (tile_src
+                                        if col == "n_geoms_aggregated" and tile_src is not None
+                                        else base_src)
                                 ps = [i / 20 for i in range(21)]
                                 self.columns[col]["quantiles"] = self.con.sql(
                                     f"SELECT quantile_cont({col}, {ps}) FROM {qsrc} WHERE {not_null}"
                                 ).fetchone()[0]
 
         distinct_vals_df = self.con.execute(
-            f"SELECT geom_type, COUNT(*) AS cnt FROM {self.name} GROUP BY geom_type"
+            f"SELECT geom_type, COUNT(*) AS cnt FROM {base_src} GROUP BY geom_type"
         ).pl()
         distinct_vals_df = distinct_vals_df.with_columns(
             pl.col("geom_type").str.strip_prefix("MULTI").alias("geom_type")
@@ -474,10 +662,14 @@ class ParquetSource(Source):
     def _write_parquet(self, table: str, path: str):
         # ORDER BY location so parquet row-group min/max on the bbox columns are tight,
         # which is what lets viewport queries skip row groups instead of full-scanning.
+        # Partition columns are hive metadata (they live in the directory names), so they
+        # are excluded from the file contents - the read restores them from the paths.
+        exclude = ", ".join('"' + c + '"' for c in
+                            ["geom", "centroid", *self._partition_columns])
         self.con.execute(f"""
             COPY (
                 SELECT
-                    * EXCLUDE (geom, centroid),
+                    * EXCLUDE ({exclude}),
                     {self._stored_geom_expr()},
                     ST_XMin(geom) AS xmin, ST_XMax(geom) AS xmax,
                     ST_YMin(geom) AS ymin, ST_YMax(geom) AS ymax,
@@ -489,20 +681,19 @@ class ParquetSource(Source):
         """)
 
     def _export_parquet(self):
-        src_dir = os.path.join(self._parquet_dir, self.name)
-        os.makedirs(src_dir, exist_ok=True)
+        os.makedirs(self._src_dir, exist_ok=True)
         self._zoom_levels = self._discover_zoom_levels()
         LOGGER.info("%s: writing %d parquet file(s) to %s", self.name,
-                    len(self._zoom_levels) + 1, src_dir)
+                    len(self._zoom_levels) + 1, self._src_dir)
 
         t = time.perf_counter()
-        full_path = os.path.join(src_dir, "full.parquet")
+        full_path = os.path.join(self._src_dir, "full.parquet")
         self._write_parquet(self.name, full_path)
         self._parquet_files["full"] = full_path
         self._log_parquet_write("full.parquet", full_path, t)
 
         for zoom in self._zoom_levels:
-            path = os.path.join(src_dir, f"z{zoom}.parquet")
+            path = os.path.join(self._src_dir, f"z{zoom}.parquet")
             t = time.perf_counter()
             self._write_parquet(f"zooms.{self.name}_{zoom}", path)
             self._parquet_files[zoom] = path
@@ -547,7 +738,7 @@ class ParquetSource(Source):
         drawn-polygon selection path (which needs actual geometry). The re-parse only happens
         for selections, not for every render."""
         path = self._parquet_for_zoom(zoom)
-        return f"(SELECT {self._selection_projection()} FROM read_parquet('{path}'))"
+        return f"(SELECT {self._selection_projection()} FROM {self._read_sql(path)})"
 
     def _matched_zoom_level(self, zoom: int | float) -> int:
         """The tile zoom level _parquet_for_zoom would pick for `zoom` (the finest tile
@@ -589,7 +780,7 @@ class ParquetSource(Source):
         for path, is_raw in candidates:
             flt = raw_filter if is_raw else tile_filter
             n = self.con.sql(
-                f"SELECT COUNT(*) FROM read_parquet('{path}') WHERE {bbox} {flt}"
+                f"SELECT COUNT(*) FROM {self._read_sql(path)} WHERE {bbox} {flt}"
             ).fetchone()[0]
             if n <= self.RENDER_FEATURE_BUDGET:
                 return path, is_raw
@@ -644,7 +835,7 @@ class ParquetSource(Source):
         full_path = self._parquet_files["full"]
         if full_res_filter_sql.strip():
             n = self.con.sql(
-                f"SELECT COUNT(*) FROM read_parquet('{full_path}') WHERE {bbox} {full_res_filter_sql}"
+                f"SELECT COUNT(*) FROM {self._read_sql(full_path)} WHERE {bbox} {full_res_filter_sql}"
             ).fetchone()[0]
             if 0 < n <= self.FULL_RES_FALLBACK_MAX_ROWS:
                 LOGGER.debug("plan_render: selective filter (%s rows) -> full-res fallback", n)
@@ -675,7 +866,7 @@ class ParquetSource(Source):
         if is_raw:
             return self.con.sql(f"""
                 SELECT {self._read_projection()}
-                FROM read_parquet('{path}')
+                FROM {self._read_sql(path)}
                 WHERE {bbox} {full_res_filter_sql}
             """)
 
@@ -693,7 +884,7 @@ class ParquetSource(Source):
                             SUM(centroid_lat * {nw}) / NULLIF(SUM({nw}), 0))
                         ELSE ST_Union_Agg({self._geom_read_expr()})
                     END AS geom
-                FROM read_parquet('{path}')
+                FROM {self._read_sql(path)}
                 WHERE {bbox} {filter_sql_string}
                 GROUP BY lon_bin, lat_bin, geom_family
             )
