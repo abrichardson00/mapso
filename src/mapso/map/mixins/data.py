@@ -2,21 +2,30 @@
 shared instance state set up in Map.__init__."""
 
 import time
-
-import polars as pl
 from typing import Literal
-from duckdb import DuckDBPyRelation
-from mapso.map.sources import ParquetSource, GeoParquetSource, DynamicDataFrameSource
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
-from mapso.config import MAX_INPUT_VERTICES
-from mapso.map.partitions import suggest_partition_columns
-from mapso.map.helpers import estimate_non_point_vertices
-from mapso.logs import LOGGER
 
-# storage backends selectable via add_data(storage=...); the default is GeoParquet
-# (compact WKB tiles, interoperable), with 'parquet' the GeoJSON-text fallback.
-_SOURCE_BACKENDS = {"geoparquet": GeoParquetSource, "parquet": ParquetSource}
-_DEFAULT_BACKEND = "geoparquet"
+from duckdb import DuckDBPyRelation
+
+from mapso.config import MAX_INPUT_VERTICES
+from mapso.logs import LOGGER
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from mapso.map.inputs import resolve, resolve_geometry
+from mapso.map.inputs.guard import check_input_size
+from mapso.map.sources import DynamicDataFrameSource, ParquetSource
+from mapso.map.sources.parquet.storage import resolve_encoding
+
+_SELECTION_MODES = ("bounds", "polygon", "click")
+
+
+def _normalise_selected_by(selected_by) -> list[str]:
+    if selected_by is None:
+        return []
+    modes = [selected_by] if isinstance(selected_by, str) else list(selected_by)
+    bad = [m for m in modes if m not in _SELECTION_MODES]
+    if bad or not modes:
+        raise ValueError(f"Provided selected_by: {selected_by!r} is not valid; "
+                         f"use any of {list(_SELECTION_MODES)}")
+    return modes
 
 
 class DataSourcesMixin:
@@ -24,36 +33,56 @@ class DataSourcesMixin:
     def add_data(
         self,
         name: str,
-        df: pl.DataFrame,
-        selected_by: Literal["bounds", "polygon", "click"] | list[Literal["bounds", "polygon", "click"]] = None,
+        data=None,
+        *,
+        geometry=None,
+        crs=None,
+        selected_by: Literal["bounds", "polygon", "click"] | list[Literal["bounds", "polygon", "click"]] | None = None,
         storage: str = "auto",
         persist_parquet_files: bool = False,
-        dimensions: list[str] = None,
+        dimensions: list[str] | None = None,
         dimension_max_cardinality: int = 50,
-        parse_dates: dict = None,
+        parse_dates: dict | None = None,
         simplification=None,
-        partitions: list[str] = None,
+        partitions: list[str] | None = None,
+        parquet_url: str | None = None,
         max_input_gb: float = 2.0,
         max_input_vertices: int = MAX_INPUT_VERTICES,
         override_big_data_warning: bool = False,
+        rebuild: bool = False,
+        refresh: Literal["auto", "always", "never"] = "auto",
+        fingerprint=None,
+        df=None,
+        **input_options,
     ):
         """
-        Add a dataframe as a data source that can be queried and rendered on the map.
+        Add a dataset as a data source that can be queried and rendered on the map.
 
-        :param name: A name for the data so that layers/filters etc to refer to it
+        :param name: A name for the data so that layers/filters etc can refer to it.
         :type name: str
-        :param df: The input data, a polars dataframe
-        :type df: pl.DataFrame
+        :param data: The input. Any of: a polars / pandas / geopandas / pyarrow frame; a
+            path or URL to a CSV, parquet / GeoParquet, JSON or GDAL vector file (GeoPackage,
+            Shapefile, GeoJSON, ...), a glob or a directory of parquet - local, http(s),
+            s3, gs or az; a SQL query string or the name of a table on the map's DuckDB
+            connection; a DuckDBPyRelation; ``(connection, 'table')``; an ibis table on any
+            backend. See :mod:`mapso.map.inputs`.
+        :param geometry: Where the geometry is, when auto-detection can't tell: a column
+            name (WKT / WKB / GeoJSON / GEOMETRY / H3 cell), or ``('lon_col', 'lat_col')``.
+            Auto-detection recognises GEOMETRY-typed columns, conventional geometry column
+            names, WKT in any text column, latitude/longitude pairs (including prefixed
+            pairs and x/y) and start/end pairs as lines.
+        :param crs: The input's CRS when it is not WGS84, e.g. ``27700`` or ``'EPSG:3857'``;
+            geometry is reprojected to EPSG:4326.
         :param selected_by: How the dataset can be queried back from the map: 'bounds'
             (the visible area), 'polygon' (drawn polygons) and/or 'click' (the feature at
             the last click point, via get_clicked_data).
         :type selected_by: Literal['bounds', 'polygon', 'click'] | list[Literal['bounds', 'polygon', 'click']]
-        :param storage: The tile backend: 'geoparquet' (default; compact WKB tiles,
-            interoperable) or 'parquet' (GeoJSON-text tiles). Any other value uses the
-            default.
+        :param storage: The tile encoding: 'geoparquet' (default; WKB geometry, standard
+            GeoParquet) or 'parquet' (GeoJSON-text geometry).
         :type storage: str
         :param persist_parquet_files: When True the parquet tiles are written to
-            ./temp/{name}/ (persisted, inspectable) instead of a throwaway temp dir.
+            ./temp/{name}/ (persisted, inspectable, and reused on a rerun via the build
+            cache) instead of a throwaway temp dir.
         :type persist_parquet_files: bool
         :param dimensions: explicit list of dimension columns (the GROUP BY keys that make
             aggregated-view filtering exact); if omitted they are auto-detected by
@@ -73,92 +102,147 @@ class DataSourcesMixin:
         :param partitions: optional list of low-cardinality column names to partition the
             build on. The data is filtered to one partition at a time, each is run through
             the simplification pipeline separately, and written to its own
-            {col}={value} directory (hive layout: {parquet dir}/{name}/{col}={value}/
-            full.parquet, z4.parquet, ...). This bounds the build's peak memory to the
-            largest partition
-            instead of the whole dataset, and reads prune to the directories matching an
-            active filter on a partition column. Partition columns must be null-free, have
-            at most `dimension_max_cardinality` distinct values, and hold path-safe values;
-            they are added to the source's dimensions (filterable, exact on aggregated
-            views).
+            {col}={value} directory (hive layout). This bounds the build's peak memory to
+            the largest partition, and reads prune to the directories matching an active
+            filter on a partition column. Partition columns must be null-free, have at
+            most `dimension_max_cardinality` distinct values, and hold path-safe values;
+            they are added to the source's dimensions.
         :type partitions: list[str]
+        :param parquet_url: read the source's parquet tiles from a remote location
+            instead of writing them locally: the tiles must already exist there, built by
+            this same pipeline from the same data and options. Supported: http(s)://
+            (DuckDB's httpfs extension) and Azure Blob Storage az:// / abfss:// (its azure
+            extension); s3:// and gs:// also work. Incompatible with
+            persist_parquet_files; partitioned tiles can't be read over plain http(s).
+        :type parquet_url: str
         :param max_input_gb: big-input guard - if the estimated input size exceeds this
-            many GB, add_data raises instead of building (the build materializes the data
-            into an in-memory DuckDB table plus a per-zoom cascade, which can exhaust
-            available memory). With `partitions`, the LARGEST partition is what's
-            measured. None disables the guard.
+            many GB, add_data raises instead of building. With `partitions`, the LARGEST
+            partition is what's measured. None disables the guard.
         :type max_input_gb: float
         :param max_input_vertices: big-input guard - if the estimated total number of
-            line/polygon vertices in the `geom` column exceeds this, add_data raises.
-            Vertex count (unlike row/byte count) is what drives the size of the GeoJSON
-            pushed to the browser: the whole dataset is rendered at coarsest zoom on load,
-            and dense line/polygon data can produce tens of MB of JSON from a small
-            dataframe. POINT rows don't count (point renders are bounded regardless of
-            row count). Measured over the WHOLE input, not per partition - partitioning
-            bounds build memory, not the rendered payload. None disables the guard.
+            line/polygon vertices exceeds this, add_data raises. Vertex count is what
+            drives the size of the GeoJSON pushed to the browser; POINT rows don't count.
+            Measured over the WHOLE input. None disables the guard.
         :type max_input_vertices: int
         :param override_big_data_warning: proceed with the build even when the input
-            exceeds `max_input_gb` or `max_input_vertices`, at your own risk (possible
-            out-of-memory crash of the kernel or of the browser).
+            exceeds `max_input_gb` or `max_input_vertices`, at your own risk.
         :type override_big_data_warning: bool
+        :param rebuild: ignore any cached build and run the pipeline again (same as
+            ``refresh='always'``).
+        :type rebuild: bool
+        :param refresh: when the tiles persist, what to do with a previous build of this
+            source: 'auto' (default) reuses it while the input's fingerprint and the build
+            settings still match and rebuilds otherwise; 'always' rebuilds every call;
+            'never' reuses whatever is there without checking the data (for inputs whose
+            fingerprint is expensive and that you know are static). See also
+            :meth:`refresh`.
+        :param fingerprint: an explicit version tag for the build cache (any string): the
+            build is reused as long as you pass the same tag. Overrides the automatic
+            content/metadata fingerprint - for remote data with no cheap freshness signal.
+        :param input_options: reader options for file inputs (``hive_partitioning=True``,
+            ``header=False``, ...) or ``version_column=`` for an ibis input.
         """
         t_start = time.perf_counter()
+        if data is None:
+            if df is None:
+                raise TypeError("add_data() needs the input as its second argument")
+            data = df  # the old keyword
 
-        if not isinstance(df, pl.DataFrame):
-            df = pl.from_pandas(df)
+        con = self.duckdb_con
+        data_input = resolve(data, con, **input_options)
+        from_sql = data_input.from_sql(con)
+        spec = resolve_geometry(con, from_sql, data_input.schema(con), geometry=geometry, crs=crs)
+        check_input_size(con, name, data_input, spec, partitions, dimension_max_cardinality,
+                         max_input_gb, max_input_vertices, override_big_data_warning)
 
-        self._check_input_size(name, df, partitions, dimension_max_cardinality,
-                               max_input_gb, max_input_vertices, override_big_data_warning)
-
-        backend = _SOURCE_BACKENDS.get(storage, _SOURCE_BACKENDS[_DEFAULT_BACKEND])
-        self.sources[name] = backend(
+        resolve_encoding(storage)  # fail on a bad value before any work
+        self.sources[name] = ParquetSource(
             name,
-            self.duckdb_con,
-            df,
+            con,
+            data_input,
+            geometry=spec,
+            storage=storage,
             dimensions=dimensions,
             dimension_max_cardinality=dimension_max_cardinality,
             persist_parquet_files=persist_parquet_files,
             parse_dates=parse_dates,
             simplification=simplification,
             partitions=partitions,
+            parquet_url=parquet_url,
+            rebuild=rebuild or refresh == "always",
+            refresh=refresh,
+            fingerprint=fingerprint,
+        )
+        # remembered so refresh() can rebuild with the same options. dict(...) rather
+        # than a literal on purpose: these are the add_data kwargs it is splatted back into
+        self._source_specs[name] = dict(  # noqa: C408
+            data=data_input, geometry=spec, crs=None, selected_by=selected_by, storage=storage,
+            persist_parquet_files=persist_parquet_files, dimensions=dimensions,
+            dimension_max_cardinality=dimension_max_cardinality, parse_dates=parse_dates,
+            simplification=simplification, partitions=partitions, parquet_url=parquet_url,
+            max_input_gb=max_input_gb, max_input_vertices=max_input_vertices,
+            override_big_data_warning=override_big_data_warning, refresh=refresh,
+            fingerprint=fingerprint,
         )
 
-        self.source_polars_schemas[name] = df.schema
+        self._register_source(name, selected_by)
 
-        if selected_by is not None:
+        LOGGER.info("add_data %r: %.3fs total (incl. source build)", name,
+                    time.perf_counter() - t_start)
 
-            if isinstance(selected_by, str):
-                if selected_by == "polygon":
-                    selected_by = ["polygon"]
-                elif selected_by == "bounds":
-                    selected_by = ["bounds"]
-                elif selected_by == "click":
-                    selected_by = ["click"]
-                else:
-                    raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
+    def refresh(self, name: str, force: bool = False) -> bool:
+        """
+        Re-check a source's input and rebuild its tiles if the data changed.
 
-            if "polygon" in selected_by:
-                self.polygon_selectable_sources.append(name)
-                self.data_in_drawn_polygons[name] = {}
-            if "bounds" in selected_by:
+        The freshness test is the same fingerprint the build cache uses (see
+        ``add_data(refresh=...)``): a file's size/mtime, a query's or ibis table's row
+        count / version column / content hash, a frame's row hash. Nothing happens when
+        the fingerprint still matches the persisted build, so this is cheap to call on a
+        schedule or at the top of a notebook. Layers keep their styling; their data is
+        re-pushed after a rebuild.
+
+        :param name: the source to refresh.
+        :param force: rebuild even when the fingerprint matches.
+        :returns: True when the source was rebuilt.
+        """
+        spec = self._source_specs.get(name)
+        if spec is None:
+            raise ValueError(f"{name!r} is not a source created by add_data")
+        source = self.sources[name]
+        if not force and not source.is_stale():
+            LOGGER.info("refresh %r: input unchanged, nothing to do", name)
+            return False
+        # the base add_data, deliberately: a UI subclass's override also re-adds the maplibre
+        # source to the widget, and it already exists there
+        DataSourcesMixin.add_data(self, name, rebuild=True, **spec)
+        if getattr(self, "m", None) is not None:
+            self.push_world_cache(name)
+        LOGGER.info("refresh %r: rebuilt", name)
+        return True
+
+    def _register_source(self, name: str, selected_by):
+        """Wire a freshly built source into the map: selection modes, layer/filter slots
+        and render state. Shared by add_data and add_overture - everything here is about
+        the map's bookkeeping, not about where the source's data came from."""
+        modes = _normalise_selected_by(selected_by)
+        if "polygon" in modes and name not in self.polygon_selectable_sources:
+            self.polygon_selectable_sources.append(name)
+        if "polygon" in modes:
+            self.data_in_drawn_polygons[name] = {}
+        if "bounds" in modes:
+            if name not in self.bound_selectable_sources:
                 self.bound_selectable_sources.append(name)
-                # start with an empty relation carrying the real get_data schema, so
-                # get_data_in_bounds always returns a (lazy) DuckDBPyRelation - the same
-                # type the view/filter refetch paths produce - rather than a polars frame.
-                t = time.perf_counter()
-                self.data_in_bounds[name] = self.sources[name].get_data(0, GLOBAL_MAP_BOUNDS_WKT).limit(0)
-                LOGGER.info("add_data %r: bounds selection init %.3fs", name,
-                            time.perf_counter() - t)
-            if "click" in selected_by:
-                self.click_selectable_sources.append(name)
-            if ("bounds" not in selected_by) and ("polygon" not in selected_by) and ("click" not in selected_by):
-                raise ValueError(f"Provided selected_by: '{selected_by}' is not valid.")
+            # start with an empty relation carrying the real get_data schema, so
+            # get_data_in_bounds always returns a (lazy) DuckDBPyRelation - the same
+            # type the view/filter refetch paths produce - rather than a polars frame.
+            t = time.perf_counter()
+            self.data_in_bounds[name] = self.sources[name].get_data(0, GLOBAL_MAP_BOUNDS_WKT).limit(0)
+            LOGGER.info("add_data %r: bounds selection init %.3fs", name, time.perf_counter() - t)
+        if "click" in modes and name not in self.click_selectable_sources:
+            self.click_selectable_sources.append(name)
 
-        if name not in self.layers:
-            self.layers[name] = {}
-
-        if name not in self.filters:
-            self.filters[name] = {}
+        self.layers.setdefault(name, {})
+        self.filters.setdefault(name, {})
 
         # render state: the source's initial GeoJSONSource holds the whole-world
         # (coarsest-tile) dataset, built with no filters active
@@ -166,136 +250,123 @@ class DataSourcesMixin:
         self.world_filter_sig[name] = self._source_filter_signature(name)
         self.render_state.pop(name, None)
 
-        LOGGER.info("add_data %r: %.3fs total (incl. source build)", name,
+    def add_overture(
+        self,
+        name: str,
+        theme: str,
+        type: str | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        release: str = "latest",
+        selected_by: Literal["bounds", "polygon", "click"] | list | None = None,
+        storage=None,
+        simplification=None,
+        persist_parquet_files: bool = True,
+        rebuild: bool = False,
+    ):
+        """
+        Add an `Overture Maps <https://overturemaps.org>`_ theme as a data source, without
+        downloading a planet.
+
+        Full-resolution features stream straight from Overture's public GeoParquet: each
+        render reads only the part files the viewport intersects (their STAC catalogue
+        publishes a bbox per file), so nothing full-resolution is stored locally and the
+        data is always current with the release. Coarse zooms render from a local tile
+        pyramid built once over `bbox` by the ordinary simplification pipeline.
+
+        A viewport too wide to stream renders nothing rather than scanning hundreds of
+        remote files - check ``map.sources[name].streaming_blocked`` to tell the user to
+        zoom in. See :class:`~mapso.map.sources.overture.OvertureStorage` to change the
+        split (e.g. keep full resolution on disk too, or skip the pyramid entirely).
+
+        :param name: A name for the data so that layers/filters can refer to it.
+        :type name: str
+        :param theme: Overture theme: 'buildings', 'places', 'divisions',
+            'transportation' or 'addresses'.
+        :type theme: str
+        :param type: The type within the theme (e.g. 'building', 'place',
+            'division_area'); defaults to the theme's usual one.
+        :type type: str
+        :param bbox: (west, south, east, north) in degrees - the area the local zoom
+            pyramid is built over. Required unless storage.tiles == 'none'.
+        :type bbox: tuple[float, float, float, float]
+        :param release: An Overture release id, or 'latest' (default) to resolve the
+            current one from their STAC catalogue. Only the most recent couple of
+            releases stay on S3, so pin one only if you keep it up to date.
+        :type release: str
+        :param selected_by: As for :meth:`add_data`.
+        :param storage: An :class:`~mapso.map.sources.overture.OvertureStorage` choosing
+            where each resolution's bytes come from. Defaults to streaming full
+            resolution and building the pyramid locally.
+        :param simplification: As for :meth:`add_data`.
+        :param persist_parquet_files: Keep the pyramid in ``temp/{name}/`` so a rerun
+            reuses it (default True - the download is the slow part). One directory per
+            source name, reused when the cached bbox contains the requested one.
+        :type persist_parquet_files: bool
+        :param rebuild: Ignore any cached pyramid and rebuild it.
+        :type rebuild: bool
+        """
+        t_start = time.perf_counter()
+        from mapso.map.sources.overture import OvertureSource
+
+        self.sources[name] = OvertureSource(
+            name,
+            self.duckdb_con,
+            theme=theme,
+            type=type,
+            bbox=bbox,
+            release=release,
+            storage=storage,
+            simplification=simplification,
+            persist_parquet_files=persist_parquet_files,
+            rebuild=rebuild,
+        )
+        self._register_source(name, selected_by)
+
+        LOGGER.info("add_overture %r: %.3fs total (incl. source build)", name,
                     time.perf_counter() - t_start)
-
-    def _check_input_size(self, name, df, partitions, max_cardinality,
-                          max_input_gb, max_input_vertices, override):
-        """
-        Big-input guard. Two limits, two failure modes:
-
-        - `max_input_gb` guards the BUILD: the build materializes the data into an
-          in-memory DuckDB table (plus a per-zoom cascade that coexists with it), so an
-          input well above available RAM can take the whole environment down. With
-          `partitions` the build processes one partition at a time, so the LARGEST
-          partition (not the total) is what's measured.
-        - `max_input_vertices` guards the BROWSER: line/polygon vertices are what make
-          the rendered GeoJSON large (the whole dataset is rendered at coarsest zoom on
-          load), and tens of MB of JSON can OOM the browser from a small dataframe.
-          Measured over the WHOLE input (partitioning doesn't shrink the rendered
-          payload). POINT rows don't count.
-
-        Either limit tripping raises unless `override_big_data_warning=True`.
-        """
-        violations = []
-
-        est_bytes = None
-        largest_rows = None
-        if max_input_gb is not None:
-            est_bytes = df.estimated_size(unit="b")
-            if partitions and df.height:
-                largest_rows = df.group_by(partitions, maintain_order=False).len()["len"].max()
-                est_bytes = est_bytes * largest_rows / df.height
-            if est_bytes > max_input_gb * 1e9:
-                scope = (f"largest partition {largest_rows:,} rows" if partitions
-                         else f"{df.height:,} rows")
-                violations.append(
-                    f"  - estimated size ~{est_bytes / 1e9:.1f} GB ({scope}) exceeds the "
-                    f"{max_input_gb:g} GB limit (max_input_gb)"
-                )
-
-        est_vertices = None
-        if max_input_vertices is not None and "geom" in df.columns:
-            est_vertices = estimate_non_point_vertices(df["geom"])
-            if est_vertices > max_input_vertices:
-                violations.append(
-                    f"  - estimated {est_vertices:,} line/polygon vertices exceeds the "
-                    f"{max_input_vertices:,} limit (max_input_vertices)"
-                )
-
-        if not violations:
-            return
-
-        if override:
-            LOGGER.info("add_data %r: input exceeds the big-input guard (%s); building anyway "
-                        "(override_big_data_warning)", name, "; ".join(v.strip() for v in violations))
-            return
-
-        suggestions = suggest_partition_columns(df, max_cardinality)
-        LOGGER.info("add_data %r: input exceeds the big-input guard (%s); refusing to build "
-                    "(suggested partitions: %s)", name, "; ".join(v.strip() for v in violations),
-                    suggestions)
-        options = []
-        if any("max_input_gb" in v for v in violations):
-            options.append(
-                f"  - partition the build (each partition is built separately, bounding "
-                f"build memory):\n      add_data({name!r}, df, partitions={suggestions!r})"
-                if suggestions else
-                "  - partition the build on a low-cardinality column (bounds build memory "
-                "to the largest partition)"
-            )
-        if any("max_input_vertices" in v for v in violations):
-            options.append(
-                f"  - subset or simplify the data first (partitioning does NOT shrink the "
-                f"rendered payload - the whole dataset is drawn at coarsest zoom on load), "
-                f"e.g. add_data({name!r}, df.sample(100_000))"
-            )
-        options.append(
-            f"  - proceed at your own risk: add_data({name!r}, df, override_big_data_warning=True)"
-        )
-        raise ValueError(
-            f"add_data({name!r}): input is too large to build/render safely.\n"
-            + "\n".join(violations) + "\n"
-            "The size limit guards the build (an in-memory DuckDB table plus a per-zoom "
-            "simplification cascade, which can exhaust memory and crash the "
-            "kernel/environment); the vertex limit guards the browser (line/polygon "
-            "vertices are what make the pushed GeoJSON large, and tens of MB of it can "
-            "run the browser out of memory).\n"
-            "Options:\n"
-            + "\n".join(options)
-        )
 
     def add_dynamic_data(self, name: str):
         """
-        Create a 'dynamic' data source, who's data can be repeatedly updated via set_data(name, data).
-        If plotting a large dataset, you should create a static data source instead with add_data()
+        Create a 'dynamic' data source, whose data can be repeatedly updated via
+        set_data(name, data). If plotting a large dataset, you should create a static data
+        source instead with add_data()
 
         :param name: name of the dynamic data source
         :type name: str
         """
-        self.sources[name] = DynamicDataFrameSource(name)
-        self.source_polars_schemas[name] = {}
-        if name not in self.layers:
-            self.layers[name] = {}
-        if name not in self.filters:
-            self.filters[name] = {}
+        self.sources[name] = DynamicDataFrameSource(name, self.duckdb_con)
+        self.layers.setdefault(name, {})
+        self.filters.setdefault(name, {})
 
-    def set_data(self, name: str, df: pl.DataFrame):
+    def set_data(self, name: str, data, geometry=None, crs=None):
         """
-        Set the data for a dynamic data source
+        Set the data for a dynamic data source.
 
         :param name: name of dynamic data source
         :type name: str
-        :param df: The data to set the source to
-        :type df: pl.DataFrame
+        :param data: The data to set the source to - anything add_data accepts.
+        :param geometry: as for add_data.
+        :param crs: as for add_data.
         """
-
         if name not in self.sources:
             raise ValueError(f"{name} not in self.sources...")
         if not isinstance(self.sources[name], DynamicDataFrameSource):
             raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
 
         source: DynamicDataFrameSource = self.sources[name]
-        source.set_data(df)
-        self.source_polars_schemas[name] = df.schema
+        source.set_data(data, geometry=geometry, crs=crs)
+        self._push_source_data(name)
 
+    def _push_source_data(self, name: str, world: bool = False):
+        """Push a source's current (or cached whole-world) GeoJSON to every layer on it and
+        refresh their data-driven properties."""
+        source = self.sources[name]
         for layer_name, layer in self.layers[name].items():
-
-            if layer.use_centroid:
-                self.m.set_data(layer_name, source.data_centroid_geojson)
+            if world:
+                geojson = source.world_centroid_geojson if layer.use_centroid else source.world_geojson
             else:
-                self.m.set_data(layer_name, source.data_geojson)
-
+                geojson = source.data_centroid_geojson if layer.use_centroid else source.data_geojson
+            self.m.set_data(layer_name, geojson)
             for property in layer.properties:
                 self._update_layer_property(name, layer_name, property)
 
@@ -305,19 +376,8 @@ class DataSourcesMixin:
         if not isinstance(self.sources[name], ParquetSource):
             raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
 
-        source: ParquetSource = self.sources[name]
-        frame = data.pl()
-        source.set_geojson_frame(frame)
-        self.source_polars_schemas[name] = frame.schema  # TODO: I hate this, fix
-
-        for layer_name, layer in self.layers[name].items():
-            if layer.use_centroid:
-                self.m.set_data(layer_name, source.data_centroid_geojson)
-            else:
-                self.m.set_data(layer_name, source.data_geojson)
-
-            for property in layer.properties:
-                self._update_layer_property(name, layer_name, property)
+        self.sources[name].set_geojson_frame(data.pl())
+        self._push_source_data(name)
 
     def push_world_cache(self, name):
         """
@@ -326,16 +386,7 @@ class DataSourcesMixin:
         query, no re-assembly: the coarsest-tile dataset is zoom-independent, so the cached
         dict can be re-pushed verbatim when the map returns to whole-world view.
         """
-        source = self.sources[name]
-        self.source_polars_schemas[name] = source.world_schema
-        for layer_name, layer in self.layers[name].items():
-            if layer.use_centroid:
-                self.m.set_data(layer_name, source.world_centroid_geojson)
-            else:
-                self.m.set_data(layer_name, source.world_geojson)
-
-            for property in layer.properties:
-                self._update_layer_property(name, layer_name, property)
+        self._push_source_data(name, world=True)
 
     def refresh_world_cache(self, name):
         """
@@ -344,8 +395,5 @@ class DataSourcesMixin:
         world regime, so a later crossing back to whole-world view can re-push without
         re-querying as long as the filters are unchanged.
         """
-        source = self.sources[name]
-        source.world_geojson = source.data_geojson
-        source.world_centroid_geojson = source.data_centroid_geojson
-        source.world_schema = self.source_polars_schemas[name]
+        self.sources[name].snapshot_world_cache()
         self.world_filter_sig[name] = self._source_filter_signature(name)

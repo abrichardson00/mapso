@@ -21,8 +21,8 @@ class JupyterMap(Map):
         every map interaction. `kind` is 'polygons' (selected polygons) or 'bounds'
         (the visible area).
         """
+        from IPython.display import clear_output, display
         from ipywidgets import Output
-        from IPython.display import display, clear_output
 
         out = Output()
 

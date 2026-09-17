@@ -1,8 +1,8 @@
 import pytest
 
+from mapso import synthetic
 from mapso.map import Map
 from mapso.simplification import NoSimplification
-from mapso import synthetic
 
 
 def _map():

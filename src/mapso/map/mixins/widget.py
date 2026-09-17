@@ -3,12 +3,13 @@ shared instance state set up in Map.__init__."""
 
 import time
 
-from maplibre.ipywidget import MapWidget as MaplibreMap
 from maplibre import MapOptions
 from maplibre.controls import FullscreenControl
+from maplibre.ipywidget import MapWidget as MaplibreMap
+
+from mapso.logs import LOGGER
 from mapso.map.helpers import basemap_style_url
 from mapso.map.sources import ParquetSource
-from mapso.logs import LOGGER
 
 MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
 

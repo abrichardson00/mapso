@@ -4,9 +4,9 @@ from typing import Literal
 
 import marimo as mo
 
+from mapso.logs import LOGGER
 from mapso.map import Map
 from mapso.map.sources import ParquetSource
-from mapso.logs import LOGGER
 
 
 def _n_features(geojson_source) -> int:

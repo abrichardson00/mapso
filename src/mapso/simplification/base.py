@@ -6,14 +6,14 @@ converts screen-pixel targets into degrees at a given zoom.
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from mapso.config import (
-    WORLD_LON_DEGREES,
-    TILE_PX,
     TARGET_BIN_PX,
     TARGET_SIMPLIFY_PX,
+    TILE_PX,
+    WORLD_LON_DEGREES,
 )
 
 

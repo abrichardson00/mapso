@@ -9,13 +9,13 @@ TARGET_BIN_PX = 1  # point features within ~this many screen px merge into one b
 # polygon-heavy datasets usually want this coarser (e.g. 4-8) - their features are far
 # bigger than a px, so a point-calibrated bin merges almost nothing and a dense network
 # renders as many small fragments. Per-source override: DensityPolicy(target_bin_px_nonpoint=...)
-TARGET_BIN_PX_NONPOINT = 5
+TARGET_BIN_PX_NONPOINT = 2  # 5
 # Optional per-group detail budget for lines/polygons: a (bin x family x dimension) group's
 # drawn union keeps only the N largest members (ST_Length for lines, ST_Area for polygons).
 # Counts and measures still aggregate over ALL members, so feature conservation, exact
 # filtering and density encoding stay exact - only the drawn geometry is budgeted.
 # None = keep every member (default). Per-source override: DensityPolicy(max_features_per_bin=...)
-MAX_FEATURES_PER_BIN = 2
+MAX_FEATURES_PER_BIN = 5  # 2
 TARGET_SIMPLIFY_PX = 1.0  # line/polygon simplification tolerance, in screen px (only affects
 # ST_Simplify on lines/polygons - points aren't simplified - so
 # raising it thins line/polygon vertices without touching points)
@@ -33,6 +33,21 @@ CLICK_TOLERANCE_PX = 10
 # ~15 bytes of JSON per vertex on dense line data, so this caps the initial push at a
 # browser-safe size.
 MAX_INPUT_VERTICES = 5_000_000
+
+# Build-cache fingerprints (mapso.map.inputs.fingerprint): inputs with at most this many
+# rows get a CONTENT hash (rows hashed in SQL); larger ones fall back to a METADATA
+# fingerprint (query text / file list + row count), since hashing every row just to decide
+# whether to read every row defeats the purpose.
+FINGERPRINT_CONTENT_MAX_ROWS = 5_000_000
+
+# Columns the pipeline derives from the geometry or uses as tile bookkeeping. Never
+# dimensions, measures, partition keys or tooltip columns.
+RESERVED_COLUMNS = frozenset({"geom", "centroid", "area", "geom_type", "geom_family",
+                              "n_geoms_aggregated", "lon_bin", "lat_bin"})
+# Storage-internal columns of the exported parquet (geometry encoding + bbox/centroid
+# helpers); never surfaced as filterable/data columns.
+STORAGE_COLUMNS = frozenset({"geometry", "geom", "xmin", "xmax", "ymin", "ymax",
+                             "centroid_lng", "centroid_lat"})
 
 DUCKDB_NUMERIC_TYPES = [
     "DOUBLE",

@@ -1,10 +1,11 @@
-import marimo as mo
 import altair as alt
+import marimo as mo
 import polars as pl
+
 from mapso.config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES
-from mapso.map.sources import Source
-from mapso.map.filters import RangeFilter
 from mapso.map import Map
+from mapso.map.filters import RangeFilter
+from mapso.map.sources import Source
 
 alt.renderers.set_embed_options(actions=False)
 

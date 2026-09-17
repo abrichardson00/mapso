@@ -17,6 +17,11 @@ import logging
 LOGGER = logging.getLogger("mapso")
 LOGGER.addHandler(logging.NullHandler())
 
+# maplibre warns at import when its optional shiny bindings are missing, and tells you to
+# raise its log level to silence it. mapso only uses the anywidget bindings (see the
+# maplibre[anywidget] pin in pyproject), so the warning is noise the user can't act on.
+logging.getLogger("maplibre").setLevel(logging.ERROR)
+
 
 def configure_logging(level="INFO", fmt: str = "%(asctime)s  %(levelname)-7s %(message)s"):
     """

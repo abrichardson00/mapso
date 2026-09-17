@@ -4,24 +4,60 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.13"
+# Only what `from mapso.map import Map` imports at module load. Everything a user can
+# opt out of - the marimo UI, the optional input kinds, the docs site - is an extra
+# below, so a plain install stays small.
 dependencies = [
     "anywidget==0.9.19",
     "duckdb>=1.4.3",
+    # NOT optional, despite mapso importing it lazily (inputs/frames.py): maplibre 0.3.5's
+    # Map.add_source guards with `GEOPANDAS is not None` where GEOPANDAS is False, so the
+    # guard passes and the unbound `gpd` raises NameError on EVERY show() without it.
+    # Revisit when the maplibre pin moves.
+    "geopandas>=0.14",
+    # [anywidget], not [all]: mapso only uses the ipywidget/sources/layer/basemaps API,
+    # and [all] additionally drags in shiny, htmltools, pmtiles and pandas
+    "maplibre[anywidget]==0.3.5",
+    "matplotlib>=3.10.7",
+    "numpy>=2.0",
+    # likewise not optional: geopandas above requires it, so it is always present anyway
+    "pandas>=2.0",
+    "polars>=1.0",
+    # DataInput.sampled_size_estimate (the big-input guard) reads a sample through
+    # DuckDB's to_arrow_table(), so this is required, not an input-kind extra
+    "pyarrow>=17.0",
+    "pypalettes>=0.2.1",
+    "shapely>=2.0",
+]
+
+[project.optional-dependencies]
+# the marimo UI (mapso.ui.marimo) and the example notebooks
+marimo = [
+    "altair>=5.0",
+    "marimo[recommended]>=0.18.4",
+]
+# add_data input kinds, lazily imported (mapso/map/inputs/). geopandas and pandas would
+# belong here too, but see the notes on them in [project.dependencies].
+ibis = ["ibis-framework[duckdb]>=10.0"]
+# no HTTP tile server exists yet - these are here for the one the repo is named after,
+# plus the MVT/PMTiles roadmap item. Nothing in src/mapso imports them today.
+server = [
     "fastapi[standard]>=0.120.3",
     "mapbox-vector-tile>=2.2.0",
-    "maplibre[all]==0.3.5",
-    "marimo[recommended]>=0.18.4",
-    "matplotlib>=3.10.7",
+    "nest-asyncio>=1.6.0",
+    "uvicorn>=0.38.0",
+    "vt2geojson>=0.2.1",
+]
+docs = [
     "mkdocs-marimo>=0.2.1",
     "mkdocs-material>=9.7.1",
     "mkdocs-material-extensions>=1.3.1",
     "mkdocstrings[python]>=1.0.2",
-    "nest-asyncio>=1.6.0",
     "pydoc-markdown>=4.8.2",
     "pymdown-extensions>=10.20",
-    "pypalettes>=0.2.1",
-    "uvicorn>=0.38.0",
-    "vt2geojson>=0.2.1",
+]
+all = [
+    "duckdb-tile-server[docs,ibis,marimo,server]",
 ]
 
 [build-system]
@@ -32,8 +68,13 @@ build-backend = "hatchling.build"
 packages = ["src/mapso"]
 
 [dependency-groups]
+# the input-kind extras are dev deps too: their code paths are only covered when the
+# optional package is actually installed
 dev = [
+    "duckdb-tile-server[ibis,marimo]",
+    "pyrefly>=0.45",
     "pytest>=9.1.1",
+    "ruff>=0.16",
 ]
 
 [tool.pytest.ini_options]
@@ -42,3 +83,34 @@ dev = [
 pythonpath = ["tests"]
 testpaths = ["tests"]
 
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+# marimo notebooks, not library code: a bare trailing expression per cell is how a cell
+# renders its output, so B018/F841 fire on every one of them by design
+extend-exclude = ["examples", "src/mapso/test_notebook.py"]
+
+[tool.ruff.lint]
+# `select`, not `extend-select`, so the rule set is exactly this and does not drift.
+# E501 is off: the long lines here are deliberate, in docstrings and SQL.
+# RUF013 is here because implicit Optional (`x: str = None`) is what produced most
+# of pyrefly's findings - the annotation says `str`, so every use reads as `None`.
+select = ["E", "F", "I", "UP", "B", "C4", "RUF013"]
+ignore = [
+    "E501",   # long lines are deliberate in docstrings and SQL
+    "B008",   # function call in a default arg: used intentionally for config defaults
+    "B024",   # Source/Layer/Filter are ABCs used as "do not instantiate" markers
+    "B027",   # DataInput.release is a documented no-op default hook
+]
+
+[tool.pyrefly]
+# `tests` mirrors pytest's pythonpath setting, so the shared `testutil` module resolves
+project-includes = ["src", "tests"]
+search-path = ["src", "tests"]
+
+[tool.pyrefly.errors]
+# The mixins deliberately reference state that the class they are mixed into owns (Map,
+# ParquetSource); each one documents its contract in its docstring ("Expects on self:
+# ..."). Turning those docstrings into checked class-level annotations would make this
+# rule useful here - until then it is ~440 findings of pure noise.
+missing-attribute = false

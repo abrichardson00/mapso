@@ -1,17 +1,20 @@
 """FilteringMixin: filtering methods for Map (see map.py). Mixed into Map; relies on the
 shared instance state set up in Map.__init__."""
-from mapso.map.filters import FILTER_TYPES_DICT
 from mapso.logs import LOGGER
-from mapso.map.sources import ParquetSource, DynamicDataFrameSource
-from mapso.map.helpers import (
-    GLOBAL_MAP_BOUNDS_WKT, bounds_numbers_to_wkt, buffer_bounds_numbers, wkt_bounds_to_numbers,
-)
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
+from mapso.map.filters import FILTER_TYPES_DICT
+from mapso.map.helpers import (
+    GLOBAL_MAP_BOUNDS_WKT,
+    bounds_numbers_to_wkt,
+    buffer_bounds_numbers,
+    wkt_bounds_to_numbers,
+)
+from mapso.map.sources import DynamicDataFrameSource, ParquetSource
 
 
 class FilteringMixin:
 
-    def add_filter(self, source_name: str, col: str, filter_name: str = None, filter_type: str = None,
+    def add_filter(self, source_name: str, col: str, filter_name: str | None = None, filter_type: str | None = None,
                    client_side: bool = False):
         """
         Add a filter to a (non-dynamic) data source. All layers on that source are filtered.

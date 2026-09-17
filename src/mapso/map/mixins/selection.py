@@ -4,10 +4,11 @@ import math
 
 import polars as pl
 from duckdb import DuckDBPyRelation
+
 from mapso.config import CLICK_TOLERANCE_PX
-from mapso.map.sources import ParquetSource
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
+from mapso.map.sources import ParquetSource
 
 # metres per degree at the equator; used to convert a click pick radius (metres) into the
 # planar (degree) radius that ST_DWithin on lon/lat geometries uses.
@@ -59,7 +60,7 @@ class SelectionMixin:
         return f"ST_GeomFromText('POINT ({lng} {lat})')"
 
 
-    def _click_tolerance_degrees(self, within_meters: float = None) -> float:
+    def _click_tolerance_degrees(self, within_meters: float | None = None) -> float:
         """
         The click selection's pick radius as a planar (degree) radius for ST_DWithin:
         `within_meters` when given, otherwise CLICK_TOLERANCE_PX screen pixels at the zoom
@@ -78,7 +79,7 @@ class SelectionMixin:
 
 
     def _build_click_selection(self, source_name: str, full_resolution: bool,
-                               within_meters: float = None) -> DuckDBPyRelation:
+                               within_meters: float | None = None) -> DuckDBPyRelation:
         """
         The source's features within the pick radius of the last click point, ordered
         nearest to the click first. A click is a data query like the polygon selections, so
@@ -110,7 +111,7 @@ class SelectionMixin:
         """)
 
 
-    def _update_selection_data(self, source_name: str = None, polygon_id: str = None):
+    def _update_selection_data(self, source_name: str | None = None, polygon_id: str | None = None):
         """
         Refresh the cached polygon selection(s) after something that changes their contents
         (a polygon drawn/edited, or a filter changed). Stores the default full-resolution,
@@ -216,7 +217,7 @@ class SelectionMixin:
         return self._build_polygon_selection(source_name, polygon_id, full_resolution)
 
 
-    def get_data_in_polygons(self, source_name: str = None, polygon_ids: list[str] | set[str] = None,
+    def get_data_in_polygons(self, source_name: str | None = None, polygon_ids: list[str] | set[str] | None = None,
                              full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Return the data that intersects ANY drawn polygons on the map, as a lazy
@@ -248,7 +249,7 @@ class SelectionMixin:
         return {s: self._union_polygon_selection(s, polygon_ids, full_resolution) for s in self.polygon_selectable_sources}
 
 
-    def get_data_in_selected_polygons(self, source_name: str = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+    def get_data_in_selected_polygons(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Like get_data_in_polygons but restricted to the SELECTED drawn polygons. Returns a
         lazy DuckDBPyRelation (or a dict of them if source_name is None).
@@ -262,7 +263,7 @@ class SelectionMixin:
         return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids, full_resolution=full_resolution)
 
 
-    def get_data_in_not_selected_polygons(self, source_name: str = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+    def get_data_in_not_selected_polygons(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Like get_data_in_polygons but restricted to the NOT-SELECTED drawn polygons. Returns
         a lazy DuckDBPyRelation (or a dict of them if source_name is None).
@@ -276,8 +277,8 @@ class SelectionMixin:
         return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids, full_resolution=full_resolution)
 
 
-    def get_clicked_data(self, source_name: str = None, full_resolution: bool = True,
-                         within_meters: float = None) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+    def get_clicked_data(self, source_name: str | None = None, full_resolution: bool = True,
+                         within_meters: float | None = None) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Return the data of the feature(s) clicked on the map - the source's features within
         the pick radius of the LAST click point - as a lazy DuckDBPyRelation (materialize
@@ -322,7 +323,7 @@ class SelectionMixin:
                 for s in self.click_selectable_sources}
 
 
-    def get_data_in_bounds(self, source_name: str = None, full_resolution: bool = False) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+    def get_data_in_bounds(self, source_name: str | None = None, full_resolution: bool = False) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Return the data visible in the map - i.e. the data whose geometries intersect the
         current map bounds - as a lazy DuckDBPyRelation (or a dict of them, keyed by

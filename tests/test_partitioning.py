@@ -21,8 +21,9 @@ import polars as pl
 import pytest
 
 from mapso import synthetic
+from mapso.config import MAX_INPUT_VERTICES
 from mapso.map import Map
-from mapso.map.partitions import validate_partitions, suggest_partition_columns
+from mapso.map.partitions import suggest_partition_columns, validate_partitions
 from testutil import AGG_POLICY, GLOBAL_WKT, render
 
 _RESERVED = {"geom", "centroid", "area", "geom_type", "geom_family", "n_geoms_aggregated",
@@ -101,14 +102,25 @@ def _dense_lines(n_lines=30_000, n_verts=40, seed=7):
     return pl.DataFrame({"geom": geoms, "category": ["a", "b"] * (n_lines // 2)})
 
 
+def _dense_lines_sql(n_lines, n_verts=40):
+    """The same shape as _dense_lines, as a SQL query rather than a frame: the vertex
+    guard runs over the input relation, so it never has to exist in Python. That keeps
+    this cheap even at the (large) default vertex limit."""
+    coords = ", ".join(f"{i * 0.001} {i * 0.001}" for i in range(n_verts))
+    return (f"SELECT 'LINESTRING ({coords})' AS geom, "
+            f"CASE WHEN r % 2 = 0 THEN 'a' ELSE 'b' END AS category "
+            f"FROM range({n_lines}) t(r)")
+
+
 def test_vertex_guard_blocks_dense_lines():
-    # ~18 MB of data (the byte guard is far from tripping) but 1.2M line vertices,
-    # over the default max_input_vertices of 1M
+    # bytes-small (the byte guard is far from tripping) but just over the DEFAULT vertex
+    # limit - which is a tuning knob, so the input is sized from it rather than pinned
     m = Map()
-    df = _dense_lines()
-    assert df.estimated_size(unit="b") < 0.5e9  # really is a bytes-small input
-    with pytest.raises(ValueError, match="too large to build/render safely"):
-        m.add_data("d", df)
+    n_lines = MAX_INPUT_VERTICES // 40 + 1_000
+    with pytest.raises(ValueError, match="too large to build/render safely") as ei:
+        m.add_data("d", _dense_lines_sql(n_lines))
+    assert "max_input_vertices" in str(ei.value)
+    assert "max_input_gb" not in str(ei.value)  # really is the vertex limit that tripped
     assert "d" not in m.sources
 
 
@@ -145,14 +157,31 @@ def test_vertex_guard_points_excluded():
 
 
 def test_estimate_non_point_vertices():
-    from mapso.map.helpers import estimate_non_point_vertices
-    geom = pl.Series("geom", ["POINT (0 0)"] * 5 + ["LINESTRING (0 0, 1 1, 2 2)"] * 5)
-    assert estimate_non_point_vertices(geom) == 15  # 5 lines x 3 vertices; POINT rows excluded
-    assert estimate_non_point_vertices(pl.Series("geom", [], dtype=pl.String)) == 0
-    assert estimate_non_point_vertices(pl.Series("geom", ["POINT (0 0)"] * 10)) == 0
-    # sampling path (n > max_sample): uniform data, so the scaled estimate is exact
-    big = pl.Series("geom", ["LINESTRING (0 0, 1 1)"] * 500_000)
-    assert estimate_non_point_vertices(big) == 1_000_000
+    """The guard counts vertices in SQL over the input relation (it used to walk a polars
+    Series of WKT with a regex), so the unit under test is an expression + a FROM."""
+    from mapso.map.helpers import spatial_duckdb_connect
+    from mapso.map.inputs.guard import estimate_non_point_vertices
+
+    con = spatial_duckdb_connect()
+
+    def count(wkts, sample_rows=200_000):
+        rel = ("(SELECT * FROM (VALUES " + ", ".join(f"('{w}')" for w in wkts) + ") t(g))"
+               if wkts else "(SELECT NULL::VARCHAR AS g WHERE false)")
+        return estimate_non_point_vertices(con, rel, "ST_GeomFromText(g)", len(wkts),
+                                           sample_rows=sample_rows)
+
+    # 5 lines x 3 vertices; the 5 POINT rows are excluded
+    assert count(["POINT (0 0)"] * 5 + ["LINESTRING (0 0, 1 1, 2 2)"] * 5) == 15
+    assert count([]) == 0
+    assert count(["POINT (0 0)"] * 10) == 0
+    # MULTIPOINT is excluded too - it renders as points, not as an outline
+    assert count(["MULTIPOINT (0 0, 1 1)"] * 10) == 0
+    assert count(["POLYGON ((0 0, 1 0, 1 1, 0 0))"] * 4) == 16  # 4 rings x 4 vertices
+
+    # the sampling path (rows > sample_rows): uniform data, so the scaled estimate is exact
+    big = "(SELECT 'LINESTRING (0 0, 1 1)' AS g FROM range(500000))"
+    assert estimate_non_point_vertices(con, big, "ST_GeomFromText(g)", 500_000,
+                                       sample_rows=1_000) == 1_000_000
 
 
 def test_vertex_guard_measures_whole_input_when_partitioning():
@@ -388,7 +417,8 @@ def test_readd_with_different_partitions_wipes_stale_dirs():
         m.add_data("d", df, partitions=["region"], persist_parquet_files=True,
                    simplification=AGG_POLICY)
         src = m.sources["d"]
-        entries = os.listdir(os.path.join("temp", "d"))
+        # manifest.json is the build cache's bookkeeping, not a partition dir
+        entries = [e for e in os.listdir(os.path.join("temp", "d")) if e != "manifest.json"]
         assert not [e for e in entries if e.startswith("category=")], "stale partition dirs"
         assert all(e.startswith("region=") for e in entries)
         assert len(src.get_data(10 ** 9, GLOBAL_WKT).pl()) == df.height

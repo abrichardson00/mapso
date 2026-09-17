@@ -4,12 +4,12 @@ dataset's spatial (vertex) density."""
 import math
 
 from mapso.config import (
-    WORLD_LON_DEGREES,
-    TILE_PX,
+    MAX_FEATURES_PER_BIN,
     TARGET_BIN_PX,
     TARGET_BIN_PX_NONPOINT,
     TARGET_SIMPLIFY_PX,
-    MAX_FEATURES_PER_BIN,
+    TILE_PX,
+    WORLD_LON_DEGREES,
 )
 from mapso.simplification.base import DatasetStats, SimplificationPolicy, ZoomPlan
 
@@ -41,10 +41,10 @@ class DensityPolicy(SimplificationPolicy):
         self,
         target_per_bin: float = 4.0,
         max_zoom_cap: int = 14,
-        target_bin_px: float = None,
-        target_simplify_px: float = None,
-        target_bin_px_nonpoint: float = None,
-        max_features_per_bin: int = None,
+        target_bin_px: float | None = None,
+        target_simplify_px: float | None = None,
+        target_bin_px_nonpoint: float | None = None,
+        max_features_per_bin: int | None = None,
     ):
         self.target_per_bin = target_per_bin
         self.max_zoom_cap = max_zoom_cap

@@ -1,11 +1,13 @@
-import numpy as np
-import matplotlib.colors as mcolors
-from pypalettes import load_cmap
 from abc import ABC
+
+import matplotlib.colors as mcolors
+import numpy as np
 from maplibre.layer import Layer as MaplibreLayer
-from mapso.map.sources import Source, DynamicDataFrameSource
+from pypalettes import load_cmap
+
 from mapso.config import DUCKDB_NUMERIC_TYPES
 from mapso.map.config import COLORMAPS
+from mapso.map.sources import DynamicDataFrameSource, Source
 
 
 class Layer(ABC):
@@ -38,7 +40,7 @@ class Layer(ABC):
         # TODO: replace with a helper function that picks default column here
         colormap = COLORMAPS[0]
         if len(source.columns) > 0:
-            color_by_col = sorted(list(source.columns.keys()))[0]
+            color_by_col = sorted(source.columns)[0]
         else:
             color_by_col = None
 

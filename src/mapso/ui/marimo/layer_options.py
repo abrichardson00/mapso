@@ -1,11 +1,12 @@
 import marimo as mo
 import polars as pl
+
+from mapso.logs import LOGGER
+from mapso.map import Map
 from mapso.map.config import COLORMAPS
 from mapso.map.helpers import render_cmap_png
-from mapso.map.layers import Layer, HeatmapLayer, LineLayer, CircleLayer, TextLayer
+from mapso.map.layers import CircleLayer, HeatmapLayer, Layer, LineLayer, TextLayer
 from mapso.map.sources import Source
-from mapso.map import Map
-from mapso.logs import LOGGER
 
 
 def color_dropdown():
@@ -26,7 +27,7 @@ def color_dropdown():
 
 def field_dropdown(source: Source, layer: Layer):
     return mo.ui.dropdown(
-        sorted([key for key in source.columns]), value=layer.properties["field"]["value"], allow_select_none=True
+        sorted(source.columns), value=layer.properties["field"]["value"], allow_select_none=True
     )
 
 
@@ -37,7 +38,7 @@ def column_dropdown(source: Source, layer: Layer, property: str, allow_select_no
         value = None
         allow_select_none = True
 
-    return mo.ui.dropdown(sorted([key for key in source.columns]), value=value, allow_select_none=allow_select_none)
+    return mo.ui.dropdown(sorted(source.columns), value=value, allow_select_none=allow_select_none)
 
 
 def opacity_slider():

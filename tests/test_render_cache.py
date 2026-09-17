@@ -13,6 +13,7 @@ Tests for the view-update render cache:
 import pytest
 
 from mapso import synthetic
+from mapso.config import ZOOM_SIMPLIFICATION_STEP
 from mapso.map import Map
 from mapso.map.config import MIN_ZOOM_SIMPLIFIED
 from mapso.simplification import NoSimplification
@@ -123,14 +124,16 @@ def test_min_zoom_floor_clamps_pyramid_and_extends_world_regime(agg_map):
     m, src = agg_map, agg_map.sources["pts"]
     # the fixture's fixed policy asks for min_zoom=0; the config floor must raise it
     assert src.min_zoom_simplified == MIN_ZOOM_SIMPLIFIED
-    # the world (coarsest-tile) regime therefore extends to one step above the floor
+    # the world (coarsest-tile) regime therefore covers everything below the floor and the
+    # one tile step above it (the step is a tuning knob, so it is read, not pinned)
+    top_of_world = MIN_ZOOM_SIMPLIFIED + ZOOM_SIMPLIFICATION_STEP
     assert src.renders_coarsest_tile(MIN_ZOOM_SIMPLIFIED - 0.1)
-    assert src.renders_coarsest_tile(MIN_ZOOM_SIMPLIFIED + 1.9)
-    assert not src.renders_coarsest_tile(MIN_ZOOM_SIMPLIFIED + 2.0)
+    assert src.renders_coarsest_tile(top_of_world - 0.1)
+    assert not src.renders_coarsest_tile(top_of_world)
 
     c = Counters(m, src)
     # below that boundary: the static whole-world layer, no query
-    view(m, MIN_ZOOM_SIMPLIFIED + 1.9, -180, -85, 180, 85)
+    view(m, top_of_world - 0.1, -180, -85, 180, 85)
     assert c.plan == 0 and c.pushed == []
 
 
@@ -219,7 +222,7 @@ def test_world_cache_rebuilt_when_filters_change(agg_map):
 
 def test_debug_summary_reports_state(agg_map):
     m, src = agg_map, agg_map.sources["pts"]
-    c = Counters(m, src)
+    Counters(m, src)  # patches plan_render; this test asserts on the summary, not the counts
     zoom = dynamic_zoom(src)
 
     view(m, zoom, -30, 30, 40, 70)

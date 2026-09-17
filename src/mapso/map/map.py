@@ -1,19 +1,20 @@
-import polars as pl
+from collections.abc import Callable
+from typing import Literal
+
 from duckdb import DuckDBPyConnection
-from typing import Literal, Callable
-from mapso.map.sources import Source
-from mapso.map.layers.layer import Layer
+
 from mapso.map.filters import Filter
-from mapso.map.helpers import spatial_duckdb_connect, normalize_theme
-from mapso.logs import LOGGER
+from mapso.map.helpers import normalize_theme, spatial_duckdb_connect
+from mapso.map.layers.layer import Layer
 from mapso.map.mixins import (
     DataSourcesMixin,
-    LayerApiMixin,
     FilteringMixin,
-    SelectionMixin,
     InteractionMixin,
+    LayerApiMixin,
+    SelectionMixin,
     WidgetMixin,
 )
+from mapso.map.sources import Source
 
 
 class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, InteractionMixin, WidgetMixin):
@@ -71,7 +72,8 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         self.bound_selectable_sources = []
         self.polygon_selectable_sources = []
         self.click_selectable_sources = []
-        self.source_polars_schemas: dict[str, dict] = {}
+        # add_data options per source, so refresh() can rebuild with the same settings
+        self._source_specs: dict[str, dict] = {}
 
         # layers/filters changed by the UI
         self.layers: dict[str, dict[str, Layer]] = {}
@@ -119,4 +121,4 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
 
         # run after each interaction; lets non-reactive frontends (e.g. Jupyter) refresh
         # their own outputs. marimo doesn't need these - its cells re-run reactively.
-        self._update_callbacks: list[Callable[["Map"], None]] = []
+        self._update_callbacks: list[Callable[[Map], None]] = []

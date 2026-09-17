@@ -1,13 +1,13 @@
 from .filter import Filter
-from .range_filter import RangeFilter
 from .multi_select_filter import MultiSelectFilter
+from .range_filter import RangeFilter
 
 FILTER_TYPES_DICT = {
     'range': RangeFilter,
     'multiselect': MultiSelectFilter,
 }
 
-FILTER_TYPES = sorted(list(FILTER_TYPES_DICT.keys()))
+FILTER_TYPES = sorted(FILTER_TYPES_DICT)
 
 __all__ = [
     'Filter',

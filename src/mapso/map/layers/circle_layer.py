@@ -1,6 +1,7 @@
 from maplibre import LayerType
-from mapso.map.sources import Source
+
 from mapso.map.layers.point_layer import PointLayer
+from mapso.map.sources import Source
 
 
 class CircleLayer(PointLayer):

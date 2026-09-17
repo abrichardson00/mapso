@@ -17,6 +17,12 @@ def _():
 
 
 @app.cell
+def _(pl):
+    pl.read_csv('test_data/ais_data.csv').sample(100)
+    return
+
+
+@app.cell
 def _(MarimoMap, filter_options, pl):
     m = MarimoMap(globe=False)
     m.add_data(

@@ -1,9 +1,10 @@
-import numpy as np
 import matplotlib.colors as mcolors
-from pypalettes import load_cmap
+import numpy as np
 from maplibre import LayerType
-from mapso.map.sources import Source
+from pypalettes import load_cmap
+
 from mapso.map.layers.point_layer import PointLayer
+from mapso.map.sources import Source
 
 
 class HeatmapLayer(PointLayer):

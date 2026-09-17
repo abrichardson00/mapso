@@ -7,12 +7,12 @@ test_invariants.py via the capability lists, not here.
 import polars as pl
 
 from mapso.map import Map
-from testutil import AGG_POLICY
+from testutil import AGG_POLICY, VARIATIONS
 
 
 def test_auto_classifies_columns(fields_df):
     m = Map()
-    m.add_data("fields", fields_df, storage="cube")
+    m.add_data("fields", fields_df, storage="geoparquet")
     src = m.sources["fields"]
     # low-cardinality categoricals -> dimensions; high-cardinality strings -> passthrough
     assert "Type" in src._dimensions
@@ -22,7 +22,7 @@ def test_auto_classifies_columns(fields_df):
 
 def test_dimensions_override(fields_df):
     m = Map()
-    m.add_data("fields", fields_df, storage="cube", dimensions=["Country"])
+    m.add_data("fields", fields_df, storage="geoparquet", dimensions=["Country"])
     src = m.sources["fields"]
     assert src._dimensions == ["Country"]
     assert "Type" not in src._dimensions  # not chosen -> classified as passthrough/measure
@@ -32,13 +32,14 @@ def test_continuous_time_is_bucketed_and_filters_exactly():
     # a high-cardinality (continuous) timestamp becomes a bucketed cube dimension, so a
     # time-range filter on an aggregated view is exact to the bucket granularity.
     from datetime import datetime
+
     from mapso import synthetic
-    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
     from mapso.map.filters import RangeFilter
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
 
     df = synthetic.timestamped_points(n=3000)
     m = Map()
-    m.add_data("d", df, storage="cube", simplification=AGG_POLICY)
+    m.add_data("d", df, storage="geoparquet", simplification=AGG_POLICY)
     src = m.sources["d"]
     src.FULL_RES_FALLBACK_MAX_ROWS = 0  # force the aggregated tile path (not the full-res fallback)
     assert "ts" in src._time_bucket
@@ -62,9 +63,10 @@ def test_subbucket_time_selection_is_proportional():
     # a time selection narrower than the bucket contributes PROPORTIONALLY (not the whole
     # bucket, nor nothing): aggregated count ~ true count for uniform data. Full-res is exact.
     from datetime import datetime
+
     from mapso import synthetic
-    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
     from mapso.map.filters import RangeFilter
+    from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
 
     df = synthetic.timestamped_points(n=20000, span_hours=24 * 120, bbox=(-10, 35, 30, 65))
 
@@ -76,7 +78,7 @@ def test_subbucket_time_selection_is_proportional():
         out = src.get_data(1, GLOBAL, "AND " + cond, weight).pl()
         return float(out["n_geoms_aggregated"].sum()) if len(out) else 0.0
 
-    for storage in ("cube", "cube_parquet"):
+    for storage in VARIATIONS:
         m = Map()
         m.add_data("e", df, storage=storage, simplification=AGG_POLICY)
         src = m.sources["e"]

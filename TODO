@@ -1,45 +1,110 @@
+DONE: THE INPUT / GEOMETRY / REFACTOR PLAN (planned 2026-09-16, landed 2026-09-17) ----------
+
+The whole A-D plan that used to sit here is implemented; the suite is green (233 passed,
+4 skipped - the skips are the network-gated Overture tests, MAPSO_TEST_NETWORK=1 to run).
+What landed, so the plan does not have to be re-read:
+
+A. mapso/map/inputs/ - add_data takes a frame (polars/pandas/geopandas/pyarrow), a path or
+   URL (CSV / parquet / GeoParquet / JSON / GDAL vector, globs, hive dirs, local + http(s)/
+   s3/gs/az), a SQL query, a table name, a DuckDBPyRelation, (connection, 'table') or an
+   ibis table. All become one FROM fragment; guard, fingerprint, geometry, partitions and
+   the base table are SQL over it. Fingerprint tiers (content / metadata / explicit) +
+   Map.refresh(name) + add_data(refresh=, fingerprint=).
+B. inputs/geometry.py - one SQL geometry expression (GEOMETRY / WKB / hex WKB / WKT /
+   GeoJSON / H3 / lat-lon pairs / x-y / start-end lines), explicit geometry= and crs=,
+   derived centroid/area/geom_type and date parsing in the SAME projection. preprocess.py
+   deleted.
+C. sources/parquet/ - layout, cache, build, classify, stats, storage, render.
+   parquet_source.py is a 9-line re-export shim; geoparquet_source.py deleted (storage= now
+   picks a GeometryEncoding and RAISES on an unknown value).
+D. source_polars_schemas gone; DynamicDataFrameSource on the shared resolver; matplotlib
+   lazy; selected_by normalised in one helper; pyproject split into extras; ruff + pyrefly
+   configured and run.
+
+Also landed alongside: the Overture source (sources/overture/ + docs/user_guide/overture.md
++ examples/12_overture.py) and remote tiles (map/remote.py, add_data(parquet_url=)).
+
+AGENTS.md documents all of the above.
+
+DEVIATIONS / FOLLOW-UPS FROM THAT WORK ------------------------------------------------------
+
+- IbisInput does NOT do what the plan said ("DuckDB backend: compile + share con"). It
+  always materialises through to_pyarrow(), for every backend. The pull is lazy and
+  version_column makes the freshness check metadata-only, but a DuckDB-backed ibis table
+  round-trips through Arrow for no reason. It also has NO test coverage - the ibis extra
+  now exists, so a smoke test is cheap.
+- geopandas could not be made an optional extra: maplibre 0.3.5's Map.add_source guards
+  with `GEOPANDAS is not None` where that name is False, so the guard passes and the
+  unbound `gpd` raises NameError on every show() without it. It is a core dep with a
+  comment in pyproject; revisit if the maplibre pin moves. (pandas rides along with it.)
+- maplibre[all] -> maplibre[anywidget]: [all] dragged in shiny, htmltools, pmtiles and
+  pandas for nothing. A core install went 197 -> 56 packages. mapso now also silences
+  maplibre's "install maplibre[shiny]" warning at import (logs.py).
+- pyrefly: 639 -> 139 errors. missing-attribute (~440) is switched off in pyproject because
+  the mixins deliberately use state owned by the class they are mixed into; turning those
+  "Expects on self: ..." docstrings into checked class-level annotations is the real fix.
+  The remaining 139 are thin: mostly marimo UI typing friction (21 in layer_options.py) and
+  inference through untyped dict state. Its one scary finding (build_relation "expected 6
+  positional arguments, got 10") was checked and is a false positive - plan_render returns
+  tuple[str, bool], so the call is right; pyrefly just loses the tuple length through
+  render_state.
+- ruff is at zero. RUF013 (implicit Optional) is in the select set because that one rule
+  was the root cause of most pyrefly findings. examples/ and src/mapso/test_notebook.py are
+  excluded - a bare trailing expression per cell is how a marimo cell renders.
+- config.py still has TARGET_BIN_PX_NONPOINT = 2  # 5 and MAX_FEATURES_PER_BIN = 5  # 2,
+  i.e. tuning in progress with the old values parked in comments. Decide and clean up.
+- examples/13_temp_test.py is an untracked scratch notebook.
+- The examples still all use pl.read_csv; the plan wanted
+  m.add_data("ports", "test_data/ports.csv") to replace them (9 files).
+- Nothing writes tiles to a remote URL yet: add_data(parquet_url=) reads only, though
+  COPY TO az:// is supported by the azure extension.
+
+-------------------------------------------------------------------------------------------
+
 TODOS:
 
 
-- More complete examples for marimo. Move all the current examples into examples/marimo/... Make an example notebook which uses dynamic dataframe source (see existing marimo notebooks for how reactivity works). Also check if dynamic dataframe source still works. 
+- More complete examples for marimo. Move all the current examples into examples/marimo/... Make an example notebook which uses dynamic dataframe source (see existing marimo notebooks for how reactivity works). Also check if dynamic dataframe source still works.
 -Tell me more about an option which was previously mentioned for adding spatial/geohash partitioning for viewport pruning (composes with column partitions). What optimizations does geoparquet (which is being used) support? What actually is the point of this? Is it overkill? Also what about h3 instead of geohash?
 - the zoom_hysteresis parameter to the map - how does this work?
 - warning if map object placed at end of marimo cell where it is defined / add_data is called?
-- add a LICENSE file in root of project? 
-
+- add a LICENSE file in root of project?
+- Need to flesh out the docs. Some diagrams would be good here (how can diagrams be added to mkdocs pages best?)
 
 Future roadmap:
 - Add backend support for PMTiles/MVT? It should be possible to map PMTiles to the parquet format we have (or mapbox-vector-tile library). Could be cool actually to make a custom overture-maps backend - they provide PMTiles and geoparquet for the full res data. We could just fetch (and then store our own) zoom aggregations from the PMTiles up to a certain zoom, but then make the full res data query directly from something like: read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*', filename=true, hive_partitioning=1).
 - guard works. Could be cool to have a 'compulsory filter' as an alternative option to 'override' here. Thinking if we have a huge dataset hosted on blob storage, partitioned by day - then could show a few days at time, while asserting that one couldn't show years worth of data.
-- Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark+Sedona option would be good. 
+- Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark+Sedona option would be good.
 - Add support for creation of h3 geoms for any chosen resolution (map input geom to this)???
 
 
 
 
 OLD TODOS. PROBABLY DELETE ---------------------------------------------
+(pruned 2026-09-17 of the items that are now actually done: per-column init exports,
+marimo UI moved to ui/marimo/, timestamp + string filtering, auto centroid/area/geom_type,
+"try out pyrefly / ruff". The rest is unreviewed - it predates most of the codebase.)
 
-
-automatically generate 'centroid' column to put next to geom. And an 'area' column
 
 color based on a column one can select in the UI
 
-add a global time slider filter. 
+add a global time slider filter.
 
 
-Refactor: 
+Refactor:
 
 DuckDBTileServer:
 
-Seperate the tile server to it's own repository(?). Could be easily used with any map client. Should handle things from the add_data(polars_df, name), including auto generating geom, centroid and area.
+Seperate the tile server to it's own repository(?). Could be easily used with any map client.
+(add_data now takes any input and generates geom/centroid/area itself - see the top of this file.)
 
-Clean up how different zooms are stored and generated. Make zoom_downsamples schema to hide the simplified tables in the data sources explorer. 
+Clean up how different zooms are stored and generated. Make zoom_downsamples schema to hide the simplified tables in the data sources explorer.
 
 
 
-MarimoMapWidget: 
+MarimoMapWidget:
 
-This then uses DuckDBTileServer. 
+This then uses DuckDBTileServer.
 
 self.show() creates a default configuration of the map + legend etc, but each individual component is also directly callable so the user can configure things themselves?
 
@@ -53,8 +118,6 @@ Use area for heatmap intensity as default if available
 Add visibility toggle for each layer
 
 
-Filtering for timestamps, strings
-
 Get a temporal-heavy dataset
 
 Dropdown to change filter column used
@@ -64,14 +127,12 @@ Add opacity_by dropdown
 
 Figure out how to link filter updates to get_data_... functions
 
-Fetch data via sql and drawn polygon bounds. Filters per source table should define conditions for the WHERE clause. 
+Fetch data via sql and drawn polygon bounds. Filters per source table should define conditions for the WHERE clause.
 
 
-Batch tile fetching queries into smaller subqueries. Make these queries in sequence rather than in parallel. Then be able to cancel the fetching of a tile (i.e. if the map view is changing rapidly). 
+Batch tile fetching queries into smaller subqueries. Make these queries in sequence rather than in parallel. Then be able to cancel the fetching of a tile (i.e. if the map view is changing rapidly).
 
-Maybe use a queue to maintain an order of requests. During the loop of fetching sub-tiles, check if this tile's position in the queue of requests has gone too far to the back - if so, cancel the data fetching and return empty geometry. 
-
-Put UI components for marimo in a seperate /marimo folder. Perhaps make a shiny UI component set, or jupyter widget
+Maybe use a queue to maintain an order of requests. During the loop of fetching sub-tiles, check if this tile's position in the queue of requests has gone too far to the back - if so, cancel the data fetching and return empty geometry.
 
 
 Source()
@@ -106,8 +167,3 @@ heatmap
 symbol
 
 marker = not a maplibre layer
-
-
-
-Add init to sources and filters to simplify imports. 
-First, try out pyrefly / ruff

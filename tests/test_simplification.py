@@ -13,9 +13,9 @@ from mapso.config import (
     TILE_PX,
     WORLD_LON_DEGREES,
 )
+from mapso.map.helpers import spatial_duckdb_connect
 from mapso.simplification import DatasetStats, DensityPolicy, ZoomPlan
 from mapso.simplification.backends.duckdb import DuckDBBackend
-from mapso.map.helpers import spatial_duckdb_connect
 
 
 @pytest.fixture(scope="module")
@@ -136,6 +136,7 @@ def test_densest_bin_is_family_aware(con):
 
 def test_coarser_nonpoint_bin_merges_line_features_not_detail():
     import polars as pl
+
     from mapso import synthetic
     from testutil import FixedPlanPolicy, build_source, render
 
@@ -215,7 +216,9 @@ def test_policy_max_features_per_bin_default_and_override():
 
 def test_top_n_budgets_line_detail_without_losing_features():
     import json
+
     import polars as pl
+
     from mapso import synthetic
     from testutil import FixedPlanPolicy, build_source, render
 

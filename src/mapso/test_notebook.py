@@ -23,8 +23,6 @@ def _():
     #population_aus = pl.read_csv('population_aus_2018-10-01.csv')# .head(100000)
     #test_data  = test_data.rename({'route_linestring' : 'geom'})
     #test_data = test_data.rename({'convex_hull' : 'geom'})
-    from mapso.map.preprocess import preprocess_df
-
     return
 
 

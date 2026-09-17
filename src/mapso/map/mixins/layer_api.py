@@ -2,22 +2,22 @@
 shared instance state set up in Map.__init__."""
 import time
 
-from mapso.map.layers import LAYERS
 from mapso.logs import LOGGER
+from mapso.map.layers import LAYERS
 
 
 class LayerApiMixin:
 
 
-    def _resolve_layer_name(self, source_name: str, layer_type: str, layer_name: str = None) -> str:
+    def _resolve_layer_name(self, source_name: str, layer_type: str, layer_name: str | None = None) -> str:
         """The dictionary key a layer is stored under: the explicit layer_name, or
         {source_name}_{layer_type}_layer when omitted."""
         if layer_name is None or layer_name == "":
             return f"{source_name}_{layer_type}_layer"
         return layer_name
 
-    def add_layer(self, source_name: str, layer_type: str, layer_name: str = None,
-                  properties: dict = None, maplibre_filter: list = None, tooltip=True):
+    def add_layer(self, source_name: str, layer_type: str, layer_name: str | None = None,
+                  properties: dict | None = None, maplibre_filter: list | None = None, tooltip=True):
         """
         Add a layer for a data source. Generic, low-level entry point; the per-type helpers
         (add_circle_layer / add_line_layer / add_fill_layer / add_fill_extrusion_layer /
@@ -123,7 +123,7 @@ class LayerApiMixin:
 
 
     def add_circle_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                         opacity=None, size=None, size_by=None, tooltip=True, name: str = None):
+                         opacity=None, size=None, size_by=None, tooltip=True, name: str | None = None):
         """
         A circle (point) layer. `color` is a fixed solid colour; `colormap` is a colormap name
         used with `color_by` to shade by a column (categorical -> distinct colours, numeric ->
@@ -138,7 +138,7 @@ class LayerApiMixin:
 
 
     def add_line_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                       opacity=None, width=None, width_by=None, tooltip=True, name: str = None):
+                       opacity=None, width=None, width_by=None, tooltip=True, name: str | None = None):
         """A line layer. `color` is a fixed colour, `colormap` shades a `color_by` column.
         `width` is the base line width; `width_by` grades it by a column. `tooltip`: see add_layer."""
         return self.add_layer(source_name, "line", name, tooltip=tooltip, properties={
@@ -149,7 +149,7 @@ class LayerApiMixin:
 
 
     def add_fill_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                       opacity=None, tooltip=True, name: str = None):
+                       opacity=None, tooltip=True, name: str | None = None):
         """A polygon fill layer. `color` is a fixed colour, `colormap` shades a `color_by`
         column. `tooltip`: see add_layer."""
         return self.add_layer(source_name, "fill", name, tooltip=tooltip, properties={
@@ -159,7 +159,7 @@ class LayerApiMixin:
 
 
     def add_fill_extrusion_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                                 opacity=None, height=None, height_by=None, tooltip=True, name: str = None):
+                                 opacity=None, height=None, height_by=None, tooltip=True, name: str | None = None):
         """A 3D extruded polygon layer. `color` is a fixed colour, `colormap` shades a
         `color_by` column. `height` is the base extrusion height (metres); `height_by` grades it.
         `tooltip`: see add_layer."""
@@ -171,7 +171,7 @@ class LayerApiMixin:
 
 
     def add_text_layer(self, source_name: str, *, text_by=None, color=None, colormap=None,
-                       color_by=None, opacity=None, size=None, size_by=None, tooltip=True, name: str = None):
+                       color_by=None, opacity=None, size=None, size_by=None, tooltip=True, name: str | None = None):
         """A text/symbol layer. `text_by` is the column to label each feature with; `color` is a
         fixed colour, `colormap` shades a `color_by` column; `size` is the base font size.
         `tooltip`: see add_layer."""
@@ -184,7 +184,7 @@ class LayerApiMixin:
 
 
     def add_heatmap_layer(self, source_name: str, *, colormap=None, color=None, opacity=None,
-                          weight=None, weight_by=None, size=None, tooltip=False, name: str = None):
+                          weight=None, weight_by=None, size=None, tooltip=False, name: str | None = None):
         """A heatmap layer. `colormap` is the density colormap (`color` accepted as an alias);
         `weight`/`weight_by` set each point's contribution; `size` is the heatmap radius.
         `tooltip` defaults to False (a heatmap has no per-feature target to hover)."""
@@ -206,7 +206,7 @@ class LayerApiMixin:
 
     def add_geometry_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
                            opacity=None, size=None, size_by=None, width=None, width_by=None,
-                           tooltip=True, name: str = None):
+                           tooltip=True, name: str | None = None):
         """
         Render a mixed-geometry source with the right layer per geometry type, in one call:
         polygons get a fill, lines get a line, and points get circles - each a real sublayer

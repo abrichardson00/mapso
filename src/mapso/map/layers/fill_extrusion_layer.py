@@ -1,7 +1,8 @@
 import numpy as np
 from maplibre import LayerType
-from mapso.map.sources import Source
+
 from mapso.map.layers.fill_layer import FillLayer
+from mapso.map.sources import Source
 
 
 class FillExtrusionLayer(FillLayer):

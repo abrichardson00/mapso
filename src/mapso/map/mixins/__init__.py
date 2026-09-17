@@ -1,9 +1,9 @@
 from .data import DataSourcesMixin
-from .layer_api import LayerApiMixin
 from .filtering import FilteringMixin
-from .widget import WidgetMixin
 from .interaction import InteractionMixin
+from .layer_api import LayerApiMixin
 from .selection import SelectionMixin
+from .widget import WidgetMixin
 
 __all__ = [
     "DataSourcesMixin",

@@ -20,18 +20,18 @@ cascade today; e.g. Spark SQL + Sedona later - essentially the same geometry fun
 
 from mapso.simplification.base import (
     DatasetStats,
-    ZoomPlan,
     SimplificationPolicy,
+    ZoomPlan,
+    deepen_max_zoom,
     tile_bin_length,
     tile_simplify_tolerance,
-    deepen_max_zoom,
 )
 from mapso.simplification.policies import (
+    DEFAULT_POLICY,
+    POLICIES,
     DensityPolicy,
     LegacyPolicy,
     NoSimplification,
-    POLICIES,
-    DEFAULT_POLICY,
 )
 
 __all__ = [

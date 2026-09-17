@@ -1,5 +1,3 @@
-import polars as pl
-import pandas as pd
 from mapso.map.sources.dataframe_source import DataFrameSource
 
 
@@ -8,8 +6,7 @@ class DynamicDataFrameSource(DataFrameSource):
     A map data source whose data can be updated via its set_data() method
     """
 
-    def __init__(self, name: str):
-        super().__init__(name)
-
-    def set_data(self, df: pl.DataFrame | pd.DataFrame):
-        self._set_data(df)
+    def set_data(self, data, geometry=None, crs=None):
+        """Replace the data. `data` is anything add_data accepts (a frame, a file, a
+        query...); `geometry` / `crs` as for add_data."""
+        self._set_data(data, geometry=geometry, crs=crs)

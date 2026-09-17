@@ -8,12 +8,12 @@ import polars as pl
 import pytest
 
 from testutil import (
+    AGG_POLICY,
+    CONSERVES_FEATURES,
     DATASETS,
+    EXACT_AGGREGATED_FILTER,
     GLOBAL_WKT,
     VARIATIONS,
-    CONSERVES_FEATURES,
-    EXACT_AGGREGATED_FILTER,
-    AGG_POLICY,
     build_source,
     render,
 )
@@ -102,6 +102,7 @@ def test_exact_time_range_filter_on_aggregated_view(dataset, storage):
     # low-cardinality time is auto-detected as a cube dimension, so time filtering an
     # aggregated view is exact (high-cardinality/continuous time would need bucketing).
     from datetime import datetime
+
     from mapso.map.filters import RangeFilter
 
     df = DATASETS[dataset]

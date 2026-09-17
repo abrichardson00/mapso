@@ -35,8 +35,9 @@ def test_map_constructs_without_marimo_and_respects_theme():
 
 def test_adapters_are_map_subclasses():
     from mapso.map import Map
-    from mapso.ui.marimo import MarimoMap, Map as MarimoAlias
     from mapso.ui.jupyter import JupyterMap
+    from mapso.ui.marimo import Map as MarimoAlias
+    from mapso.ui.marimo import MarimoMap
 
     assert issubclass(MarimoMap, Map)
     assert issubclass(JupyterMap, Map)

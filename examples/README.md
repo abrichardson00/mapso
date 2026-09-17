@@ -49,3 +49,9 @@ takes a colormap name or a solid colour (hex / named).
 
 Synthetic datasets come from `synthetic.py` (`clustered_points`, `grid_polygons`, `lines`,
 `timestamped_points(n=...)`, ...).
+
+No-data notebook (downloads nothing to the repo; reads Overture Maps' public GeoParquet):
+
+- **12_overture.py** - global buildings and points of interest straight from
+  [Overture Maps](https://overturemaps.org). Coarse zooms render from a small local tile
+  cache built over a bounding box; zooming in streams full detail live from their S3.

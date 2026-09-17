@@ -2,26 +2,32 @@
 shared instance state set up in Map.__init__."""
 
 import os
-import numpy as np
+from collections.abc import Callable
 from copy import deepcopy
-from typing import Callable
-from mapso.map.sources import ParquetSource
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from mapso.logs import LOGGER
+from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
 from mapso.map.helpers import (
-    maplibre_bounds_to_wkt,
-    maplibre_bounds_to_numbers,
-    geojson_polygon_to_wkt,
-    wkt_bounds_to_numbers,
+    GLOBAL_MAP_BOUNDS_WKT,
     bounds_numbers_to_wkt,
     buffer_bounds_numbers,
-    GLOBAL_MAP_BOUNDS_WKT,
+    geojson_polygon_to_wkt,
+    maplibre_bounds_to_numbers,
+    maplibre_bounds_to_wkt,
+    wkt_bounds_to_numbers,
 )
-from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
-from mapso.logs import LOGGER
+from mapso.map.sources import ParquetSource
+
+if TYPE_CHECKING:  # the mixin is only ever mixed into Map, which imports this module
+    from mapso.map.map import Map
 
 
 class InteractionMixin:
 
-    def _handle_view_update(self, new_zoom: float, new_bounds_wkt: str, new_bounds_nums: tuple = None):
+    def _handle_view_update(self, new_zoom: float, new_bounds_wkt: str, new_bounds_nums: tuple | None = None):
         """
         Update the map's data after a view change. Two regimes, per source:
 

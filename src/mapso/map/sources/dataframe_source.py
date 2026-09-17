@@ -1,92 +1,78 @@
-import polars as pl
-import pandas as pd
-import geopandas as gpd
+"""
+DataFrameSource: a small, un-tiled source whose whole dataset is pushed to the map as one
+GeoJSON FeatureCollection, and can be replaced any time with ``set_data``. It shares the
+input resolver and geometry detection with ParquetSource (so it accepts the same inputs:
+frames, files, queries...) and the same GeoJSON assembly and column statistics - it just
+skips the zoom pyramid, which is why it is only for small data.
+"""
+
+from __future__ import annotations
+
 import duckdb
 from duckdb import DuckDBPyConnection
-from datetime import datetime
 from maplibre.sources import GeoJSONSource
-from maplibre.utils import geopandas_to_geojson
-from shapely import wkt
-from mapso.map.sources.source import Source
-from mapso.map.preprocess import preprocess_df
+
 from mapso.logs import LOGGER
+from mapso.map.inputs import resolve, resolve_geometry
+from mapso.map.sources.parquet.render import geojson_collections
+from mapso.map.sources.parquet.stats import scan_column_stats
+from mapso.map.sources.source import Source
 
-
-def preprocess_for_json(data: pd.DataFrame):
-    """We turn data into GeoJSON sources - but timestamp or ndarray type cant be in JSON :("""
-
-    datetime_cols = data.select_dtypes(include=["datetime64[ns]", "datetime64[ns, UTC]"])
-    for col in datetime_cols:
-        data[col] = data[col].apply(lambda x: datetime.strftime(x, format="%Y-%m-%d"))
-
-    object_cols = data.select_dtypes(include=["object"]).columns.tolist()
-    for col in object_cols:
-        if col not in ["geom", "centroid"]:
-            data[col] = data[col].apply(lambda x: str(x))
-        else: 
-            data[col] = data[col].apply(wkt.loads)
-    return data
-
-
-def to_geojson_dict(data: pd.DataFrame, geom_col: str = 'geom'):
-    data = preprocess_for_json(data.copy())
-    data_gpd = gpd.GeoDataFrame(data, geometry="geom")
-    data_gpd.set_crs(epsg=4326, inplace=True)
-    return data_gpd
+EMPTY_GEOM = "POLYGON EMPTY"
 
 
 class DataFrameSource(Source):
-    """
-    A map data source whose data can be updated via its set_data() method
-    """
+    """A map data source whose data can be updated via its set_data() method."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, con: DuckDBPyConnection | None = None):
         super().__init__(name)
-
+        if con is None:
+            con = duckdb.connect()
+            con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
+        self.con = con
         self.maplibre_source = GeoJSONSource(data={})
         self.maplibre_centroid_source = GeoJSONSource(data={})
 
+    def _set_data(self, data, geometry=None, crs=None):
+        """Replace the source's data with `data` (anything add_data accepts). Only
+        DynamicDataFrameSource exposes this publicly."""
+        con = self.con
+        data_input = resolve(data, con)
+        from_sql = data_input.from_sql(con)
+        try:
+            if data_input.row_count(con) == 0:
+                relation = con.sql(f"SELECT ST_GeomFromText('{EMPTY_GEOM}') AS geom")
+            else:
+                spec = resolve_geometry(con, from_sql, data_input.schema(con), geometry=geometry, crs=crs)
+                exclude = ", ".join('"' + c + '"' for c in spec.consumed)
+                star = f"* EXCLUDE ({exclude})" if exclude else "*"
+                relation = con.sql(f"SELECT {star}, {spec.expr} AS geom FROM {from_sql}")
 
-    def _set_data(self, df: pl.DataFrame | pd.DataFrame):
-        """
-        Any geojson source can have the data set by a dataframe. But only DynamicDataFrameSource has this
-        used externally. 
-        """
+            frame = con.sql(f"""
+                SELECT
+                    * EXCLUDE (geom),
+                    ST_AsGeoJSON(geom) AS geometry,
+                    ST_X(ST_Centroid(geom)) AS centroid_lng,
+                    ST_Y(ST_Centroid(geom)) AS centroid_lat,
+                    1 AS n_geoms_aggregated,
+                    ST_Area_Spheroid(geom) AS area,
+                    CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type
+                FROM ({relation.sql_query()})
+                WHERE geom IS NOT NULL
+            """).pl()
+        finally:
+            data_input.release(con)
 
-        # if 'geom' not in df.columns: 
-        #     raise ValueError('Input dataframe must have a geom column')
-        df = preprocess_df(df)
+        view = f"_mapso_dyn_{self.name}"
+        con.register(view, frame)
+        try:
+            self.columns, self.geometry_types = scan_column_stats(
+                con, view, None, f"DESCRIBE SELECT * FROM {view}",
+                {"geometry", "centroid_lng", "centroid_lat"},
+            )
+        finally:
+            con.unregister(view)
 
-        if len(df) == 0: 
-            df = pl.DataFrame({'geom' : ['POLYGON EMPTY']})
-        elif (len(df) == 1) and (df['geom'][0] is None):
-            df = pl.DataFrame(df)
-            df = df.with_columns([pl.lit('POLYGON EMPTY').alias('geom')])
-
-        # df = preprocess_df(df)
-
-        con: DuckDBPyConnection = duckdb.connect()
-        con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
-        
-        self.data = con.sql(f"""
-            SELECT 
-                *, 
-                ST_AsText(ST_Centroid(ST_GeomFromText(geom))) AS centroid,
-                1 AS n_geoms_aggregated,
-                ST_Area_Spheroid(ST_GeomFromText(geom)) AS area, 
-                CAST(ST_GeometryType(ST_GeomFromText(geom)) AS VARCHAR) AS geom_type
-            FROM df      
-            -- maybe need to filter for not empty geom???????????????
-        """).to_df()
-
-        self.run_scan(df=self.data)
-
-        df_for_json = preprocess_for_json(self.data)  # TODO: try removing this
-
-        self.data_geojson = gpd.GeoDataFrame(df_for_json[[c for c in df_for_json.columns if c != 'centroid']], geometry="geom")
-        self.data_geojson.set_crs(epsg=4326, inplace=True)
-        self.data_geojson = geopandas_to_geojson(self.data_geojson)
-
-        self.data_centroid_geojson = gpd.GeoDataFrame(df_for_json[[c for c in df_for_json.columns if c != 'geom']], geometry="centroid")
-        self.data_centroid_geojson.set_crs(epsg=4326, inplace=True)
-        self.data_centroid_geojson = geopandas_to_geojson(self.data_centroid_geojson)
+        self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
+        self.data_schema = frame.schema
+        LOGGER.debug("%s: dynamic data set (%d features)", self.name, frame.height)

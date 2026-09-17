@@ -1,5 +1,5 @@
-from mapso.map.filters.filter import Filter
 from mapso.config import DUCKDB_TIMESTAMP_TYPES
+from mapso.map.filters.filter import Filter
 
 
 class RangeFilter(Filter):

@@ -1,13 +1,12 @@
-from typing import Type
-from .layer import Layer
 from .circle_layer import CircleLayer
-from .heatmap_layer import HeatmapLayer
-from .text_layer import TextLayer
-from .line_layer import LineLayer
-from .fill_layer import FillLayer
 from .fill_extrusion_layer import FillExtrusionLayer
+from .fill_layer import FillLayer
+from .heatmap_layer import HeatmapLayer
+from .layer import Layer
+from .line_layer import LineLayer
+from .text_layer import TextLayer
 
-LAYERS: dict[str, Type[Layer]] = {
+LAYERS: dict[str, type[Layer]] = {
     'fill' : FillLayer,
     'fill extrusion' : FillExtrusionLayer, 
     'line' : LineLayer, 
@@ -16,7 +15,7 @@ LAYERS: dict[str, Type[Layer]] = {
     'text' : TextLayer
 }
 
-LAYER_TYPES: list[Layer] = sorted(list(LAYERS.keys()))
+LAYER_TYPES: list[str] = sorted(LAYERS)
 
 __all__ = [
     "Layer",

@@ -1,7 +1,9 @@
-import numpy as np
-from mapso.map.sources import Source
-from mapso.map.layers.layer import Layer
 from abc import ABC
+
+import numpy as np
+
+from mapso.map.layers.layer import Layer
+from mapso.map.sources import Source
 
 
 class PointLayer(Layer, ABC):

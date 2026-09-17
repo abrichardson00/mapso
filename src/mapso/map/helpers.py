@@ -1,50 +1,13 @@
 import math
-
-import numpy as np
-import polars as pl
-import matplotlib.pyplot as plt
-import duckdb
-from duckdb import DuckDBPyConnection
 from io import BytesIO
-from pypalettes import load_cmap
-from maplibre.basemaps import Basemap, Carto, OpenFreeMap
 
+import duckdb
+import numpy as np
+from duckdb import DuckDBPyConnection
+from maplibre.basemaps import Basemap, Carto, OpenFreeMap
+from pypalettes import load_cmap
 
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
-
-# a WKT coordinate pair ("lon lat"); counting these over a WKT string counts its vertices
-_WKT_VERTEX_RE = r"-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?"
-
-
-def estimate_non_point_vertices(geom: pl.Series, max_sample: int = 200_000) -> int:
-    """
-    Estimate the total number of vertices (coordinate pairs) in the non-POINT rows of a
-    WKT geometry column. Used by the add_data big-input guard: line/polygon vertices are
-    what make the GeoJSON pushed to the browser large (the whole dataset is rendered at
-    coarsest zoom on load), while POINT rows don't count - point renders are bounded
-    regardless of row count (bin-merged at coarse zooms, full-res fallback row-capped).
-
-    Exact for small columns; for larger ones a strided sample is scaled up, so the result
-    is an estimate that only errs in the expensive direction by sampling noise.
-    """
-    n = geom.len()
-    if n == 0:
-        return 0
-    is_point = geom.str.starts_with("POINT")
-    n_non_point = int((~is_point).sum())
-    if n_non_point == 0:
-        return 0
-    if n <= max_sample:
-        return int(geom.filter(~is_point).str.count_matches(_WKT_VERTEX_RE).sum())
-    step = n // max_sample
-    sample = geom.gather(pl.arange(0, n, step))
-    s_is_point = sample.str.starts_with("POINT")
-    s_non_point = int((~s_is_point).sum())
-    if s_non_point == 0:
-        return 0
-    sample_verts = int(sample.filter(~s_is_point).str.count_matches(_WKT_VERTEX_RE).sum())
-    return int(sample_verts * n_non_point / s_non_point)
-
 
 def spatial_duckdb_connect() -> DuckDBPyConnection:
     con = duckdb.connect()
@@ -88,6 +51,8 @@ def buffer_wkt_polygon(wkt: str, duckdb_con: DuckDBPyConnection, buffer_fraction
 
 
 def render_cmap_png(cmap_name, width=300, height=25):
+    import matplotlib.pyplot as plt  # heavy; only the colormap preview needs it
+
     cmap = load_cmap(cmap_name)
 
     gradient = np.linspace(0, 1, width)

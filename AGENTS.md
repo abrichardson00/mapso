@@ -3,13 +3,13 @@
 ## Overview
 
 `mapso` (repo: duckdb-tile-server) is a Python map widget for rendering large geospatial
-datasets in notebooks. You hand it a polars dataframe with a `geom` column (WKT); it renders
-in a MapLibre map that stays fast at every zoom, and lets you query data back as dataframes
-based on viewport bounds or drawn polygons.
+datasets in notebooks. You hand it data — a dataframe, a file or URL, a SQL query, a DuckDB
+relation, an ibis table — and it renders in a MapLibre map that stays fast at every zoom, and
+lets you query data back as dataframes based on viewport bounds or drawn polygons.
 
-Despite the repo name there is **no HTTP tile server yet**. Data path: polars df →
-in-memory DuckDB (spatial extension) → zoom pyramid spilled to parquet on disk → GeoJSON
-pushed to a MapLibre widget over the anywidget comm.
+Despite the repo name there is **no HTTP tile server yet**. Data path: any input → one DuckDB
+relation (`map/inputs/`) → in-memory DuckDB (spatial extension) → zoom pyramid spilled to
+parquet on disk → GeoJSON pushed to a MapLibre widget over the anywidget comm.
 
 ## Commands
 
@@ -22,7 +22,7 @@ uv run marimo edit examples/08_earthquakes.py   # walkthrough notebooks
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
   `tests/testutil.py` helper imports from any test folder.
-- Examples 01–11 are marimo notebooks over the CSVs in `test_data/`.
+- Examples 01–12 are marimo notebooks over the CSVs in `test_data/`.
 
 ## Repository layout
 
@@ -32,13 +32,21 @@ src/mapso/
     map.py            Map core: sources + layers + filters + view state (mixins)
     mixins/           data (add_data/selection state), layer_api, filtering,
                       selection, interaction (view updates + render cache), widget
-    sources/          source.py (base), parquet_source.py (the unified source),
-                      geoparquet_source.py, dataframe_source.py,
-                      dynamic_dataframe_source.py
+    inputs/           everything add_data accepts, reduced to one DuckDB relation:
+                      base.py (the DataInput protocol), frames.py, files.py, duckdb.py,
+                      ibis.py, geometry.py (the geometry resolver), fingerprint.py
+                      (cache fingerprint tiers), guard.py (the big-input guard)
+    sources/          source.py (base), parquet/ (the unified source, one module per
+                      responsibility: layout, cache, build, classify, stats, storage,
+                      render), parquet_source.py (a re-export shim for the old import
+                      path), dataframe_source.py, dynamic_dataframe_source.py,
+                      overture/ (Overture Maps: catalog.py STAC client, schema.py
+                      per-theme specs, source.py OvertureSource)
     layers/           circle, point, fill, fill-extrusion, line, heatmap, text
     filters/          multi_select, range (server-side or client-side)
-    bundle.py         serialize a map to a parquet + manifest bundle
     helpers.py        spatial_duckdb_connect, WKT/bounds conversions
+    remote.py         remote tile reads: URL scheme -> DuckDB extension (httpfs/azure),
+                      lazy INSTALL/LOAD, URL join
   simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
                       NoSimplification) + backends/ (compute engines that execute a
                       plan: DuckDB today, e.g. Spark SQL + Sedona later)
@@ -52,19 +60,165 @@ test_data/            CSVs/parquet used by examples and tests
 TODO                  working backlog
 ```
 
+## Architecture: inputs (any input -> one DuckDB relation)
+
+`add_data(name, data, ...)` accepts anything `mapso/map/inputs/resolve()` can dispatch on:
+a polars (eager or lazy) / pandas / geopandas / pyarrow frame; a path, glob, directory or
+URL (CSV, parquet/GeoParquet, JSON, or GDAL vector formats via `ST_Read` — local, http(s),
+s3, gs, az); a SQL query string or the name of a table on the map's connection; a
+`DuckDBPyRelation`; `(connection, 'table')`; an ibis table on any backend.
+
+Each becomes a `DataInput` (inputs/base.py) exposing **one FROM-able fragment**,
+`from_sql(con)`. Everything downstream of it — the guard, the fingerprint, geometry
+detection, partition validation, the base table — is SQL over that fragment, so **no input
+has to exist as a frame in memory**. A frame registers itself as a view; a file becomes a
+`read_parquet(...)`/`read_csv_auto(...)`/`ST_Read(...)` call. An ibis table is the one
+input that must cross a process boundary: it executes on ITS backend and arrives as Arrow,
+which DuckDB registers as a view — so the map needs no driver or credentials for the source
+database, only ibis does. The pull is lazy (nothing moves until the pipeline reads rows),
+and `add_data(version_column='updated_at')` makes the freshness check a single
+`SELECT count(*), max(col)` on the database with no pull at all.
+
+**Geometry** (inputs/geometry.py) is resolved to ONE SQL expression yielding EPSG:4326
+`GEOMETRY`, in preference order: an explicit `geometry=` hint (a column name, a
+`(lon, lat)` pair, or a hand-written `GeometrySpec`); a column already typed GEOMETRY; a
+conventionally named column decoded by type (BLOB → WKB, VARCHAR → WKT/GeoJSON/hex-WKB/H3
+by sniffing values, STRUCT → GeoJSON, integer → H3 cell); any VARCHAR column whose sampled
+values all parse as WKT; lat/lon pairs (aliases, prefixed pairs like `pickup_lat`/
+`pickup_lon`, `x`/`y`), range-checked on a sample so a column merely named `lat` full of
+ids is rejected. Two prefixed pairs with a start/end vocabulary become a LINESTRING.
+`crs=` wraps the result in `ST_Transform` (4326 is no longer silently assumed). Every
+decision is logged and the "nothing matched" error lists what was rejected and why. This
+replaced `preprocess_df`, which rewrote a polars frame and ran twice on partitioned
+builds; the expression is now applied once, in the base table's projection, alongside the
+derived `centroid`/`area`/`geom_type` columns and date parsing.
+
+**Freshness** (inputs/fingerprint.py) has three tiers, cheapest honest one wins:
+`content` (`COUNT(*)` + `SUM(hash(row))` in SQL — DuckDB's hash is process-stable, unlike
+Python's salted builtin, and summing makes it order-independent, which is right because
+every tile comes from a GROUP BY); `metadata` (file list + size/mtime, or query text +
+row count + optional version column) for inputs above `FINGERPRINT_CONTENT_MAX_ROWS`;
+`explicit` (`add_data(fingerprint='v3')`). The tier is recorded in the string's prefix and
+lands in the manifest. `Map.refresh(name)` re-evaluates the fingerprint and rebuilds only
+on a change — the DB-update check — and `add_data(refresh='auto'|'always'|'never')` does
+the same at build time.
+
+## Architecture: the build cache
+
+Every parquet-backed source shares one cache (`ParquetSource`, `manifest.json` in
+`_src_dir`). A previous build is reused only when BOTH still match:
+
+- `_data_fingerprint(data_input)` - a hash of the INPUT DATA, delegated to the input
+  object (see **Architecture: inputs** above: a frame hashes its rows, a file its
+  size/mtime, a query its text + row count). Anything weaker silently serves tiles built
+  from different rows. Row hashes are SUMMED, so input order is ignored - it cannot change
+  the output, since every tile comes from a GROUP BY and the parquet is written ORDER BY
+  location.
+- `_build_signature()` - everything else that changes the build: the policy's RESOLVED
+  attributes (so tuning mapso.config's calibration constants invalidates correctly), the
+  dimension options, parse_dates, partitions, source class, persist_full_res.
+
+Use `hashlib` (or DuckDB's `hash()`), never Python's builtin `hash()`, anywhere in a
+fingerprint: Python randomises string hashing per process, so a builtin hash differs every
+run and the cache never hits - which is exactly the case a notebook restart exercises.
+
+The cache is live only where tiles PERSIST (`persist_parquet_files` or `parquet_dir`);
+the default throwaway `mkdtemp` is a new directory per run, so `_cache_is_usable()` is
+False and every call builds. `rebuild=True` forces a build. On a hit the cascade, the
+export and the in-memory tables are all skipped, so the manifest must carry everything
+downstream needs (zoom levels, zoom plan, column classification, partition types) and
+`scan_columns` reads parquet via `_scan_sources` instead of the in-memory tables.
+
+Subclass hooks: override `_data_fingerprint` when there is no input object at all
+(`OvertureSource` returns release + theme/type + bbox + part-file digest, a true content
+hash because a release is immutable), and `_is_local_cache_file` when a `_parquet_files`
+entry is not a file on disk.
+
+## Architecture: the Overture source
+
+`add_overture(name, theme=..., bbox=...)` (mixins/data.py) builds an `OvertureSource`
+(a `GeoParquetSource` subclass) that reads Overture Maps' public GeoParquet without
+copying it. It splits by resolution:
+
+- **Full resolution is never stored.** `_parquet_files['full']` holds the sentinel
+  `OVERTURE_REMOTE`; `_read_sql` expands it per viewport into
+  `read_parquet([<intersecting part files>])` wrapped in a flattening projection
+  (`bbox.xmin AS xmin`, `geometry AS geom`, `names."primary" AS name`, ...). Overture's
+  geometry is already a DuckDB `GEOMETRY`, which is why GeoParquetSource's existing
+  read/selection hooks work unchanged - the adapter is one SQL projection.
+- **Coarse zooms come from a local pyramid** built once over `bbox` by the ORDINARY
+  cascade (nothing about tile building is Overture-specific) and cached in
+  `temp/{name}/`, one directory per source name, reused via the shared build cache above
+  (`_data_fingerprint` = release + theme/type + bbox + part-file digest;
+  `_build_signature` adds the build-affecting OvertureStorage fields and the projection).
+  Render-time guard thresholds are deliberately excluded, so tuning them keeps the pyramid.
+  A different bbox pulls different rows, so it is different data and rebuilds.
+- The cutoff between them is just `max_zoom_simplified`, clamped to
+  `OvertureStorage.stream_cutoff_zoom` (default 12 - deeper levels approach full
+  resolution, which streaming already covers, so they mostly cost disk; `None` hands the
+  choice back to the policy). `full_res='local'` also spills full resolution to disk,
+  `tiles='none'` skips the pyramid entirely.
+
+**Freshness.** Caching is safe because the fingerprint names the release, and a release's
+contents are immutable: anything under
+`release/{id}/` is a fixed set of files. What must never be cached is the STAC ROOT
+catalogue, since it is the pointer to what "latest" means - `resolve_release` re-fetches it
+every run with `ttl=0` (8KB, ~0.03s). A new Overture release therefore changes
+`self.release`, which no longer matches the manifest, which rebuilds the pyramid. Full
+resolution is never cached at all (it streams). `_fetch` falls back to a stale cached copy
+when the network fails, so re-fetching every run does not make flaky connectivity fatal.
+
+**Which files a viewport needs** comes from Overture's STAC catalogue (`catalog.py`):
+`collection.json` carries one bbox per part file in the same order as its `item` links,
+and the S3 bucket listing maps each `part-{NNNNN}-` index to its object key in one
+request - so no per-item JSON is ever fetched. Two cached HTTP requests then answer every
+viewport offline. A London viewport reads 2 of 512 buildings files: ~7s instead of ~112s.
+
+**The streaming guard** (`_can_read_raw`): a viewport touching more than
+`max_stream_files` files, or wider than `max_stream_area` square degrees, does not stream.
+It falls back to the finest local tile (or renders nothing when `tiles='none'`), and sets
+`streaming_blocked` for a UI to surface. Zoom is deliberately NOT the test - the same zoom
+covers different ground on different sized widgets - and neither is the summed row count,
+which is a true upper bound but a poor predictor (a London buildings viewport bounds at
+9.9M rows and streams in 7s; a whole-world divisions viewport bounds at 1.1M and takes
+31s). The guard is applied in `plan_render` (before the selective-filter COUNT),
+`_budgeted_source` (before raw joins the candidates) and `build_relation` (the last line
+of defence, since a source with no tiles has no coarser fallback).
+
+**Theme specs** (`schema.py`) declare the flattening projection and the
+dimension/measure/passthrough split per `(theme, type)`. Declaring roles replaces
+`_classify_columns`' `COUNT(DISTINCT)` probes, which are impossible against 2.5 billion
+rows. Keep dimensions LOW cardinality: they are the tile group key, and a high-cardinality
+one fragments every spatial bin down to single features (using `categories.primary`, ~1,500
+values, made a London places extract 180MB and left the finest tile holding every row;
+`taxonomy.hierarchy[1]`, 13 values, fixed it).
+
+**Trade-off to know:** streaming full resolution costs the selective-filter fallback. A
+filter narrowing to one feature can't be rendered exactly from a viewport too wide to
+stream, because the guard blocks the full-res read that would find it.
+`OvertureStorage(full_res='local')` buys that back at the cost of disk.
+
 ## Architecture: how a source is built
 
-`add_data()` (mixins/data.py) picks a backend by `storage=`:
-- `"geoparquet"` (DEFAULT) → `GeoParquetSource`, a subclass of `ParquetSource` that only
-  overrides the geometry-encoding hooks: geometry stored as native WKB `GEOMETRY`
-  (standard GeoParquet, compact, GDAL/QGIS-interoperable).
-- `"parquet"` → base `ParquetSource`: geometry stored as GeoJSON text.
+`add_data()` (mixins/data.py) resolves the input (see **Architecture: inputs**), then
+builds one `ParquetSource`. `storage=` selects a `GeometryEncoding` (sources/parquet/
+storage.py), NOT a class — there is a single source class:
+- `"geoparquet"` (DEFAULT) → `WKB`: geometry stored as native WKB `GEOMETRY` (standard
+  GeoParquet, compact, GDAL/QGIS-interoperable).
+- `"parquet"` → `GEOJSON_TEXT`: geometry stored as GeoJSON text (legacy).
+- `"auto"`/omitted → the default. An unknown value RAISES (`resolve_encoding`); it used
+  to fall through to the default silently. `GeoParquetSource` survives only as an alias.
 
-`ParquetSource` (sources/parquet_source.py) is the single code path for all geometry
-types. Its `__init__` runs the whole build:
-1. `CREATE TABLE {name}` in the shared in-memory DuckDB: WKT `geom` → real geometry, plus
-   `centroid`/`area`/`geom_type`; date strings normalized (explicit `parse_dates` or auto
-   ISO detection); RTREE index on `geom`.
+`ParquetSource` lives in `sources/parquet/` — one module per responsibility: `layout.py`
+(`SourceLayout`, exactly what the manifest serialises), `cache.py` (the build cache),
+`build.py` (the pipeline below, as named timed steps), `classify.py`, `stats.py`,
+`storage.py` (read/write + geometry encoding), `render.py`. `parquet_source.py` is a
+re-export shim for the old import path. Its `__init__` runs the whole build:
+1. `CREATE TABLE {name}` in the shared in-memory DuckDB, as ONE projection over the input
+   relation: the resolved geometry expression → `geom`, plus `centroid`/`area`/
+   `geom_type` and date normalisation (explicit `parse_dates` or auto ISO detection) in
+   the same pass — no per-column `ALTER TABLE`, which used to have to precede the RTREE
+   index. Then the RTREE index on `geom`.
 2. `_scan_data`: backend stats scan (10k-row sample: median points/geom, extent, total
     vertices) → `SimplificationPolicy.plan()` (default `DensityPolicy`) picks pyramid
     min/max zoom; `_deepen_for_clustering` deepens max zoom when the backend's densest-bin
@@ -102,16 +256,32 @@ types. Its `__init__` runs the whole build:
 **Partitioned build** (`add_data(partitions=[...])`, for large inputs): the zoom plan and
 column classification are computed GLOBALLY on the full base table, then the table is
 dropped and each existing (col1=v1, col2=v2, ...) combination is built ONE AT A TIME —
-polars-filtered rows → same cascade (global plan) → written to its own hive directory
+a `WHERE` on the input relation (not a retained frame) → same cascade (global plan) →
+written to its own hive directory
 `{parquet_dir}/{name}/{col1}={v1}/{col2}={v2}/full.parquet, z{z}.parquet` → tables
 dropped → next partition. Peak build memory is the largest partition + its cascade, not
 the whole dataset. Partition columns are FORCED to be dimensions (cardinality ≤
 `dimension_max_cardinality` enforced), which is the invariant that keeps tile groups from
 colliding across partitions: the union of the partition files is exactly the
-unpartitioned build. Partition columns are hive metadata — NOT written into the files
-(`_write_parquet` excludes them); validation rejects nulls, high cardinality, and
-path-unsafe values (see `mapso/map/partitions.py`). A re-add wipes `{name}/` first, so
-stale `{col}={value}` dirs from a different partitioning can't leak into the globs.
+ unpartitioned build. Partition columns are hive metadata — NOT written into the files
+ (`_write_parquet` excludes them); validation rejects nulls, high cardinality, and
+ path-unsafe values (see `mapso/map/partitions.py`). A re-add wipes `{name}/` first, so
+ stale `{col}={value}` dirs from a different partitioning can't leak into the globs.
+
+**Remote tiles** (`add_data(parquet_url=...)`): the source's tiles can live on http(s)
+(DuckDB `httpfs` extension) or Azure Blob Storage (`az://`/`abfss://`, its `azure`
+extension; s3:// and gs:// also work) instead of local disk. The tiles must already exist
+at the URL (built by the same pipeline from the same df + options — the URL is the tile
+directory itself). The build stops after step 3: no cascade, no local export — zoom
+levels are derived from the finalised plan (the same set `build_zoom_tables` would
+produce) and `_parquet_files` point at the remote files, so every render/selection/filter
+read streams from the URL through the usual `_read_sql` choke point. The extensions
+install/load lazily on first remote use, so local-only maps stay offline. The initial
+render is the first real remote read, so a missing file / bad auth / mismatched tile set
+fails at `add_data` time. Partitioned remote tiles need az:// (or s3/gs) — a plain http
+server can't serve the partition glob (no directory listing). Remote *writes* are not
+wired up (the export/partition housekeeping assumes a local dir), though `COPY TO az://`
+is supported by the azure extension — a natural follow-up.
 
 The spatial-compute stages (the stats scan, densest-bin probe, and the cascade) run in a
 compute backend behind the `SimplificationBackend` interface
@@ -155,7 +325,9 @@ True = underlying raw data, False = current-zoom aggregation).
 
 ## Gotchas / constraints
 
-- **Parquet is always written to real files, never in-memory.** By default a throwaway
+- **Parquet is always written to real files, never in-memory** — except with
+  `parquet_url=`, where nothing is written at all (the source reads its tiles from the
+  remote location; see **Remote tiles** above). Otherwise: by default a throwaway
   `tempfile.mkdtemp(prefix="mapsrc_{name}_")` (never cleaned up — accumulates in the
   system temp dir); `add_data(persist_parquet_files=True)` instead writes to `temp/{name}/`
   (gitignored) so the tiles can be inspected. Contents: `full.parquet` + `z{zoom}.parquet`
@@ -175,29 +347,33 @@ True = underlying raw data, False = current-zoom aggregation).
   different slot. `add_layer`: one layer per name, auto-named
   `{source}_{layer_type}_layer`; to stack several same-type layers give each an explicit
   `layer_name`. MarimoMap also skips the maplibre widget push on a no-op re-add.
-- **No larger-than-memory input today.** `add_data()` requires a polars DataFrame in RAM.
-  Two mitigations for big inputs: (1) a guard with TWO limits, both raising (unless
-  `override_big_data_warning=True`) — `max_input_gb=2.0` guards the BUILD: if the
-  estimated input size (`df.estimated_size`) exceeds it, add_data raises instead of
-  building (which can exhaust RAM and crash the environment); with `partitions=` the
-  LARGEST partition is what's measured, and the error message suggests partition columns
-  from a light data scan (`mapso/map/partitions.py: suggest_partition_columns`).
-  `max_input_vertices=1_000_000` guards the BROWSER: line/polygon vertex count
-  (`helpers.py: estimate_non_point_vertices`, a WKT coordinate-pair count, sampled for
-  large columns) drives the size of the GeoJSON pushed on load (the whole dataset is
+- **The input no longer has to be a frame in RAM, but the BASE TABLE still is.** A file,
+  URL, query or relation is read straight into DuckDB (see **Architecture: inputs**), so
+  nothing is materialised in Python (an ibis table on a foreign backend is the exception —
+  it arrives as Arrow) — but step 1 of the build is still
+  `CREATE TABLE ... AS SELECT`, in an in-memory connection. So the ceiling moved, it did
+  not disappear. Two mitigations: (1) a guard with TWO limits (`inputs/guard.py`, all SQL
+  over the input relation), both raising unless `override_big_data_warning=True` —
+  `max_input_gb=2.0` guards the BUILD: an estimate from the Arrow footprint of a sample
+  scaled by `COUNT(*)`; with `partitions=` the LARGEST partition is what's measured (a
+  `GROUP BY` on the partition keys), and the error suggests partition columns from a light
+  scan (`mapso/map/partitions.py: suggest_partition_columns`).
+  `max_input_vertices=5_000_000` (`config.MAX_INPUT_VERTICES`) guards the BROWSER:
+  line/polygon vertices drive the size of the GeoJSON pushed on load (the whole dataset is
   rendered at coarsest zoom — the AIS 50k-row example is only 73 MB but 3.1M vertices →
-  48 MB of JSON → browser OOM). POINT rows don't count (point renders are bounded by
-  binning + the full-res row cap), and the whole input is measured even when partitioned
-  (partitioning shrinks build memory, not the rendered payload). (2) `partitions=` bounds the
-  build's peak memory to the largest partition + its cascade (the full base table still
-  exists briefly for the global scan/classification). The DuckDB connection
-  (`spatial_duckdb_connect`, helpers.py) is a plain in-memory `duckdb.connect()` with no
-  `memory_limit`/`temp_directory`. True LTM would mean accepting a file path / SQL /
-  external relation instead of a DataFrame, making the base table a scan/view, and
-  configuring DuckDB spill to disk. (The cascade itself is fine — each level is smaller
-  than the one below.) Spatial partitioning (e.g. geohash dirs for VIEWPORT pruning, as
-  opposed to column partitioning which prunes on FILTERS) is a designed-for-later
-  extension that composes with column partitions.
+  48 MB of JSON → browser OOM). Counted with `SUM(ST_NPoints)` on a reservoir sample and
+  scaled (it used to be a regex over WKT text in polars). POINT/MULTIPOINT rows don't
+  count (point renders are bounded by binning + the full-res row cap), and the whole input
+  is measured even when partitioned (partitioning shrinks build memory, not the rendered
+  payload). (2) `partitions=` bounds the build's peak memory to the largest partition + its
+  cascade (the full base table still exists briefly for the global scan/classification).
+  The DuckDB connection (`spatial_duckdb_connect`, helpers.py) is a plain in-memory
+  `duckdb.connect()` with no `memory_limit`/`temp_directory`. True LTM from here means
+  making the base table a view/scan rather than a table, and configuring DuckDB spill to
+  disk. (The cascade itself is fine — each level is smaller than the one below.) Spatial
+  partitioning (e.g. geohash dirs for VIEWPORT pruning, as opposed to column partitioning
+  which prunes on FILTERS) is a designed-for-later extension that composes with column
+  partitions.
 - The `zooms` schema and all build tables are shared on ONE DuckDB connection per Map;
   `_cleanup_existing_tables` and `spatial_duckdb_connect` drop leftovers on re-add.
 - `SUM(INT)` is HUGEINT in DuckDB and the column scan chokes on it — measure sums are

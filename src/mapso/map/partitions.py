@@ -1,7 +1,8 @@
 """
 Partitioning support for add_data: validation of user-provided partition columns, plus a
 lightweight scan that SUGGESTS good partition columns when the input is too big to build
-in one go.
+in one go. Both run as SQL over the input relation, so they work for any input kind (a
+frame, a file, a query) without materialising it.
 
 Partition columns split the build: the dataset is filtered down to one partition at a
 time, each partition runs through the simplification pipeline separately, and is written
@@ -26,9 +27,11 @@ Constraints (v1):
 - the total number of partitions (product of distinct values) is capped.
 """
 
-import polars as pl
+from __future__ import annotations
 
-from mapso.map.preprocess import _GEOM_COL_ALIASES, _LATLON_ALIASES
+import datetime as _dt
+
+from duckdb import DuckDBPyConnection
 
 # characters that would break the {col}={value} directory layout or the glob reads of it:
 # path separators, glob metacharacters, quote/SQL breakage, and '=' (hive splits key=value
@@ -39,41 +42,84 @@ UNSAFE_VALUE_CHARS = set('/\\*?"<>|=\'[]')
 DEFAULT_MAX_PARTITIONS = 4096
 
 
+def _q(col: str) -> str:
+    return '"' + col.replace('"', '""') + '"'
+
+
+def sql_literal(value) -> str:
+    """A Python value as a SQL literal (for the per-partition WHERE clause)."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, _dt.datetime):
+        return f"TIMESTAMP '{value.isoformat(sep=' ')}'"
+    if isinstance(value, _dt.date):
+        return f"DATE '{value.isoformat()}'"
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def partition_where(spec: dict) -> str:
+    """The WHERE clause selecting one partition's rows from the input relation."""
+    return "WHERE " + " AND ".join(f"{_q(c)} = {sql_literal(v)}" for c, v in spec.items())
+
+
+def _relation(data, con: DuckDBPyConnection | None):
+    """(con, from_sql) for `data`: a FROM fragment (with `con`), or a frame / other input
+    resolved on a private spatial connection - the convenience path tests and the guard's
+    error path use."""
+    if isinstance(data, str) and con is not None:
+        return con, data
+    from mapso.map.helpers import spatial_duckdb_connect
+    from mapso.map.inputs import resolve
+    con = con or spatial_duckdb_connect()
+    return con, resolve(data, con).from_sql(con)
+
+
 def validate_partitions(
-    df: pl.DataFrame,
+    data,
     partitions: list[str],
     max_cardinality: int,
     reserved: set[str],
     max_partitions: int = DEFAULT_MAX_PARTITIONS,
+    con: DuckDBPyConnection | None = None,
 ) -> list[dict]:
     """
     Validate the partition columns and return the EXISTING (col -> value) combinations,
     sorted - one per partition directory that will be written. Raises ValueError with an
     actionable message on the first violation.
+
+    `data` is a FROM fragment on `con`, or any add_data input.
     """
+    con, from_sql = _relation(data, con)
+    columns = [r[0] for r in con.sql(f"DESCRIBE SELECT * FROM {from_sql}").fetchall()]
+
     if len(set(partitions)) != len(partitions):
         raise ValueError(f"duplicate partition columns: {partitions}")
     for c in partitions:
-        if c not in df.columns:
-            raise ValueError(f"partition column {c!r} is not a column of the input dataframe")
+        if c not in columns:
+            raise ValueError(f"partition column {c!r} is not a column of the input")
         if c in reserved:
             raise ValueError(
                 f"partition column {c!r} is a reserved/derived column and can't be partitioned on"
             )
-        n_null = df[c].null_count()
+        n_null, n = con.sql(
+            f"SELECT COUNT(*) FILTER (WHERE {_q(c)} IS NULL), COUNT(DISTINCT {_q(c)}) FROM {from_sql}"
+        ).fetchone()
         if n_null:
             raise ValueError(
                 f"partition column {c!r} contains {n_null:,} null value(s); partition columns "
                 f"must be non-null - null-fill the column before partitioning on it"
             )
-        n = df[c].n_unique()
         if n > max_cardinality:
             raise ValueError(
                 f"partition column {c!r} has {n:,} distinct values; at most {max_cardinality} "
                 f"are allowed (partition columns become filter dimensions, so they must be "
                 f"low-cardinality)"
             )
-        for v in df[c].unique().to_list():
+        for (v,) in con.sql(f"SELECT DISTINCT {_q(c)} FROM {from_sql}").fetchall():
             s = str(v)
             bad = sorted({ch for ch in s if ch in UNSAFE_VALUE_CHARS})
             if not s or bad:
@@ -83,10 +129,11 @@ def validate_partitions(
                     + (f" (offending characters: {''.join(bad)})" if bad else " (empty value)")
                 )
 
-    rows = df.select(partitions).unique().sort(partitions).iter_rows(named=True)
-    specs = [dict(row) for row in rows]
+    keys = ", ".join(_q(c) for c in partitions)
+    rows = con.sql(f"SELECT DISTINCT {keys} FROM {from_sql} ORDER BY {keys}").fetchall()
+    specs = [dict(zip(partitions, row, strict=True)) for row in rows]
     if not specs:
-        raise ValueError("the input dataframe is empty - nothing to partition")
+        raise ValueError("the input is empty - nothing to partition")
     if len(specs) > max_partitions:
         raise ValueError(
             f"partitioning on {partitions} yields {len(specs):,} partitions; at most "
@@ -95,51 +142,58 @@ def validate_partitions(
     return specs
 
 
-def _geometry_columns(df: pl.DataFrame) -> set[str]:
-    """The columns preprocess_df would consume as the geometry (geom aliases, lat/lon pairs)."""
-    lower_to_actual = {c.lower(): c for c in df.columns}
-    excluded = {lower_to_actual[a] for a in _GEOM_COL_ALIASES if a in lower_to_actual}
-    for pair in _LATLON_ALIASES:
-        excluded.update(lower_to_actual[a] for a in pair if a in lower_to_actual)
-    return excluded
-
-
 def suggest_partition_columns(
-    df: pl.DataFrame,
+    data,
     max_cardinality: int = 50,
     sample_size: int = 250_000,
     max_suggestions: int = 3,
+    con: DuckDBPyConnection | None = None,
+    exclude: frozenset[str] | set[str] = frozenset(),
 ) -> list[str]:
     """
-    A cheap two-stage scan for good partition columns: a seeded sample screens
-    cardinality, then only the promising few columns are measured exactly (distinct
-    count + largest-value share). Returns up to `max_suggestions` balanced,
-    low-cardinality, null-free columns, best first. Geometry-ish columns are skipped.
+    A cheap two-stage scan for good partition columns: a sample screens cardinality, then
+    only the promising few columns are measured exactly (distinct count + largest-value
+    share). Returns up to `max_suggestions` balanced, low-cardinality, null-free columns,
+    best first. `exclude` names the geometry columns (never partition keys).
+
+    `data` is a FROM fragment on `con`, or any add_data input.
     """
-    if df.height == 0:
+    con, from_sql = _relation(data, con)
+    total = con.sql(f"SELECT COUNT(*) FROM {from_sql}").fetchone()[0]
+    if total == 0:
         return []
-    candidates = [c for c in df.columns if c not in _geometry_columns(df)]
+    schema = con.sql(f"DESCRIBE SELECT * FROM {from_sql}").fetchall()
+    candidates = [r[0] for r in schema if r[0] not in exclude
+                  and not r[1].upper().startswith(("GEOMETRY", "BLOB", "STRUCT", "LIST", "MAP"))]
+    if not candidates:
+        return []
 
-    sample = df.sample(min(sample_size, df.height), seed=42) if df.height > sample_size else df
-    prelim = []
-    for c in candidates:
-        try:
-            n_sample = sample[c].n_unique()
-        except Exception:
-            continue
-        # loose screen: the sample can only UNDERcount distinct values, so a column this
-        # unique in the sample is certainly too unique overall
-        if 2 <= n_sample <= 3 * max_cardinality:
-            prelim.append(c)
+    # stage 1: approximate distinct counts over a sample, all columns in one scan
+    sample = (f"USING SAMPLE reservoir({sample_size} ROWS) REPEATABLE (42)"
+              if total > sample_size else "")
+    approx = con.sql(
+        "SELECT " + ", ".join(f"COUNT(DISTINCT {_q(c)})" for c in candidates)
+        + f" FROM {from_sql} {sample}"
+    ).fetchone()
+    # loose screen: the sample can only UNDERcount distinct values, so a column this
+    # unique in the sample is certainly too unique overall
+    prelim = [c for c, n in zip(candidates, approx, strict=True)
+              if 2 <= n <= 3 * max_cardinality]
+    if not prelim:
+        return []
 
+    # stage 2: exact distinct count, null count and largest-value share
     scored = []
     for c in prelim:
-        if df[c].null_count():
+        n_null, n = con.sql(
+            f"SELECT COUNT(*) FILTER (WHERE {_q(c)} IS NULL), COUNT(DISTINCT {_q(c)}) FROM {from_sql}"
+        ).fetchone()
+        if n_null or not (2 <= n <= max_cardinality):
             continue
-        n = df[c].n_unique()
-        if not (2 <= n <= max_cardinality):
-            continue
-        max_share = df[c].value_counts(sort=True)["count"][0] / df.height
+        top = con.sql(
+            f"SELECT COUNT(*) AS n FROM {from_sql} GROUP BY {_q(c)} ORDER BY n DESC LIMIT 1"
+        ).fetchone()[0]
+        max_share = top / total
         if max_share > 0.8:
             continue  # one value dominates: partitioning barely splits the work
         scored.append((1.0 - max_share, -n, c))

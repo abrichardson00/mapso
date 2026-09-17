@@ -1,8 +1,8 @@
 import polars as pl
 import pytest
 
-from testutil import AGG_POLICY, SEA_POLY, SEA_WKT
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from testutil import AGG_POLICY, SEA_POLY, SEA_WKT
 
 
 def _click(m, lng, lat):
@@ -123,12 +123,12 @@ def test_getters_without_source_name_return_dicts(countries_df):
 
 
 def test_polygon_selection_resolution_and_stability():
-    from mapso.map import Map
     from mapso import synthetic
+    from mapso.map import Map
 
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map()
-    m.add_data("pts", df, selected_by=["polygon"], storage="cube", simplification=AGG_POLICY)
+    m.add_data("pts", df, selected_by=["polygon"], storage="geoparquet", simplification=AGG_POLICY)
     m.add_layer("pts", "circle")
     m.show()
     src = m.sources["pts"]
@@ -153,12 +153,12 @@ def test_polygon_selection_resolution_and_stability():
 
 
 def test_bounds_selection_full_resolution_flag():
-    from mapso.map import Map
     from mapso import synthetic
+    from mapso.map import Map
 
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map()
-    m.add_data("pts", df, selected_by=["bounds"], storage="cube", simplification=AGG_POLICY)
+    m.add_data("pts", df, selected_by=["bounds"], storage="geoparquet", simplification=AGG_POLICY)
     m.add_layer("pts", "circle")
     m.show()
     src = m.sources["pts"]
@@ -279,8 +279,8 @@ def test_click_selection_empty_is_zero_rows_with_schema(countries_df):
 
 
 def test_click_selection_within_meters_override():
-    from mapso.map import Map
     from mapso import synthetic
+    from mapso.map import Map
 
     df = synthetic.grid_points(nx=15, ny=15)  # spacing ~14.3 lon / ~5.7 lat degrees
     m = Map()
@@ -304,11 +304,12 @@ def test_click_selection_within_meters_override():
 
 
 def test_click_selection_full_resolution_flag():
-    import numpy as np
     import re
 
-    from mapso.map import Map
+    import numpy as np
+
     from mapso import synthetic
+    from mapso.map import Map
 
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map()

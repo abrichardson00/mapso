@@ -10,9 +10,9 @@ invariants to the sources that actually promise them.
 import json
 
 from mapso import synthetic
+from mapso.config import TARGET_SIMPLIFY_PX, TILE_PX, WORLD_LON_DEGREES
 from mapso.map import Map
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL_WKT
-from mapso.config import TILE_PX, TARGET_SIMPLIFY_PX, WORLD_LON_DEGREES
 from mapso.simplification import DensityPolicy, SimplificationPolicy, ZoomPlan
 
 # Aggregation tests pin the bin size so they exercise real aggregation regardless of the
@@ -26,7 +26,7 @@ class FixedPlanPolicy(SimplificationPolicy):
     tests get a known tile set regardless of the synthetic data's density."""
 
     def __init__(self, min_zoom: int = 0, max_zoom: int = 8, target_bin_px: float = 24,
-                 target_bin_px_nonpoint: float = None, max_features_per_bin: int = None):
+                 target_bin_px_nonpoint: float | None = None, max_features_per_bin: int | None = None):
         self.min_zoom, self.max_zoom, self.bin_px = min_zoom, max_zoom, target_bin_px
         self.bin_px_nonpoint = (target_bin_px if target_bin_px_nonpoint is None
                                 else target_bin_px_nonpoint)
