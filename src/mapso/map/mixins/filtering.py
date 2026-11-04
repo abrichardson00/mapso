@@ -115,7 +115,8 @@ class FilteringMixin:
         they shouldn't invalidate data caches.
         """
         return tuple(sorted(
-            (f.signature() for f in self.filters[source_name].values() if not f.client_side),
+            (f.signature() for f in self.filters[source_name].values()
+             if not f.client_side and not f.is_noop()),
             key=lambda sig: sig[0],
         ))
 
@@ -181,7 +182,7 @@ class FilteringMixin:
         source = self.sources[source_name]
         sql_filter_string = ""
         for filter in self.filters[source_name].values():
-            if filter.client_side and not include_client_side:
+            if (filter.client_side and not include_client_side) or filter.is_noop():
                 continue
             sql_filter_string += f"AND {source.render_filter_condition(filter, zoom)}\n"
         return sql_filter_string
@@ -197,7 +198,7 @@ class FilteringMixin:
         source = self.sources[source_name]
         weights = []
         for filter in self.filters[source_name].values():
-            if filter.client_side and not include_client_side:
+            if (filter.client_side and not include_client_side) or filter.is_noop():
                 continue
             w = source.render_time_weight(filter, zoom)
             if w != "1.0":

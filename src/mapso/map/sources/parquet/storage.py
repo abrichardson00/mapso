@@ -16,8 +16,21 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from mapso import config
 from mapso.config import ZOOM_SIMPLIFICATION_STEP
 from mapso.map.remote import join_url
+
+# ---- geometry -> GeoJSON text for the browser -----------------------------------------
+
+def geojson_sql(geom_expr: str) -> str:
+    """SQL turning a GEOMETRY into the GeoJSON text the browser receives, with coordinates
+    trimmed to config.GEOJSON_DECIMALS (ST_AsGeoJSON has no precision argument, so the
+    surplus digits are cut from the text; truncation moves a point by < 10^-decimals deg)."""
+    text = f"ST_AsGeoJSON({geom_expr})"
+    if config.GEOJSON_DECIMALS is None:
+        return text
+    return rf"regexp_replace({text}, '(\.[0-9]{{{config.GEOJSON_DECIMALS}}})[0-9]+', '\1', 'g')"
+
 
 # ---- geometry encodings -------------------------------------------------------------
 
@@ -44,7 +57,7 @@ class GeometryEncoding:
 WKB = GeometryEncoding(
     name="geoparquet",
     stored_geom_expr="geom",
-    read_projection="* EXCLUDE (geom, xmin, xmax, ymin, ymax), ST_AsGeoJSON(geom) AS geometry",
+    read_projection=f"* EXCLUDE (geom, xmin, xmax, ymin, ymax), {geojson_sql('geom')} AS geometry",
     geom_read_expr="geom",
     selection_projection=("* EXCLUDE (xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
                           "ST_Point(centroid_lng, centroid_lat) AS centroid"),

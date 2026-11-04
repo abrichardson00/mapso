@@ -16,7 +16,7 @@ from maplibre.sources import GeoJSONSource
 
 from mapso.logs import LOGGER
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
-from mapso.map.sources.parquet.storage import Bbox
+from mapso.map.sources.parquet.storage import Bbox, geojson_sql
 
 
 def _json_safe(value):
@@ -197,11 +197,21 @@ class RenderMixin:
                 SELECT
                     geom_family,
                     {", ".join(parts)},
+                    -- lines are COLLECTED into one MULTILINESTRING, not unioned: a union
+                    -- nodes them (splits every line at every crossing), which on dense
+                    -- tracks multiplied the vertices pushed to the browser (AIS: 812k in
+                    -- the tile -> 2.9M after the union, 141 MB of GeoJSON). Drawn, the two
+                    -- look the same. Polygons keep the union (overlaps dissolve instead of
+                    -- double-shading). FILTERs keep each aggregate to its own family.
                     CASE geom_family
                         WHEN 'POINT' THEN ST_Point(
                             SUM(centroid_lng * {nw}) / NULLIF(SUM({nw}), 0),
                             SUM(centroid_lat * {nw}) / NULLIF(SUM({nw}), 0))
+                        WHEN 'LINE' THEN ST_Collect(flatten(
+                            list([d.geom for d in ST_Dump({self._encoding.geom_read_expr})])
+                            FILTER (WHERE geom_family = 'LINE')))
                         ELSE ST_Union_Agg({self._encoding.geom_read_expr})
+                            FILTER (WHERE geom_family NOT IN ('POINT', 'LINE'))
                     END AS geom
                 FROM {self._read_sql(path, bbox)}
                 WHERE {bbox} {filter_sql_string}
@@ -209,7 +219,7 @@ class RenderMixin:
             )
             SELECT
                 * EXCLUDE geom,
-                ST_AsGeoJSON(geom) AS geometry,
+                {geojson_sql('geom')} AS geometry,
                 CASE WHEN geom_family = 'POINT' THEN 0.0 ELSE ST_Area_Spheroid(geom) END AS area,
                 CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type,
                 ST_X(ST_Centroid(geom)) AS centroid_lng,

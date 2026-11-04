@@ -52,9 +52,20 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         height: int = 500,
         render_buffer_fraction: float = 0.2,
         zoom_hysteresis: float = 1.0,
+        bounds: tuple[float, float, float, float] | None = None,
+        memory_limit: str | float | None = None,
     ):
+        """
+        :param memory_limit: how much memory DuckDB may use before it spills to disk - a
+            fraction of the memory available when the map is created (default
+            config.DUCKDB_MEMORY_LIMIT, 0.4) or a size such as "24GB". Raise it on a big
+            machine; Python, input dataframes and GEOS (ST_Union_Agg) use memory on top.
+        """
 
         self.globe = globe
+        # initial viewport as (min_lon, min_lat, max_lon, max_lat); None keeps maplibre's
+        # default world view. Applied as MapOptions.bounds when the widget shell is created.
+        self.bounds = tuple(bounds) if bounds is not None else None
         # a basemap style string (a value of maplibre's Carto/OpenFreeMap enums); the legacy
         # "dark"/"light" values are accepted as aliases for the matching no-labels style.
         self.theme = normalize_theme(theme)
@@ -116,7 +127,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         self.bound_updated_needed = False  # <- use these 2 if a filter updates, then need to re-update selections
         self.polygon_selection_update_needed = False
 
-        self.duckdb_con: DuckDBPyConnection = spatial_duckdb_connect()
+        self.duckdb_con: DuckDBPyConnection = spatial_duckdb_connect(memory_limit)
         self.widget = None
 
         # run after each interaction; lets non-reactive frontends (e.g. Jupyter) refresh

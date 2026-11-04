@@ -1,20 +1,10 @@
 import time
-from contextlib import contextmanager
 from typing import Literal
 
 import marimo as mo
 
 from mapso.logs import LOGGER
 from mapso.map import Map
-from mapso.map.sources import ParquetSource
-
-
-def _n_features(geojson_source) -> int:
-    """Feature count of a maplibre GeoJSONSource's data dict (-1 if not a dict)."""
-    data = getattr(geojson_source, "data", None)
-    if isinstance(data, dict):
-        return len(data.get("features", []))
-    return -1
 
 
 class MarimoMap(Map, mo.ui.anywidget):
@@ -35,9 +25,10 @@ class MarimoMap(Map, mo.ui.anywidget):
     references ``m`` and so re-runs automatically on map interaction - no ``show()`` handle
     and no bare ``widget`` line. (Filters are a separate reactive signal; see filter_options.)
 
-    Sources/layers are added to the underlying widget as add_data/add_layer are called;
-    each add routes into the widget's synced ``calls`` trait (see _buffered_calls) so it is
-    replayed when the frontend mounts - the same mechanism the old show() path relied on.
+    Sources/layers are added to the underlying widget as add_data/add_layer are called.
+    The widget (mapso.widget.MapWidget) keeps them as Python-side state that every view
+    fetches when it mounts, so the order of add/display doesn't matter, and the map also
+    works where it is displayed late or more than once (e.g. marimo-studio views).
     """
 
     def __init__(self, globe: bool = True,
@@ -50,7 +41,9 @@ class MarimoMap(Map, mo.ui.anywidget):
                      "liberty", "bright",
                  ] | None = None,
                  height: int = 500, render_buffer_fraction: float = 0.2,
-                 zoom_hysteresis: float = 1.0):
+                 zoom_hysteresis: float = 1.0,
+                 bounds: tuple[float, float, float, float] | None = None,
+                 memory_limit: str | float | None = None):
         if theme is None:
             # follow the notebook theme; app_meta() can be absent outside a running
             # marimo app, so fall back to dark rather than failing.
@@ -61,39 +54,11 @@ class MarimoMap(Map, mo.ui.anywidget):
 
         Map.__init__(self, globe=globe, theme=theme, height=height,
                      render_buffer_fraction=render_buffer_fraction,
-                     zoom_hysteresis=zoom_hysteresis)
+                     zoom_hysteresis=zoom_hysteresis, bounds=bounds,
+                     memory_limit=memory_limit)
         self._create_maplibre_shell()           # empty widget: projection, controls, draw
         mo.ui.anywidget.__init__(self, self.m)  # wrap it as the marimo element (sets self.widget = self.m)
         self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
-
-    @contextmanager
-    def _buffered_calls(self):
-        """
-        Route add_source/add_layer into the widget's synced ``calls`` trait rather than a
-        one-shot self.send(). Wrapping the widget flips ``_rendered`` to True, which would
-        otherwise send calls to a not-yet-mounted frontend (lost); with it False, add_call
-        appends to ``calls``, which the frontend replays on mount.
-        """
-        prev = self.m._rendered
-        self.m._rendered = False
-        try:
-            yield
-        finally:
-            self.m._rendered = prev
-
-    def add_data(self, name, df, *args, **kwargs):
-        super().add_data(name, df, *args, **kwargs)
-        source = self.sources[name]
-        if isinstance(source, ParquetSource):
-            with self._buffered_calls():
-                t = time.perf_counter()
-                self.m.add_source(source.name, source.maplibre_source)
-                LOGGER.info("map: add_source %s %.3fs (%d features)", source.name,
-                            time.perf_counter() - t, _n_features(source.maplibre_source))
-                t = time.perf_counter()
-                self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
-                LOGGER.info("map: add_source %s (centroid) %.3fs", source.centroid_name,
-                            time.perf_counter() - t)
 
     def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
                   maplibre_filter=None, tooltip=True):
@@ -105,18 +70,14 @@ class MarimoMap(Map, mo.ui.anywidget):
                                   properties=properties, maplibre_filter=maplibre_filter,
                                   tooltip=tooltip)
         if not existed:
-            with self._buffered_calls():
-                t = time.perf_counter()
-                self.m.add_layer(layer.to_maplibre())
-                self._apply_layer_tooltip(layer)
-                LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
+            t = time.perf_counter()
+            self.m.add_layer(layer.to_maplibre())
+            self._apply_layer_tooltip(layer)
+            LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
         return layer
 
     def _mime_(self):
-        # match the proven show() flow: mark rendered at display time (py-maplibre doesn't
-        # reliably set it itself). Sources/layers are already in the synced `calls` trait.
         t = time.perf_counter()
-        self.m._rendered = True
         result = super()._mime_()  # -> mo.ui.anywidget._mime_ (Map has no _mime_)
         LOGGER.info("map: display (_mime_) %.3fs (widget state serialization)",
                     time.perf_counter() - t)

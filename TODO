@@ -54,8 +54,9 @@ DEVIATIONS / FOLLOW-UPS FROM THAT WORK -----------------------------------------
 - config.py still has TARGET_BIN_PX_NONPOINT = 2  # 5 and MAX_FEATURES_PER_BIN = 5  # 2,
   i.e. tuning in progress with the old values parked in comments. Decide and clean up.
 - examples/13_temp_test.py is an untracked scratch notebook.
-- The examples still all use pl.read_csv; the plan wanted
-  m.add_data("ports", "test_data/ports.csv") to replace them (9 files).
+- DONE 2026-11-03: the examples hand add_data the file path (or a LIMIT / UNION ALL
+  query over read_csv) instead of a polars frame, so DuckDB reads straight from disk.
+  (08 still builds a 55k-row frame of the whole catalogue for its dashboard comparisons.)
 - Nothing writes tiles to a remote URL yet: add_data(parquet_url=) reads only, though
   COPY TO az:// is supported by the azure extension.
 
@@ -76,6 +77,37 @@ Future roadmap:
 - guard works. Could be cool to have a 'compulsory filter' as an alternative option to 'override' here. Thinking if we have a huge dataset hosted on blob storage, partitioned by day - then could show a few days at time, while asserting that one couldn't show years worth of data.
 - Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark+Sedona option would be good.
 - Add support for creation of h3 geoms for any chosen resolution (map input geom to this)???
+- WASM export (run mapso fully in the browser: marimo WASM notebooks / marimo-studio
+  `--runtime wasm` exports). BLOCKED on DuckDB, re-check with:
+      scripts/check_wasm_extensions.sh
+  State as of 2026-11-03 (tested in headless Chromium on Pyodide 314.0.7):
+  * Pyodide now ships everything else mapso needs: duckdb 1.5.1, polars 1.33.1, shapely,
+    geopandas, pyarrow, pandas, numpy, matplotlib, pydantic. The map widget (mapso.widget)
+    is a self-contained anywidget bundle, which runs in marimo WASM.
+  * SPATIAL (hard blocker - every ST_* function, the RTREE index, the cascade): Pyodide's
+    DuckDB only has core_functions/icu/json/parquet statically linked. The core GEOMETRY
+    type works, ST_* does not. Its extension platform is `wasm_eh_pyodide` and DuckDB
+    publishes no extensions for it (404, for 1.5.1 and 2.0.0). DuckDB DOES publish
+    `wasm_eh` builds (for DuckDB-Wasm, the JS package), but they don't link into Pyodide's
+    DuckDB: fetched into Pyodide's FS and LOADed with allow_unsigned_extensions +
+    allow_extensions_metadata_mismatch, it passes DuckDB's checks and then fails
+    `LinkError: ... Import #1600 "env" "__multi3": imported function does not match the
+    expected type` (different emscripten toolchain ABI). (On the main thread it fails
+    earlier - wasm >8MB can't compile synchronously - but marimo runs Pyodide in a worker.)
+  * HTTPFS (soft blocker - remote range reads for parquet_url= and Overture streaming):
+    same story, no `wasm_eh_pyodide` build. NOT a browser/CORS problem for public data:
+    Overture's S3 copy and CARTO tiles answer Range requests with
+    Access-Control-Allow-Origin: * (Overture's Azure copy sends no CORS header; our own
+    Azure tiles would need CORS enabled on the storage account). Untested workaround:
+    con.register_filesystem(<fsspec filesystem doing synchronous range reads through the
+    browser, allowed in a worker>) instead of httpfs.
+  * When unblocked: INSTALL/LOAD spatial in a marimo WASM notebook, then run an example
+    end to end. Remaining limits even then: single thread + a few GB of memory, and the
+    pyramid is rebuilt in every reader's browser on load (fine for ~50k rows, not big data),
+    ~23MB for spatial alone. Alternatives that don't wait on DuckDB: compile spatial for
+    Pyodide ourselves (pyodide-build; it bundles GEOS/PROJ/GDAL - a real pipeline to own),
+    or export a pre-built pyramid as static files read by DuckDB-Wasm (JS) / PMTiles with
+    marimo-studio's zero-python runtime.
 
 
 

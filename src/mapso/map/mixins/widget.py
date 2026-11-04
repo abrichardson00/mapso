@@ -3,23 +3,9 @@ shared instance state set up in Map.__init__."""
 
 import time
 
-from maplibre import MapOptions
-from maplibre.controls import FullscreenControl
-from maplibre.ipywidget import MapWidget as MaplibreMap
-
 from mapso.logs import LOGGER
 from mapso.map.helpers import basemap_style_url
-from mapso.map.sources import ParquetSource
-
-MaplibreMap._use_message_queue = False  # VERY IMPORTANT BUGFIX
-
-
-def _n_features(geojson_source) -> int:
-    """Feature count of a maplibre GeoJSONSource's data dict (-1 if not a dict)."""
-    data = getattr(geojson_source, "data", None)
-    if isinstance(data, dict):
-        return len(data.get("features", []))
-    return -1
+from mapso.widget import MapWidget
 
 
 class WidgetMixin:
@@ -37,51 +23,34 @@ class WidgetMixin:
     def _create_maplibre_shell(self):
         """Create an empty Maplibre widget (projection, controls, draw) with no data yet."""
         t = time.perf_counter()
-        self.m: MaplibreMap = MaplibreMap(
-            MapOptions(style=basemap_style_url(self.theme)),
-            max_zoom=(
-                15 if self.globe else None
-            ),  # ^^^ maplibre layers seem sometimes buggy on globe view > 15  TODO: investigate this properly
-            height=self.height,
-        )
-
-        # NOTE: Potential bug in py-maplibre, messages like set-projection sometimes dont get set
-        # when we create the map object, unless we set this to False. With the queue off,
-        # add_call appends to the synced `calls` trait, so sources added before the frontend
-        # mounts still arrive (this is what makes shell-then-populate work).
-        self.m._use_message_queue = False
+        options = {"style": basemap_style_url(self.theme)}
+        if getattr(self, "bounds", None) is not None:
+            options["bounds"] = list(self.bounds)
+            options["fitBoundsOptions"] = {"padding": 24}
+        # TODO: maplibre layers seem sometimes buggy on globe view > 15 - investigate. (A
+        # maxZoom of 15 on globe was intended here, but py-maplibre was handed `max_zoom`,
+        # which MapLibre ignores, so it never applied; not enabling it silently now.)
+        # the widget keeps the map's state on the Python side and every view asks for it
+        # once mounted (mapso/widget), so sources/layers can be added at any time - before
+        # or after the map is displayed, and however many times it is displayed.
+        self.m: MapWidget = MapWidget(options, height=self.height)
 
         self.m.set_projection(type="vertical-perspective" if self.globe else "mercator")
-        self.m.add_control(FullscreenControl())
+        self.m.add_control("FullscreenControl")
         self.m.add_mapbox_draw()
         LOGGER.info("map: widget shell created %.3fs", time.perf_counter() - t)
 
     def _populate_maplibre_map(self):
         """Add the configured sources/layers to the (already created) Maplibre widget."""
-        for source_name, source in self.sources.items():
-            # DuckDB-backed sources (incl. ParquetSource) register their own source;
-            # dynamic sources are wired through their layers instead.
-            if isinstance(source, ParquetSource):
-                t = time.perf_counter()
-                self.m.add_source(source.name, source.maplibre_source)
-                LOGGER.info(
-                    "map: add_source %s %.3fs (%d features)",
-                    source.name,
-                    time.perf_counter() - t,
-                    _n_features(source.maplibre_source),
-                )
-                t = time.perf_counter()
-                self.m.add_source(source.centroid_name, source.maplibre_centroid_source)
-                LOGGER.info("map: add_source %s (centroid) %.3fs", source.centroid_name, time.perf_counter() - t)
+        for source_name in self.sources:
+            # each layer carries its own copy of its source's data (an inline GeoJSON source,
+            # updated by id via set_data(layer_name)), so the source itself is not added:
+            # a separate named copy would never be read or updated, only shipped.
             for layer in self.layers[source_name].values():
                 t = time.perf_counter()
                 self.m.add_layer(layer.to_maplibre())
                 self._apply_layer_tooltip(layer)
                 LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
-
-        # NOTE: Potential bug in py-maplibre, never gets set to True even after rendering
-        # So explicitly set to True here for now, seems to solve problems...
-        self.m._rendered = True
 
     def _update_layer_property(self, source_name, layer_name, property, value=None, by=None):
         """
@@ -118,7 +87,7 @@ class WidgetMixin:
                 layer.properties[property]["to_maplibre_property"](value, by),
             )
 
-    def show(self) -> MaplibreMap:
+    def show(self) -> MapWidget:
         """
         Build the maplibre widget, wire up interactivity, and return it. The result is
         a plain anywidget, so it displays directly in Jupyter/VS Code/Colab.

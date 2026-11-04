@@ -1,12 +1,12 @@
 import marimo
 
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
     import marimo as mo
-    import polars as pl
     from pathlib import Path
 
     from mapso.ui.marimo import MarimoMap
@@ -21,34 +21,37 @@ def _():
     DATA = data_dir()
 
     def load(name, n=None):
-        return pl.read_csv(DATA / name, n_rows=n)
+        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
+        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
+        # query reads only the first n rows.
+        if n is None:
+            return DATA / name
+        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
+        # raises it itself when handed a path, but this query is read as written)
+        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
 
-    return MarimoMap, NoSimplification, load, mo, pl
+    return MarimoMap, NoSimplification, load, mo
 
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        # Multiple layers on one map
+    mo.md("""
+    # Multiple layers on one map
 
-        Two ways to combine geometry types on a single map.
-        """
-    )
+    Two ways to combine geometry types on a single map.
+    """)
     return
 
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        ## 1. Separate sources, one layer each
+    mo.md("""
+    ## 1. Separate sources, one layer each
 
-        Fields (fill) + pipelines (line) + ports (circle) on the same map. Each source is a
-        single geometry type, so each simplifies independently (the default policy). This is
-        the way to combine large mixed data - keep each geometry type its own source.
-        """
-    )
+    Fields (fill) + pipelines (line) + ports (circle) on the same map. Each source is a
+    single geometry type, so each simplifies independently (the default policy). This is
+    the way to combine large mixed data - keep each geometry type its own source.
+    """)
     return
 
 
@@ -94,33 +97,31 @@ def _(m):
 
 @app.cell
 def _(mo):
-    mo.md(
-        """
-        ## 2. One mixed-geometry source, `add_geometry_layer`
+    mo.md("""
+    ## 2. One mixed-geometry source, `add_geometry_layer`
 
-        When a single source holds several geometry types, `add_geometry_layer` renders each
-        correctly in one call: polygons → fill, lines → line, points → circles. The line
-        sublayer also draws polygon outlines, so `width` is consistent for line features and
-        polygon borders.
+    When a single source holds several geometry types, `add_geometry_layer` renders each
+    correctly in one call: polygons → fill, lines → line, points → circles. The line
+    sublayer also draws polygon outlines, so `width` is consistent for line features and
+    polygon borders.
 
-        This is rendered at full resolution (`NoSimplification`): aggregating a *mixed*
-        source would union unlike geometries into geometry-collections, so keep such sources
-        modest, or split by type as in section 1 for large data.
-        """
-    )
+    This is rendered at full resolution (`NoSimplification`): aggregating a *mixed*
+    source would union unlike geometries into geometry-collections, so keep such sources
+    modest, or split by type as in section 1 for large data.
+    """)
     return
 
 
 @app.cell
-def _(MarimoMap, NoSimplification, load, pl):
-    mixed = pl.concat(
-        [
-            load("ports.csv", 400).select(["geom"]).with_columns(kind=pl.lit("port")),
-            load("pipelines.csv", 1500).select(["geom"]).with_columns(kind=pl.lit("pipeline")),
-            load("fields.csv", 1500).select(["geom"]).with_columns(kind=pl.lit("field")),
-        ],
-        how="vertical",
-    )
+def _(MarimoMap, NoSimplification, load):
+    # three files, one source: a UNION ALL over the files themselves (no dataframes)
+    mixed = f"""
+        SELECT geom, 'port' AS kind FROM ({load("ports.csv", 400)})
+        UNION ALL
+        SELECT geom, 'pipeline' AS kind FROM ({load("pipelines.csv", 1500)})
+        UNION ALL
+        SELECT geom, 'field' AS kind FROM ({load("fields.csv", 1500)})
+    """
 
     m_geo = MarimoMap()
     m_geo.add_data("mixed", mixed, simplification=NoSimplification())

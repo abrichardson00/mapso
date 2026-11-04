@@ -18,6 +18,16 @@ class Filter(ABC):
         # re-aggregate - correct only at full-resolution zoom). Set by Map.add_data/add_filter.
         self.client_side = False
 
+    def is_noop(self) -> bool:
+        """True when the filter, as currently set, keeps every row - e.g. a range spanning the
+        column's whole min..max, or a multi-select with every value selected (the defaults
+        a filter is created with). A no-op filter is left out of the render/selection SQL
+        and the cache signature: otherwise merely ADDING a filter counts as filtering, which
+        turns on the selective-filter full-resolution fallback - raw, unsimplified features
+        for any viewport with <= FULL_RES_FALLBACK_MAX_ROWS rows (AIS: 22 MB instead of
+        8.6 MB per zoom-6 move). It also stops an untouched filter hiding NULL rows."""
+        return False
+
     def signature(self) -> tuple:
         """A hashable fingerprint of this filter's state, for data-cache invalidation.
         Subclasses extend it with their own state."""

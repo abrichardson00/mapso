@@ -14,6 +14,9 @@ class MultiSelectFilter(Filter):
         self.options = list(distinct.to_list()) if distinct is not None else []
         self.selected = list(self.options)
 
+    def is_noop(self) -> bool:
+        return bool(self.options) and set(self.selected) >= set(self.options)
+
     def update_properties(self, filter_properties: dict):
         if 'selected' in filter_properties:
             self.selected = list(filter_properties['selected'])

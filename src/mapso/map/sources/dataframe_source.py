@@ -16,6 +16,7 @@ from mapso.logs import LOGGER
 from mapso.map.inputs import resolve, resolve_geometry
 from mapso.map.sources.parquet.render import geojson_collections
 from mapso.map.sources.parquet.stats import scan_column_stats
+from mapso.map.sources.parquet.storage import geojson_sql
 from mapso.map.sources.source import Source
 
 EMPTY_GEOM = "POLYGON EMPTY"
@@ -51,7 +52,7 @@ class DataFrameSource(Source):
             frame = con.sql(f"""
                 SELECT
                     * EXCLUDE (geom),
-                    ST_AsGeoJSON(geom) AS geometry,
+                    {geojson_sql('geom')} AS geometry,
                     ST_X(ST_Centroid(geom)) AS centroid_lng,
                     ST_Y(ST_Centroid(geom)) AS centroid_lat,
                     1 AS n_geoms_aggregated,

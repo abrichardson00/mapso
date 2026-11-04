@@ -93,3 +93,28 @@ DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID = {
 }
 
 LAYERS_SUPPORTING_COLOR_BY = ["fill", "line", "circle", "marker", "heatmap", "symbol"]
+
+# DuckDB memory (helpers.spatial_duckdb_connect). DuckDB's own default memory_limit is 80%
+# of TOTAL RAM, whatever else is running - so on a busy machine it only starts spilling to
+# disk once the machine is already out of memory (on WSL that can take the whole VM down).
+# mapso instead caps it at this fraction of the memory AVAILABLE when the map is created
+# (Linux: /proc/meminfo MemAvailable), floored at DUCKDB_MIN_MEMORY_LIMIT_GB, so DuckDB
+# spills to its temp_directory before the OS has to step in. (0.4, not more: Python, the
+# input frame and GEOS allocate outside DuckDB's limit - ~2 GB on the 13M-point example.) A string (e.g. "6GB") sets the
+# limit outright; None keeps DuckDB's default.
+DUCKDB_MEMORY_LIMIT: str | float | None = 0.4
+DUCKDB_MIN_MEMORY_LIMIT_GB = 1.0
+
+# CSV inputs (add_data(path)): DuckDB's read_csv rejects lines over 2 MB by default, and
+# geometry written as WKT text easily exceeds that (test_data/pipelines.csv has a 7.8 MB
+# line). mapso raises the limit for CSVs it reads; pass max_line_size= to override. Keep it
+# modest: DuckDB sizes each CSV read buffer at 16x this unless buffer_size is given, so
+# mapso also sets buffer_size (64 MB lines made 09's three CSV reads each want ~1 GB).
+CSV_MAX_LINE_SIZE = 16_000_000
+CSV_BUFFER_SIZE = 32_000_000
+
+# GeoJSON pushed to the browser: decimals kept per coordinate. DuckDB's ST_AsGeoJSON writes
+# full double precision (~17 significant digits, e.g. 103.75156194104312); 6 decimals is
+# ~0.1 m on the ground - finer than a pixel at any zoom MapLibre renders - and cuts the
+# payload by roughly a third. None = keep full precision.
+GEOJSON_DECIMALS: int | None = 6

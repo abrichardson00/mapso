@@ -1,4 +1,5 @@
 import math
+import sys
 from io import BytesIO
 
 import duckdb
@@ -7,10 +8,64 @@ from duckdb import DuckDBPyConnection
 from maplibre.basemaps import Basemap, Carto, OpenFreeMap
 from pypalettes import load_cmap
 
+from mapso import config
+from mapso.logs import LOGGER
+
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
 
-def spatial_duckdb_connect() -> DuckDBPyConnection:
+def _available_memory_gb() -> float | None:
+    """Memory available to new allocations right now, or None where it can't be read.
+    Linux only: MemAvailable, further capped by this process's cgroup limit (a container,
+    a systemd scope) - inside one, /proc/meminfo still reports the whole host."""
+    if not sys.platform.startswith("linux"):
+        return None
+    available = None
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    available = int(line.split()[1]) / 1024**2  # kB -> GiB
+                    break
+    except OSError:
+        return None
+    try:  # cgroup v2: headroom = memory.max - memory.current
+        with open("/proc/self/cgroup") as f:
+            path = f.read().strip().split("::", 1)[-1]
+        base = f"/sys/fs/cgroup{path}"
+        with open(f"{base}/memory.max") as f:
+            limit = f.read().strip()
+        if limit != "max":
+            with open(f"{base}/memory.current") as f:
+                headroom = (int(limit) - int(f.read().strip())) / 1024**3
+            available = headroom if available is None else min(available, headroom)
+    except (OSError, ValueError):
+        pass
+    return available
+
+
+def duckdb_memory_limit(setting: str | float | None = None) -> str | None:
+    """The memory_limit mapso gives DuckDB (see config.DUCKDB_MEMORY_LIMIT), or None to keep
+    DuckDB's default."""
+    setting = config.DUCKDB_MEMORY_LIMIT if setting is None else setting
+    if setting is None or isinstance(setting, str):
+        return setting
+    available = _available_memory_gb()
+    if available is None:
+        return None  # can't measure: DuckDB's default (80% of total RAM) stands
+    return f"{max(config.DUCKDB_MIN_MEMORY_LIMIT_GB, available * float(setting)):.1f}GiB"
+
+
+def spatial_duckdb_connect(memory_limit: str | float | None = None) -> DuckDBPyConnection:
+    """An in-memory DuckDB connection with spatial loaded. `memory_limit` is a fraction of
+    the memory available now (0.7) or a size DuckDB understands ("24GB"); None uses
+    config.DUCKDB_MEMORY_LIMIT."""
     con = duckdb.connect()
+    setting = config.DUCKDB_MEMORY_LIMIT if memory_limit is None else memory_limit
+    limit = duckdb_memory_limit(setting)
+    if limit is not None:
+        # spill to disk (DuckDB's temp_directory) before the machine runs out of memory
+        con.execute(f"SET memory_limit = '{limit}'")
+        LOGGER.info("duckdb: memory_limit %s (setting: %s)", limit, setting)
     con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
     tables = con.execute("SHOW TABLES").fetchall()
     for (t,) in tables:

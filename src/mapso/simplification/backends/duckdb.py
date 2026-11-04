@@ -162,6 +162,8 @@ class DuckDBBackend(SimplificationBackend):
             )
         ]
 
+        base_types = {col: str(typ) for col, typ, *_ in self.con.sql(f"DESCRIBE {name}").fetchall()}
+
         for i in reversed(range(len(zooms))):
             zoom = zooms[i]
             if (i + 1) < len(zooms):
@@ -182,34 +184,72 @@ class DuckDBBackend(SimplificationBackend):
                 exclude += ["lon_bin", "lat_bin", "geom_family"]
             exclude_sql = ", ".join(exclude)
 
-            bucketed = "".join(f"date_trunc('{time_buckets[c]}', {c}) AS {c}, " for c in time_cols)
+            # date_trunc() returns a TIMESTAMP even for a DATE: cast those back, so a column
+            # keeps ONE type across full.parquet and every tile (stats compare the two in
+            # Python, and date vs datetime doesn't compare). Lossless - DATE buckets are
+            # day-or-coarser.
+            bucketed = "".join(
+                f"CAST(date_trunc('{time_buckets[c]}', {c}) AS DATE) AS {c}, "
+                if base_types.get(c) == "DATE"
+                else f"date_trunc('{time_buckets[c]}', {c}) AS {c}, "
+                for c in time_cols
+            )
 
             group_keys = ", ".join(["lon_bin", "lat_bin", "geom_family"] + dimensions)
             select_parts = list(dimensions) + _group_measure_parts(measures, passthrough, from_base)
 
-            # optional per-group detail budget: only the N largest members (ST_Length for
-            # lines, ST_Area for polygons) join the DRAWN union. Counts and measures still
-            # aggregate over every member (no FILTER on them), so feature conservation,
-            # exact filtering and density encoding stay exact. Points are never dropped
-            # (they merge to one weighted point anyway; size is meaningless for them).
+            # POINT groups are drawn as the count-weighted point (_wpoint) and never need a
+            # union, so they are grouped in a SEPARATE branch without ST_Union_Agg (exact,
+            # because geom_family is a group key). Merely having the aggregate in the SELECT
+            # costs every group a union state - points filtered out of it included - and on
+            # a dense point source that is the whole build's memory: 13M points made the
+            # first zoom level blow past 8 GB, and at 3M points the union column alone added
+            # ~1.4 GB (4.2 GB vs 2.8 GB peak). Those states come from GEOS, outside DuckDB's
+            # buffer manager, so memory_limit can't cap them and they can't spill to disk.
+            #
+            # Optional per-group detail budget (lines/polygons only): just the N largest
+            # members (ST_Length for lines, ST_Area for polygons) join the DRAWN union.
+            # Counts and measures still aggregate over every member (no FILTER on them), so
+            # feature conservation, exact filtering and density encoding stay exact.
             top_n = plan.max_features_per_bin
             if top_n:
                 size = "CASE WHEN geom_family = 'POLYGON' THEN ST_Area(geom) ELSE ST_Length(geom) END"
                 ranked_cte = f"""
                     ranked AS (
                         SELECT *,
-                               CASE WHEN geom_family = 'POINT' THEN 0
-                                    ELSE ROW_NUMBER() OVER (
-                                         PARTITION BY {group_keys}
-                                         ORDER BY {size} DESC
-                                     ) END AS _rank
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY {group_keys}
+                                   ORDER BY {size} DESC
+                               ) AS _rank
                         FROM binned
+                        WHERE geom_family <> 'POINT'
                     ),
                 """
                 union_expr = f"ST_Union_Agg(geom) FILTER (WHERE _rank <= {top_n})"
-                grouped_from = "ranked"
+                shaped_from = "ranked"
             else:
-                ranked_cte, union_expr, grouped_from = "", "ST_Union_Agg(geom)", "binned"
+                ranked_cte = ""
+                union_expr = "ST_Union_Agg(geom)"
+                shaped_from = "binned WHERE geom_family <> 'POINT'"
+
+            common_select = f"""lon_bin, lat_bin, geom_family,
+                            {", ".join(select_parts)},"""
+            wpoint = """ST_Point(
+                                SUM(ST_X(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0),
+                                SUM(ST_Y(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0)
+                            ) AS _wpoint"""
+            grouped_sql = f"""
+                        SELECT {common_select}
+                            NULL::GEOMETRY AS _union,
+                            {wpoint}
+                        FROM binned WHERE geom_family = 'POINT'
+                        GROUP BY {group_keys}
+                        UNION ALL BY NAME
+                        SELECT {common_select}
+                            {union_expr} AS _union,
+                            {wpoint}
+                        FROM {shaped_from}
+                        GROUP BY {group_keys}"""
 
             place_x, place_y = _placement_exprs()
             divisor = _bin_divisor_expr(bin_lengths)
@@ -228,17 +268,7 @@ class DuckDBBackend(SimplificationBackend):
                         WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
                     ),
                     {ranked_cte}
-                    grouped AS (
-                        SELECT
-                            lon_bin, lat_bin, geom_family,
-                            {", ".join(select_parts)},
-                            {union_expr} AS _union,
-                            ST_Point(
-                                SUM(ST_X(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0),
-                                SUM(ST_Y(centroid) * n_geoms_aggregated) / NULLIF(SUM(n_geoms_aggregated), 0)
-                            ) AS _wpoint
-                        FROM {grouped_from}
-                        GROUP BY {group_keys}
+                    grouped AS ({grouped_sql}
                     ),
                     simplified AS (
                         SELECT *, ST_Simplify(_union, {tol}) AS _simp FROM grouped

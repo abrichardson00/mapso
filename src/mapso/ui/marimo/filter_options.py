@@ -29,29 +29,31 @@ def _apply_range_change(map: Map, source_name: str, filter_name: str, value):
         )
 
 
-def filter_options(map: Map):
+def filter_controls(map: Map):
     """
-    Build the filter controls for a map. Returns ``(panel, filters_changed)``:
+    Build one brushable range chart per range filter on a map, without any layout around
+    them. Returns ``(charts, filters_changed)``:
 
-    - ``panel`` is an ``mo.accordion`` of range charts - display it directly
-      (e.g. ``mo.hstack([panel, m])``). Each chart brushes to filter the map.
+    - ``charts`` maps ``(source_name, column)`` to an ``mo.ui.altair_chart``. Display one
+      directly (its own cell, a layout, or a Studio view) - brushing it filters the map.
     - ``filters_changed`` is a marimo state getter. Call it (a bare reference) in any cell
       whose output should refresh when a filter changes, so that cell re-runs on every brush:
 
-          panel, filters_changed = filter_options(m)
+          charts, filters_changed = filter_controls(m)
+          time_filter = charts[("events", "timestamp")]
           ...
           filters_changed()                 # <- re-run this cell on any filter change
           m.get_data_in_polygons("events")  # ...so the selection tracks the filters
 
-    The controls are CACHED on the map and rebuilt only once. This matters because ``m`` is
-    itself reactive: a cell that calls ``filter_options(m)`` references ``m`` and so re-runs
+    The controls are CACHED on the map and built only once. This matters because ``m`` is
+    itself reactive: a cell that calls ``filter_controls(m)`` references ``m`` and so re-runs
     when the map moves - without caching that would rebuild fresh (unbrushed) charts, which
-    fire an empty on_change and reset the filter. Returning the cached controls keeps the
+    fire an empty on_change and reset the filter. Returning the cached charts keeps the
     brush (and applied range) intact across map interactions.
 
     (An ``mo.ui.array``/``dictionary`` of charts would be a single reactive element but does
-    not render the live charts - hence the accordion for display + a state signal for the
-    reactivity, which is marimo's way to re-run cells from a backend on_change.)
+    not render the live charts - hence separate elements for display + a state signal for
+    the reactivity, which is marimo's way to re-run cells from a backend on_change.)
     """
     cached = getattr(map, "_filter_controls", None)
     if cached is not None:
@@ -65,23 +67,40 @@ def filter_options(map: Map):
             set_changed(lambda v: v + 1)  # signal a filter change so dependent cells re-run
         return handler
 
-    panels = {}
+    charts = {}
     for source_name, source in map.sources.items():
         if source_name not in map.filters:
             continue
         for filter_name, filter in map.filters[source_name].items():
             if isinstance(filter, RangeFilter):
-                panels[f"{source_name} · {filter.column}"] = mo.ui.altair_chart(
+                charts[(source_name, filter.column)] = mo.ui.altair_chart(
                     _range_chart(source, filter),
                     on_change=make_handler(source_name, filter_name),
                 )
 
-    controls = (mo.accordion(panels), get_changed)
+    controls = (charts, get_changed)
     try:
         map._filter_controls = controls  # cache so a re-run returns the same charts
     except Exception:
         pass
     return controls
+
+
+def filter_options(map: Map):
+    """
+    Build the filter controls for a map as one panel. Returns ``(panel, filters_changed)``:
+
+    - ``panel`` is an ``mo.accordion`` of the range charts from :func:`filter_controls` -
+      display it directly (e.g. ``mo.hstack([panel, m])``). Each chart brushes to filter
+      the map.
+    - ``filters_changed`` is the same state getter :func:`filter_controls` returns.
+
+    The charts are cached on the map (see filter_controls), so re-running the calling cell
+    keeps the brush and the applied range intact.
+    """
+    charts, get_changed = filter_controls(map)
+    panels = {f"{source_name} · {column}": chart for (source_name, column), chart in charts.items()}
+    return mo.accordion(panels), get_changed
 
 
 def _range_chart(source: Source, filter: RangeFilter):
@@ -120,7 +139,14 @@ def _range_chart(source: Source, filter: RangeFilter):
                 field=col,
                 type="temporal" if is_timestamp else "quantitative",
                 title=None,
-                axis=alt.Axis(values=[histogram[col].min(), histogram[col].max()]),
+                # only the two edge values are labelled; flush-align them so the first
+                # and last labels stay inside the chart, and show timestamps as years
+                # (the full ISO timestamp is clipped at the container edge)
+                axis=alt.Axis(
+                    values=[histogram[col].min(), histogram[col].max()],
+                    labelFlush=True,
+                    **({"format": "%Y"} if is_timestamp else {}),
+                ),
             ),
             y=alt.Y(
                 field="count",

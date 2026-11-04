@@ -1,15 +1,26 @@
+# /// script
+# requires-python = ">=3.10,<3.15"
+#
+# [tool.marimo-studio]
+# default = "dashboard"
+#
+# [tool.marimo-studio.cells]
+# ///
+
 import marimo
 
-app = marimo.App(width="medium")
+__generated_with = "0.25.0"
+app = marimo.App(width="full", app_title="California earthquakes")
 
 
 @app.cell
-def _():
+def imports():
+    import duckdb
     import marimo as mo
     import polars as pl
     from pathlib import Path
 
-    from mapso.ui.marimo import MarimoMap, filter_options
+    from mapso.ui.marimo import MarimoMap, filter_controls
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -18,84 +29,193 @@ def _():
         raise FileNotFoundError("test_data/ not found - run from the repo")
 
     DATA = data_dir()
-    return DATA, MarimoMap, filter_options, mo, pl
+    return DATA, MarimoMap, duckdb, filter_controls, mo, pl
 
 
 @app.cell
-def _(mo):
-    mo.md(
-        """
-        # California earthquakes — styling + filtering + selection
+def intro(mo):
+    mo.md("""
+    # California earthquakes — styling + filtering + selection
 
-        ~55k earthquakes as a cube (aggregates when zoomed out). Circles are **sized by
-        magnitude** and **coloured by depth**. Drag the time histogram to filter by year,
-        draw a polygon (top-right control) to pull the quakes inside it out as a dataframe.
-        """
-    )
+    ~55k earthquakes as a cube (aggregates when zoomed out). Circles are **sized by
+    magnitude** and **coloured by depth**. Drag the time histogram to filter by year,
+    draw a polygon (top-right control) or click a quake to pull the matching rows out
+    as a dataframe; the summary and charts below follow the selection.
+    """)
     return
 
 
 @app.cell
-def _(DATA, MarimoMap, pl):
-    quakes = pl.read_csv(DATA / "california_earthquakes.csv")
-
-    m = MarimoMap()
+def build_map(DATA, MarimoMap, duckdb):
+    # the map reads the CSV straight from disk (DuckDB parses DateTime as a timestamp)
+    source = DATA / "california_earthquakes.csv"
+    # the dashboard compares the selection with the WHOLE catalogue, so it also wants that
+    # as a (small, 55k-row) frame - read by DuckDB too, which also gives the opening extent
+    quakes = duckdb.sql(f"SELECT * FROM read_csv('{source}')").pl()
+    extent = (  # (min_lon, min_lat, max_lon, max_lat): open on the catalogue, not the globe
+        quakes["Longitude"].min(),
+        quakes["Latitude"].min(),
+        quakes["Longitude"].max(),
+        quakes["Latitude"].max(),
+    )
+    m = MarimoMap(height=560, bounds=extent)
     m.add_data(
         "quakes",
-        quakes,
-        selected_by=["bounds", "polygon"],
-        storage="cube",
-        # DateTime is 'yyyy/mm/dd hh:mm:ss.ff' (not ISO), so give the format explicitly
-        parse_dates={"DateTime": "%Y/%m/%d %H:%M:%S.%f"},
+        source,
+        selected_by=["bounds", "polygon", "click"],
     )
     m.add_circle_layer("quakes", colormap="Anemone", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
     m.add_filter("quakes", "DateTime")  # range filter on the (bucketed) timestamp
-    return (m, quakes)
+    return m, quakes
 
 
 @app.cell
-def _(filter_options, m):
-    filters, filters_changed = filter_options(m)
-    return filters, filters_changed
-
-
-@app.cell
-def _(filters, m, mo):
-    mo.hstack([filters, m], widths=[1, 2])
+def map_view(m):
+    m
     return
 
 
 @app.cell
-def _(filters_changed, m, mo):
-    # re-runs on pan/zoom/draw (references m) and on the time filter (filters_changed())
+def time_filter(filter_controls, m):
+    # one brushable histogram per range filter; brushing the DateTime chart filters the map
+    charts, filters_changed = filter_controls(m)
+    time_filter_chart = charts[("quakes", "DateTime")]
+    time_filter_chart
+    return filters_changed, time_filter_chart
+
+
+@app.cell
+def selection_mode(mo):
+    mode = mo.ui.dropdown(
+        options={
+            "Auto (polygons › click › viewport)": "auto",
+            "Viewport": "viewport",
+            "Drawn polygons": "polygons",
+            "Clicked point": "click",
+        },
+        value="Auto (polygons › click › viewport)",
+        label="Selection",
+    )
+    mode
+    return (mode,)
+
+
+@app.cell
+def selection(filters_changed, m, mode):
+    # re-runs on pan/zoom/draw/click (references m), on the time filter (filters_changed())
+    # and on the mode dropdown. Every getter honours the active time filter.
     filters_changed()
-    sel = m.get_data_in_polygons("quakes").pl()  # exact underlying quakes in the drawn polygon(s)
-    if len(sel):
-        summary = f"**{len(sel)}** quakes in selection · max magnitude **{sel['Magnitude'].max():.1f}**"
+    has_polygons = len(m.drawn_polygons) > 0
+    has_click = m.new_click is not None
+    selection_scope = mode.value
+    if selection_scope == "auto":
+        selection_scope = "polygons" if has_polygons else ("click" if has_click else "viewport")
+
+    if selection_scope == "polygons":
+        rel = m.get_data_in_polygons("quakes")  # exact quakes inside the drawn polygon(s)
+    elif selection_scope == "click":
+        rel = m.get_clicked_data("quakes")  # quakes within the pick radius of the last click
     else:
-        summary = "_Draw a polygon to select earthquakes._"
-    mo.md(summary)
-    return
+        rel = m.get_data_in_bounds("quakes", full_resolution=True)  # exact quakes in view
+
+    selected_quakes = rel.project(
+        "DateTime, Latitude, Longitude, Depth, Magnitude, MagType, NbStations, EventID"
+    ).pl()
+    return selected_quakes, selection_scope
 
 
 @app.cell
-def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) quakes in the current
-    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m.get_data_in_bounds("quakes").limit(10).pl()
-    return
+def summary(m, mo, pl, quakes, selected_quakes, selection_scope):
+    # JSON-friendly headline numbers for the selection (projected into the Studio view)
+    time_filter_range = next(iter(m.filters["quakes"].values()))
+    n = len(selected_quakes)
+    strongest = (
+        selected_quakes.sort("Magnitude", descending=True).head(1).to_dicts()[0] if n else None
+    )
+    selection_summary = {
+        "scope": selection_scope,
+        "polygons": len(m.drawn_polygons),
+        "count": n,
+        "total": len(quakes),
+        "share": (n / len(quakes)) if len(quakes) else 0.0,
+        "max_magnitude": float(selected_quakes["Magnitude"].max()) if n else None,
+        "mean_magnitude": float(selected_quakes["Magnitude"].mean()) if n else None,
+        "mean_depth_km": float(selected_quakes["Depth"].mean()) if n else None,
+        "first": selected_quakes["DateTime"].min().isoformat() if n else None,
+        "last": selected_quakes["DateTime"].max().isoformat() if n else None,
+        "filter_from": str(time_filter_range.range_lower),
+        "filter_to": str(time_filter_range.range_upper),
+        "strongest": None
+        if strongest is None
+        else {
+            "magnitude": float(strongest["Magnitude"]),
+            "depth_km": float(strongest["Depth"]),
+            "when": strongest["DateTime"].isoformat(),
+            "lat": float(strongest["Latitude"]),
+            "lon": float(strongest["Longitude"]),
+            "event_id": int(strongest["EventID"]),
+        },
+    }
+    mo.md(
+        f"**{n:,}** of {len(quakes):,} quakes in the **{selection_scope}** selection"
+        + (f" · max magnitude **{selection_summary['max_magnitude']:.1f}**" if n else "")
+    )
+    return (selection_summary,)
 
 
 @app.cell
-def _(m):
-    # live preview of the POLYGON selection (full-resolution): the exact quakes in the
-    # selected drawn polygon(s), first 10 rows.
-    m.get_data_in_selected_polygons("quakes").limit(10).pl()
-    return
+def distributions(pl, quakes, selected_quakes):
+    # chart inputs: binned counts for the selection next to the whole dataset, so the
+    # view can draw "selected vs all" distributions without touching raw rows.
+    def _binned(df: pl.DataFrame, col: str, width: float, name: str) -> pl.DataFrame:
+        return (
+            df.select(((pl.col(col) / width).floor() * width).round(3).alias(name))
+            .group_by(name)
+            .len(name="count")
+        )
+
+    def _selected_vs_all(col: str, width: float, name: str) -> pl.DataFrame:
+        every = _binned(quakes, col, width, name).rename({"count": "all"})
+        sel = _binned(selected_quakes, col, width, name).rename({"count": "selected"})
+        return (
+            every.join(sel, on=name, how="left")
+            .with_columns(pl.col("selected").fill_null(0))
+            .sort(name)
+        )
+
+    magnitude_histogram = _selected_vs_all("Magnitude", 0.2, "magnitude")
+    depth_histogram = _selected_vs_all("Depth", 5.0, "depth_km")
+
+    _years_all = quakes.group_by(pl.col("DateTime").dt.year().alias("year")).len(name="all")
+    _years_sel = selected_quakes.group_by(pl.col("DateTime").dt.year().alias("year")).len(
+        name="selected"
+    )
+    quakes_per_year = (
+        _years_all.join(_years_sel, on="year", how="left")
+        .with_columns(pl.col("selected").fill_null(0))
+        .sort("year")
+    )
+    magnitude_histogram
+    return depth_histogram, magnitude_histogram, quakes_per_year
 
 
 @app.cell
-def _(m):
+def selected_rows(selected_quakes):
+    # the strongest quakes in the selection (a table for the view) and a bounded sample of
+    # the selected rows for scatter plots - a polygon or click selection is usually small
+    # enough to be shown whole, a viewport selection is capped.
+    top_quakes = selected_quakes.sort("Magnitude", descending=True).head(12)
+    selected_sample = (
+        selected_quakes
+        if len(selected_quakes) <= 4000
+        else selected_quakes.sample(n=4000, seed=0)
+    ).sort("DateTime")
+    top_quakes
+    return selected_sample, top_quakes
+
+
+@app.cell
+def debug(m):
     # render-cache debug: per-source regime, what the last view update did and why,
     # the buffered bounds, and world-cache freshness.
     m.debug_summary()

@@ -18,6 +18,8 @@ uv sync                 # install (uv.lock is checked in; package installed edit
 uv run pytest           # test suite
 uv run mkdocs serve     # docs site (mkdocs-material; sources live in docs/)
 uv run marimo edit examples/08_earthquakes.py   # walkthrough notebooks
+(cd js && npm install && npm run build)          # rebuild the map widget's JS/CSS bundle
+scripts/check_wasm_extensions.sh                # can mapso run in Pyodide yet? (TODO -> WASM export)
 ```
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
@@ -50,6 +52,8 @@ src/mapso/
   simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
                       NoSimplification) + backends/ (compute engines that execute a
                       plan: DuckDB today, e.g. Spark SQL + Sedona later)
+  widget/             MapWidget: mapso's own MapLibre anywidget (widget.py) + its built
+                      bundle (static/widget.js, widget.css - built from js/, committed)
   ui/marimo/          MarimoMap + filter_options / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
@@ -117,6 +121,12 @@ Every parquet-backed source shares one cache (`ParquetSource`, `manifest.json` i
 - `_build_signature()` - everything else that changes the build: the policy's RESOLVED
   attributes (so tuning mapso.config's calibration constants invalidates correctly), the
   dimension options, parse_dates, partitions, source class, persist_full_res.
+
+The signature also carries `BUILD_FORMAT_VERSION` (cache.py). **Bump it whenever the build
+CODE changes what a build writes for the same data and options** (tile columns, their
+types, the cascade SQL): the rest of the signature only sees inputs and options, so a
+persisted cache from older code would otherwise keep being reused - e.g. tiles whose DATE
+buckets were still TIMESTAMP, which then broke the stats scan on a cache hit.
 
 Use `hashlib` (or DuckDB's `hash()`), never Python's builtin `hash()`, anywhere in a
 fingerprint: Python randomises string hashing per process, so a builtin hash differs every
@@ -305,6 +315,17 @@ constant-folded from metadata (no scan node at all). Two caps keep it bounded:
   renders the ACTUAL features from `full.parquet` (exact for any column, incl. ids, at any
   zoom).
 
+What reaches the browser (render.py `build_relation`): an aggregated tile is re-aggregated
+per screen bin, and there LINES are `ST_Collect`ed (parts dumped first, so it stays a
+MULTILINESTRING), never `ST_Union_Agg`ed - a union nodes crossing lines into 2-point
+segments and multiplies the vertices (AIS: 812k in the tile -> 2.9M, 141 MB of GeoJSON;
+collected: 42 MB). Polygons keep the union. All GeoJSON goes through `storage.geojson_sql`,
+which trims coordinates to `config.GEOJSON_DECIMALS` (6). A filter that keeps every row
+(`Filter.is_noop()`: a range still spanning min..max, a multi-select with everything
+selected - i.e. a filter as created) is left out of the filter SQL and the cache signature,
+so merely adding a filter doesn't trigger the selective full-res fallback (raw,
+unsimplified features).
+
 Render-cache hysteresis lives in mixins/interaction.py: world regime (coarsest tile,
 whole-world dataset held once on the layer) vs dynamic regime (buffered-viewport
 superset, `render_buffer_fraction=0.2`, refetch only on `zoom_hysteresis=1.0` zoom moves
@@ -322,6 +343,38 @@ active filters. The default radius is `CLICK_TOLERANCE_PX` (10) screen pixels at
 click's zoom (a few km zoomed out, a few metres zoomed in); pass `within_meters=` to
 override. Like the other selections it's lazy and has a `full_resolution` flag (default
 True = underlying raw data, False = current-zoom aggregation).
+
+## Architecture: the map widget
+
+`Map.m` is a `mapso.widget.MapWidget`, NOT py-maplibre's `maplibre.ipywidget.MapWidget`
+(py-maplibre is still used for its `Layer`/`GeoJSONSource`/basemap models, which the
+widget accepts and serialises). It replaced py-maplibre's widget because that one only
+works when its output is shown once, immediately, somewhere visible:
+- it builds the MapLibre map on a DETACHED div, so the map measures 0x0 and never
+  recovers if the host lays the output out late
+- sources/layers/data reach the browser as one-off messages, lost by any view that mounts
+  after they were sent or mounts twice
+marimo-studio views do both of those things.
+
+- **Python owns the state.** Sources (with their CURRENT data), layers (paint/layout/
+  filter kept up to date), tooltips, projection, controls and draw live on the widget. A
+  view sends `{"type": "ready", "view": <id>}` once its style has loaded, and Python answers
+  with a full `snapshot()` addressed to that view. Every mutation is also broadcast as an
+  `op` for live views, but an op is never the only copy of anything, so add/display order
+  does not matter (no `_rendered`/message-queue juggling).
+- **The map is created only once its container is in the document with a real size** (a
+  ResizeObserver creates it, then calls `map.resize()` on every change).
+- **The MapLibre origin patch** (js/build.mjs): MapLibre's worker actor drops messages
+  whose `location.origin` differs from the sender's. In a sandboxed iframe without
+  allow-same-origin (how marimo-studio serves views) the page reports `http://host` and
+  its blob workers report `null`, so the style never loads: a blank map with NO error.
+  The build rewrites those checks to `self.origin`, and fails loudly if a MapLibre upgrade
+  changes the number of occurrences.
+- mapbox-gl-draw is pinned to 1.4.3: 1.5's styles use a data expression in
+  `line-dasharray` that MapLibre 5.3 rejects.
+- Tooltips are `{{ column }}` templates (values HTML-escaped). There is no mustache.
+- Rebuild after touching `js/`: `cd js && npm install && npm run build`. anywidget reads
+  `_esm` at import time, so restart the kernel/server to pick a new bundle up.
 
 ## Gotchas / constraints
 
@@ -367,20 +420,42 @@ True = underlying raw data, False = current-zoom aggregation).
   is measured even when partitioned (partitioning shrinks build memory, not the rendered
   payload). (2) `partitions=` bounds the build's peak memory to the largest partition + its
   cascade (the full base table still exists briefly for the global scan/classification).
-  The DuckDB connection (`spatial_duckdb_connect`, helpers.py) is a plain in-memory
-  `duckdb.connect()` with no `memory_limit`/`temp_directory`. True LTM from here means
-  making the base table a view/scan rather than a table, and configuring DuckDB spill to
-  disk. (The cascade itself is fine — each level is smaller than the one below.) Spatial
+  The DuckDB connection (`spatial_duckdb_connect`, helpers.py) is in-memory, with
+  `memory_limit` set to `config.DUCKDB_MEMORY_LIMIT` (0.4) of the memory AVAILABLE at
+  connect time (MemAvailable, capped by the process's cgroup), floored at 1 GiB, or
+  `Map(memory_limit=0.7 | "24GB")` per map - not
+  DuckDB's default of 80% of TOTAL RAM, which on a busy machine only spills once the
+  machine is already out of memory (that took a WSL VM down on example 10). Past the
+  limit DuckDB spills to its temp_directory (`.tmp` in the cwd for in-memory DBs). Memory
+  OUTSIDE DuckDB's buffer manager is not capped by it: Python and the input frame, and
+  GEOS-backed aggregate states (ST_Union_Agg) - see the cascade note below. True LTM from
+  here means making the base table a view/scan rather than a table. (The cascade itself is fine — each level is smaller than the one below.) Spatial
   partitioning (e.g. geohash dirs for VIEWPORT pruning, as opposed to column partitioning
   which prunes on FILTERS) is a designed-for-later extension that composes with column
   partitions.
+- **Prefer handing add_data a path or query over a dataframe** - the examples do. A
+  dataframe is a second in-memory copy that DuckDB's memory_limit doesn't see. CSV paths
+  get `max_line_size=config.CSV_MAX_LINE_SIZE` (16 MB) and `buffer_size` (32 MB) by
+  default: WKT geometry lines exceed DuckDB's 2 MB default (pipelines.csv has a 7.8 MB
+  line), and without an explicit buffer_size DuckDB allocates 16x max_line_size PER READ.
+  A raw `read_csv(...)` inside a query string is read as written, so pass both there too.
+  Time buckets: `date_trunc` turns a DATE into a TIMESTAMP, so the cascade casts DATE
+  buckets back - a column must keep ONE type across full.parquet and every tile.
 - The `zooms` schema and all build tables are shared on ONE DuckDB connection per Map;
   `_cleanup_existing_tables` and `spatial_duckdb_connect` drop leftovers on re-add.
+- **Never put ST_Union_Agg (or another GEOS-state aggregate) in a GROUP BY that point
+  groups go through.** The cascade groups POINT rows in a separate branch with no union
+  (`UNION ALL BY NAME` with the line/polygon branch; exact, since geom_family is a group
+  key). Merely having the aggregate in the SELECT gives every group a union state, FILTERed
+  rows included, allocated by GEOS outside DuckDB's buffer manager (memory_limit can't cap
+  it, it can't spill): on example 10's 13M points it pushed the first zoom level past 8 GB;
+  split, the whole build peaks at ~4.7 GB, and completes under a 5 GB cgroup by spilling.
 - `SUM(INT)` is HUGEINT in DuckDB and the column scan chokes on it — measure sums are
   cast back to BIGINT (see `_group_measure_parts`).
 - Timestamp dimensions are stored truncated in aggregated tiles, so range filters are
   widened to whole buckets on tiles (`render_filter_condition`) and counts are scaled by
   a sub-bucket overlap weight (`render_time_weight`); the full-res path keeps exact raw
   conditions. Don't break that split when touching filtering.
-- `anywidget` and `maplibre[all]` are pinned in pyproject (`duckdb` is not); use `uv`
+- `anywidget` and `maplibre[anywidget]` are pinned in pyproject, `duckdb` is capped `<2`
+  (2.0 removed `relation.fetchone()`, used throughout - port before lifting it); use `uv`
   (not pip) for dependency changes so uv.lock stays consistent.

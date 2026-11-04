@@ -7,7 +7,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    import polars as pl
     from pathlib import Path
 
     from mapso.ui.marimo import MarimoMap
@@ -22,7 +21,14 @@ def _():
     DATA = data_dir()
 
     def load(name, n=None):
-        return pl.read_csv(DATA / name, n_rows=n)
+        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
+        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
+        # query reads only the first n rows.
+        if n is None:
+            return DATA / name
+        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
+        # raises it itself when handed a path, but this query is read as written)
+        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
 
     return MarimoMap, load, mo
 

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from duckdb import DuckDBPyConnection
 
+from mapso import config
 from mapso.logs import LOGGER
 from mapso.map.inputs.base import DataInput
 from mapso.map.inputs.fingerprint import file_metadata_fingerprint, metadata_fingerprint
@@ -89,6 +90,10 @@ class FileInput(DataInput):
         self.options = options
         self._resolved = self._resolve_pattern()
         self.reader = reader or self._infer_reader()
+        if self.reader == "read_csv":
+            # WKT geometry columns blow past DuckDB's 2 MB default line limit
+            self.options.setdefault("max_line_size", config.CSV_MAX_LINE_SIZE)
+            self.options.setdefault("buffer_size", max(config.CSV_BUFFER_SIZE, self.options["max_line_size"]))
 
     # ---- what to read -------------------------------------------------------------
 

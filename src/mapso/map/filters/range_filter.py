@@ -35,6 +35,16 @@ class RangeFilter(Filter):
             ["<=", ["get", self.column], self.range_upper],
         ]
 
+    def is_noop(self) -> bool:
+        col = self.source.columns.get(self.column, {})
+        lo, hi = col.get("min"), col.get("max")
+        if lo is None or hi is None:
+            return False
+        try:
+            return self.range_lower <= lo and self.range_upper >= hi
+        except TypeError:  # e.g. a brushed string bound vs a datetime min: not provably a no-op
+            return False
+
     def to_sql_condition(self):
         return f"({self.column} BETWEEN {self._sql_literal(self.range_lower)} AND {self._sql_literal(self.range_upper)})"
 

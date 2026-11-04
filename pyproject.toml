@@ -9,7 +9,8 @@ requires-python = ">=3.13"
 # below, so a plain install stays small.
 dependencies = [
     "anywidget==0.9.19",
-    "duckdb>=1.4.3",
+    # <2: duckdb 2.0 removed relation.fetchone() (used throughout) - port before lifting
+    "duckdb>=1.4.3,<2",
     # NOT optional, despite mapso importing it lazily (inputs/frames.py): maplibre 0.3.5's
     # Map.add_source guards with `GEOPANDAS is not None` where GEOPANDAS is False, so the
     # guard passes and the unbound `gpd` raises NameError on EVERY show() without it.
@@ -18,6 +19,8 @@ dependencies = [
     # [anywidget], not [all]: mapso only uses the ipywidget/sources/layer/basemaps API,
     # and [all] additionally drags in shiny, htmltools, pmtiles and pandas
     "maplibre[anywidget]==0.3.5",
+    "marimo>=0.25.2",
+    "marimo-studio[deno]>=0.2.3",
     "matplotlib>=3.10.7",
     "numpy>=2.0",
     # likewise not optional: geopandas above requires it, so it is always present anyway

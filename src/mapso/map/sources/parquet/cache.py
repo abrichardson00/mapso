@@ -23,6 +23,12 @@ import os
 from mapso.logs import LOGGER
 from mapso.map.sources.parquet.layout import MANIFEST_VERSION, SourceLayout
 
+# Bump when the BUILD CODE changes what a build writes for the same data and options (tile
+# columns, their types, the cascade's SQL): the signature below otherwise sees only inputs
+# and options, so an old persisted cache would keep being reused. 2: DATE time buckets keep
+# their DATE type in tiles (they were TIMESTAMP), and point groups skip ST_Union_Agg.
+BUILD_FORMAT_VERSION = 2
+
 
 class BuildCacheMixin:
     """Manifest read/write and the validity checks.
@@ -61,6 +67,7 @@ class BuildCacheMixin:
             if isinstance(v, (int, float, str, bool)) or v is None
         })
         return {
+            "build_format": BUILD_FORMAT_VERSION,
             "source_class": type(self).__name__,
             "encoding": self._encoding.name,
             "policy": policy,

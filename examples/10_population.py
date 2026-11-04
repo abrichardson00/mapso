@@ -7,7 +7,6 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    import polars as pl
     from pathlib import Path
 
     from mapso.ui.marimo import MarimoMap
@@ -19,7 +18,7 @@ def _():
         raise FileNotFoundError("test_data/ not found - run from the repo")
 
     DATA = data_dir()
-    return DATA, MarimoMap, mo, pl
+    return DATA, MarimoMap, mo
 
 
 @app.cell
@@ -36,11 +35,13 @@ def _(mo):
 
 
 @app.cell
-def _(DATA, MarimoMap, pl):
-    pop = pl.read_csv(DATA / "population_aus_2018-10-01.csv")  # latitude, longitude, population_2015/2020
+def _(DATA, MarimoMap):
+    # 13M rows (latitude, longitude, population_2015/2020). Pass the PATH, not a dataframe:
+    # DuckDB reads the 1 GB CSV straight from disk, so it never sits in Python memory too.
+    pop = DATA / "population_aus_2018-10-01.csv"
 
     m = MarimoMap()
-    m.add_data("pop", pop, selected_by=["bounds", "polygon"]) # , storage="cube_parquet")
+    m.add_data("pop", pop, selected_by=["bounds", "polygon"])
     # circles coloured by mean population (quantile colour scale handles the heavy skew).
     # A custom hover tooltip shows the mean population and how many points the bin aggregates.
     m.add_circle_layer(

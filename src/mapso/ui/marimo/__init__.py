@@ -1,4 +1,4 @@
-from .filter_options import filter_options
+from .filter_options import filter_controls, filter_options
 from .layer_options import layer_options
 from .map import MarimoMap
 
@@ -10,4 +10,5 @@ __all__ = [
     "Map",
     "layer_options",
     "filter_options",
+    "filter_controls",
 ]
