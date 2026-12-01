@@ -16,7 +16,7 @@ import pytest
 
 from mapso.map import Map
 from mapso.map.sources.overture import OvertureStorage, resolve
-from mapso.map.sources.overture.catalog import PartFile
+from mapso.map.sources.overture.catalog import PartFile, part_bboxes
 from mapso.map.sources.overture.schema import THEME_SPECS
 from mapso.map.sources.overture.source import OVERTURE_REMOTE, OvertureSource
 from mapso.map.sources.parquet.storage import WKB
@@ -87,6 +87,30 @@ def test_resolve_defaults_the_type_and_explains_unknown_themes():
         resolve("not_a_theme")
     with pytest.raises(ValueError, match="no Overture spec"):
         resolve("buildings", "not_a_type")
+
+
+# ---- the STAC collection's bbox list -----------------------------------------------
+
+def _items(n):
+    return [{"rel": "item", "href": f"https://stac.overturemaps.org/r/t/x/{i:05d}/{i:05d}.json"}
+            for i in range(n)]
+
+
+def test_collection_bboxes_pair_with_items_with_or_without_an_overall_extent():
+    parts = [[-180, -85, -75, 28], [-75, -85, 0, 50], [0, 20, 180, 84]]
+    # releases up to 2026-08-19.0: exactly one bbox per item
+    assert part_bboxes(parts, _items(3)) == parts
+    # from 2026-10-21.0: STAC's overall extent first, then one per item
+    overall = [-180, -85, 180, 84]
+    assert part_bboxes([overall, *parts], _items(3)) == parts
+    # a leading box that does NOT contain the rest is not an overall extent
+    with pytest.raises(RuntimeError, match="4 bboxes but 3 items"):
+        part_bboxes([[0, 0, 1, 1], *parts], _items(3))
+    with pytest.raises(RuntimeError, match="5 bboxes but 3 items"):
+        part_bboxes([overall, overall, *parts], _items(3))
+    # item links out of part order would silently mis-pair files and boxes
+    with pytest.raises(RuntimeError, match="no longer in part order"):
+        part_bboxes(parts, list(reversed(_items(3))))
 
 
 # ---- the streaming guard (offline, via a fake catalogue) -------------------------

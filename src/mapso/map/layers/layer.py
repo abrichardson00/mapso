@@ -6,7 +6,9 @@ from maplibre.layer import Layer as MaplibreLayer
 from pypalettes import load_cmap
 
 from mapso.config import DUCKDB_NUMERIC_TYPES
-from mapso.map.config import COLORMAPS
+from mapso.logs import LOGGER
+from mapso.map.config import COLORMAPS, MISSING_VALUE_COLOR
+from mapso.map.helpers import colormap_is_map_safe
 from mapso.map.sources import DynamicDataFrameSource, Source
 
 
@@ -104,6 +106,12 @@ class Layer(ABC):
                 return mcolors.to_hex(colormap, keep_alpha=False)
             except (ValueError, TypeError):
                 return colormap  # already a valid maplibre colour string
+        if colormap not in COLORMAPS and not colormap_is_map_safe(colormap):
+            # the user's choice stands, but a near-white / near-black class will vanish
+            # into the basemap - say so (the defaults are all checked by a test)
+            LOGGER.info("layer %s: colormap %r has colours close to white or black, which "
+                        "disappear on a map background; the defaults in "
+                        "mapso.map.config.COLORMAPS avoid that", self.name, colormap)
 
         color_property = mcolors.to_hex(cmap(0), keep_alpha=False)
 
@@ -117,13 +125,21 @@ class Layer(ABC):
                 for val in color_by_col_dict["distinct_values"]
             ]
             color_property = (
-                ["match", ["get", color_by_col]] + [item for pair in paired_list for item in pair] + ["#000000"]
+                ["match", ["get", color_by_col]] + [item for pair in paired_list for item in pair] + [MISSING_VALUE_COLOR]
             )
         elif color_by_col_dict["data_type"] in DUCKDB_NUMERIC_TYPES and "normalize_mapping" in color_by_col_dict:
-            color_property = {
-                "property": color_by_col,
-                "stops": self._numeric_color_stops(cmap, color_by_col_dict),
-            }
+            stops = self._numeric_color_stops(cmap, color_by_col_dict)
+            if len(stops) < 2:  # a constant column: one colour
+                return mcolors.to_hex(cmap(0.5), keep_alpha=False)
+            # a NULL (or a bin whose members all lack the value) must not fall through to
+            # MapLibre's default colour (black): branch on the value's type first
+            color_property = [
+                "case",
+                ["==", ["typeof", ["get", color_by_col]], "number"],
+                ["interpolate", ["linear"], ["get", color_by_col]]
+                + [item for stop in stops for item in stop],
+                MISSING_VALUE_COLOR,
+            ]
 
         return color_property
 
@@ -152,10 +168,13 @@ class Layer(ABC):
                 return [[v, mcolors.to_hex(cmap(i / (k - 1)), keep_alpha=False)]
                         for i, v in enumerate(distinct)]
 
-        # linear fallback
+        # linear fallback (strictly ascending inputs: a constant column gives one stop)
+        lo, hi = col_dict["min"], col_dict["max"]
+        if lo is None or hi is None or float(hi) <= float(lo):
+            return [[float(lo if lo is not None else 0.0), mcolors.to_hex(cmap(0.5), keep_alpha=False)]]
         return [
             [float(val), mcolors.to_hex(cmap(col_dict["normalize_mapping"](val)), keep_alpha=False)]
-            for val in np.linspace(col_dict["min"], col_dict["max"], 10)
+            for val in np.linspace(lo, hi, 10)
         ]
 
     def make_maplibre_opacity_property(self, value, by=None):

@@ -1,0 +1,243 @@
+"""Synced filter controls: the map's filter is the state, a view's write moves the filter
+and is re-broadcast to every view, a view that mounts later sees the current state, and
+the bins follow the map (crossfilter)."""
+
+from datetime import date, datetime
+
+import pytest
+
+from mapso import synthetic
+from mapso.map import Map
+from mapso.map.controls import from_wire, to_wire
+from mapso.widget.controls import CategoryControl, RangeControl, SelectControl
+from testutil import AGG_POLICY
+
+WORLD = {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}
+EUROPE = {"_sw": {"lng": 0, "lat": 45}, "_ne": {"lng": 10, "lat": 55}}
+
+
+def _capture(widget):
+    """Every message the widget sends to the front end (`send_state` goes through _send)."""
+    sent = []
+    widget._send = lambda msg, buffers=None: sent.append(msg)
+    return sent
+
+
+def _view_writes(widget, **state):
+    """What marimo does with a view's write: `widget.set_state(state)` (under ipywidgets'
+    property lock, which is what normally suppresses the echo)."""
+    widget.set_state(state)
+
+
+@pytest.fixture
+def m():
+    df = synthetic.timestamped_points(n=3000, span_hours=24 * 365, bbox=(-10, 35, 30, 65))
+    m = Map()
+    m.add_data("ev", df, selected_by=["bounds"], simplification=AGG_POLICY)
+    m.add_layer("ev", "circle")
+    m.add_filter("ev", "ts")
+    m.add_filter("ev", "category", filter_type="multiselect")
+    m.show()
+    return m
+
+
+def test_controls_start_as_noops_from_the_scanned_histogram(m):
+    controls = m.controls()
+    assert set(controls) == {("ev", "ts"), ("ev", "category")}
+    t, c = controls[("ev", "ts")], controls[("ev", "category")]
+    assert isinstance(t, RangeControl) and isinstance(c, CategoryControl)
+
+    col = m.sources["ev"].columns["ts"]
+    assert t.kind == "time" and t.domain == [to_wire(col["min"], True), to_wire(col["max"], True)]
+    assert len(t.bins["x"]) == len(col["histogram"]) and t.bins["width"] > 0
+    assert t.selection is None  # no brush = keeps every row
+    assert c.options[0]["value"] == "alpha" and sorted(c.selected) == sorted(c.options[i]["value"] for i in range(4))
+    # merely displaying a control must not count as filtering (no raw full-res fallback)
+    assert all(f.is_noop() for f in m.filters["ev"].values())
+    assert m._source_filter_signature("ev") == ()
+
+
+def test_view_write_moves_the_filter_and_is_rebroadcast(m):
+    t = m.controls()[("ev", "ts")]
+    sent = _capture(t)
+    lo, hi = t.domain
+    mid = lo + (hi - lo) / 2
+    _view_writes(t, selection=[lo, mid])
+
+    f = m.filters["ev"]["ev_ts_range"]
+    assert f.range_lower == m.sources["ev"].columns["ts"]["min"]  # snapped to the exact min
+    assert f.range_upper == from_wire(mid, f.range_lower) and isinstance(f.range_upper, datetime)
+    assert not f.is_noop()
+    # ipywidgets' echo (dropped by marimo) AND our explicit update for every other view
+    assert [msg["method"] for msg in sent] == ["echo_update", "update"]
+    assert sent[-1]["state"] == {"selection": [lo, mid]}
+    # the map re-rendered under the filter: the bounds selection honours it
+    rows = m.get_data_in_bounds("ev", full_resolution=True).pl()
+    assert 0 < len(rows) < 3000 and rows["ts"].max() <= f.range_upper
+
+
+def test_clearing_or_brushing_the_whole_domain_is_a_noop(m):
+    t = m.controls()[("ev", "ts")]
+    f = m.filters["ev"]["ev_ts_range"]
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo + 1e9, hi - 1e9])
+    assert not f.is_noop()
+    _view_writes(t, selection=None)
+    assert f.is_noop() and f.range_lower == m.sources["ev"].columns["ts"]["min"]
+    _view_writes(t, selection=[lo, hi])
+    assert f.is_noop()
+
+
+def test_repeating_the_same_write_does_not_rerender(m, monkeypatch):
+    t = m.controls()[("ev", "ts")]
+    calls = []
+    monkeypatch.setattr(m, "_rerender_source", lambda name: calls.append(name))
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo, lo + (hi - lo) / 3])
+    assert calls == ["ev"]
+    _view_writes(t, selection=[lo, lo + (hi - lo) / 3])  # the echo from another view
+    assert calls == ["ev"]
+
+
+def test_a_date_column_gets_dates_back():
+    df = synthetic.dated_points(n=1500, n_days=400)
+    m = Map()
+    m.add_data("d", df, simplification=AGG_POLICY)
+    m.add_layer("d", "circle")
+    m.add_filter("d", "date")
+    m.show()
+    t = m.controls()[("d", "date")]
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo + 10 * 86400e3, lo + 20 * 86400e3])
+    f = m.filters["d"]["d_date_range"]
+    assert isinstance(f.range_lower, date) and not isinstance(f.range_lower, datetime)
+    assert (f.range_upper - f.range_lower).days == 10 and not f.is_noop()
+    _view_writes(t, selection=None)
+    assert f.is_noop()
+
+
+def test_category_clicks_filter_and_everything_selected_is_a_noop(m):
+    c = m.controls()[("ev", "category")]
+    f = m.filters["ev"]["ev_category_multiselect"]
+    sent = _capture(c)
+    _view_writes(c, selected=["alpha", "gamma"])
+    assert f.selected == ["alpha", "gamma"] and not f.is_noop()
+    assert sent[-1] == {"method": "update", "state": {"selected": ["alpha", "gamma"]}, "buffer_paths": []}
+    rows = m.get_data_in_bounds("ev", full_resolution=True).pl()
+    assert set(rows["category"].unique()) == {"alpha", "gamma"}
+    _view_writes(c, selected=[o["value"] for o in c.options])
+    assert f.is_noop()
+
+
+def test_controls_are_built_once_and_a_late_view_gets_the_current_state(m):
+    first = m.controls()
+    t = first[("ev", "ts")]
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo, lo + (hi - lo) / 4])
+    # a re-run returns the same widgets (the brush is kept, nothing is reset)
+    again = m.controls()
+    assert again[("ev", "ts")] is t and again[("ev", "category")] is first[("ev", "category")]
+    assert m.control("ev", "ts") is t and m.control("ev", "ev_ts_range") is t
+    # a view mounting now reads the model's state - the brush is a trait, not a message
+    state = t.get_state()
+    assert state["selection"] == [lo, lo + (hi - lo) / 4] and state["domain"] == [lo, hi]
+    assert "bins" in state and "current" in state
+
+
+def test_a_filter_added_later_gets_a_control(m):
+    assert ("ev", "value") not in m.controls()
+    m.add_filter("ev", "value")
+    assert isinstance(m.controls()[("ev", "value")], RangeControl)
+
+
+def test_programmatic_filter_change_syncs_the_control(m):
+    t = m.controls()[("ev", "ts")]
+    sent = _capture(t)
+    m._update_filter_property("ev", "ev_ts_range",
+                              {"range_lower": datetime(2020, 3, 1), "range_upper": datetime(2020, 4, 1)})
+    assert t.selection == [to_wire(datetime(2020, 3, 1), True), to_wire(datetime(2020, 4, 1), True)]
+    assert sent[-1]["state"] == {"selection": t.selection}  # pushed to every view
+    m._update_filter_property("ev", "ev_ts_range", {
+        "range_lower": m.sources["ev"].columns["ts"]["min"], "range_upper": m.sources["ev"].columns["ts"]["max"]})
+    assert t.selection is None
+
+
+def test_crossfilter_counts_follow_the_viewport_and_the_other_filters(m):
+    t, c = m.controls()[("ev", "ts")], m.controls()[("ev", "category")]
+    assert sum(t.current["count"]) == pytest.approx(3000) and sum(c.current.values()) == pytest.approx(3000)
+    assert set(c.current) == {"alpha", "beta", "gamma", "delta"}
+
+    # the category filter narrows the time histogram, but NOT its own bars
+    _view_writes(c, selected=["alpha"])
+    assert sum(t.current["count"]) == pytest.approx(750)
+    assert sum(c.current.values()) == pytest.approx(3000)
+
+    # a viewport narrows both; the time control still excludes only its own filter
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    in_view = m.get_data_in_bounds("ev", full_resolution=True).pl()  # under the category filter
+    assert 0 < len(in_view) < 750
+    assert sum(t.current["count"]) == pytest.approx(len(in_view))
+    assert c.current["alpha"] == pytest.approx(len(in_view))
+    assert sum(c.current.values()) > len(in_view)  # the other categories, in view, unfiltered
+    # the time control's bins line up with its static histogram grid
+    assert all(min(abs(x - b) for b in t.bins["x"]) < t.bins["width"] for x in t.current["x"])
+
+
+def test_crossfilter_can_be_switched_off(m):
+    m.crossfilter = False
+    t = m.controls()[("ev", "ts")]
+    assert t.current is None
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    assert t.current is None
+
+
+def test_filter_listeners_run_on_any_change(m):
+    seen = []
+    m.on_filter_change(lambda map_, src, name: seen.append((src, name)))
+    t = m.controls()[("ev", "ts")]
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo, lo + (hi - lo) / 2])
+    m._update_filter_property("ev", "ev_category_multiselect", {"selected": ["beta"]})
+    assert seen == [("ev", "ev_ts_range"), ("ev", "ev_category_multiselect")]
+
+
+def test_select_control_holds_and_rebroadcasts_its_value():
+    s = SelectControl({"Auto": "auto", "Viewport": "viewport"}, label="Selection")
+    assert s.value == "auto" and s.options[1] == {"label": "Viewport", "value": "viewport"}
+    sent = _capture(s)
+    seen = []
+    s.on_change(seen.append)
+    _view_writes(s, value="viewport")
+    assert seen == ["viewport"] and sent[-1]["state"] == {"value": "viewport"}
+    s.set_value("auto", notify=False)  # from Python: synced by traitlets, callbacks skipped
+    assert seen == ["viewport"] and sent[-1] == {"method": "update", "state": {"value": "auto"}, "buffer_paths": []}
+
+
+def test_marimo_wrappers_keep_their_shapes(m):
+    from mapso.ui.marimo import SyncedElement, filter_controls, filter_options, synced_select
+
+    controls, changed = filter_controls(m)
+    assert set(controls) == {("ev", "ts"), ("ev", "category")}
+    element = controls[("ev", "ts")]
+    assert isinstance(element, SyncedElement) and element.widget is m.controls()[("ev", "ts")]
+    assert filter_controls(m)[0][("ev", "ts")] is element  # wrapped once
+    assert changed() == 0
+    t = element.widget
+    lo, hi = t.domain
+    _view_writes(t, selection=[lo, lo + (hi - lo) / 2])
+    assert changed() == 1 and element.value == [lo, lo + (hi - lo) / 2]
+
+    panel, changed2 = filter_options(m)
+    assert changed2 is changed and type(panel).__name__ == "accordion"
+
+    mode = synced_select({"A": "a", "B": "b"})
+    assert mode.value == "a"
+    mode.value = "b"  # from Python
+    assert mode.value == "b" and mode.widget.value == "b"
+
+
+def test_wire_round_trips():
+    assert from_wire(to_wire(datetime(2021, 5, 6, 7, 8, 9), True), datetime(2020, 1, 1)) == datetime(2021, 5, 6, 7, 8, 9)
+    assert from_wire(to_wire(date(2021, 5, 6), True), date(2020, 1, 1)) == date(2021, 5, 6)
+    assert from_wire(to_wire(12, False), 0) == 12.0
+    assert to_wire(datetime(1970, 1, 2), True) == 86400e3

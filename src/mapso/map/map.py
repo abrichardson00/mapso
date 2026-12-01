@@ -7,6 +7,7 @@ from mapso.map.filters import Filter
 from mapso.map.helpers import normalize_theme, spatial_duckdb_connect
 from mapso.map.layers.layer import Layer
 from mapso.map.mixins import (
+    ControlsMixin,
     DataSourcesMixin,
     FilteringMixin,
     InteractionMixin,
@@ -17,7 +18,8 @@ from mapso.map.mixins import (
 from mapso.map.sources import Source
 
 
-class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, InteractionMixin, WidgetMixin):
+class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, SelectionMixin, InteractionMixin,
+          WidgetMixin):
     """
     A map: holds data sources, layers and filters, runs the DuckDB spatial queries,
     and builds a maplibre widget.
@@ -89,6 +91,12 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, SelectionMixin, Inter
         # layers/filters changed by the UI
         self.layers: dict[str, dict[str, Layer]] = {}
         self.filters: dict[str, Filter] = {}
+        # synced filter controls (ControlsMixin): one binding per (source, filter name),
+        # built on demand by controls(); listeners run after any filter change; with
+        # crossfilter the controls re-count their bins from the current map state
+        self._control_bindings = {}
+        self._filter_listeners = []
+        self.crossfilter = True
 
         # dataframes per source are kept up to date in these dictionaries
         self.data_in_bounds = {}

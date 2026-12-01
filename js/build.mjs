@@ -1,5 +1,7 @@
-// Build the widget into src/mapso/map/widget/static/: one ESM bundle (MapLibre and
-// mapbox-gl-draw included, so the widget needs no CDN) and one stylesheet.
+// Build the widgets into src/mapso/widget/static/: the map widget as one ESM bundle
+// (MapLibre and mapbox-gl-draw included, so it needs no CDN) plus its stylesheet, and the
+// control widgets (src/controls.js: range histogram, category list, select) as a second,
+// dependency-free bundle so a dashboard full of controls does not load MapLibre per control.
 import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
@@ -41,6 +43,16 @@ await build({
   legalComments: "eof",
   outfile: new URL("widget.js", out).pathname,
 });
+
+await build({
+  entryPoints: ["src/controls.js"],
+  bundle: true,
+  format: "esm",
+  minify: true,
+  target: "es2022",
+  outfile: new URL("controls.js", out).pathname,
+});
+writeFileSync(new URL("controls.css", out), readFileSync("src/controls.css", "utf8"));
 
 const css = [
   "node_modules/maplibre-gl/dist/maplibre-gl.css",

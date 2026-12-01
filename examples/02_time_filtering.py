@@ -19,8 +19,10 @@ def _(mo):
     # Time filtering
 
     A dataset with a high-cardinality `ts` timestamp column. The timestamp is scanned
-    automatically and exposed as a **range filter** — the histogram slider on the left.
-    Drag it to filter the points by time and watch them appear/disappear on the map.
+    automatically and exposed as a **range filter** — the brushable histogram on the left,
+    a synced control whose state is the map's filter (it shows the same in every view of
+    this notebook). Drag it to filter the points by time and watch them appear/disappear
+    on the map; the coloured bars re-count for the current viewport.
 
     Reactivity note: the `m` object is itself the reactive map widget — display it directly,
     and a cell calling `m.get_data_in_polygons(...)` re-runs on every pan/zoom/draw.

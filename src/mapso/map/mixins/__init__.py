@@ -1,3 +1,4 @@
+from .controls import ControlsMixin
 from .data import DataSourcesMixin
 from .filtering import FilteringMixin
 from .interaction import InteractionMixin
@@ -6,6 +7,7 @@ from .selection import SelectionMixin
 from .widget import WidgetMixin
 
 __all__ = [
+    "ControlsMixin",
     "DataSourcesMixin",
     "LayerApiMixin",
     "FilteringMixin",

@@ -6,10 +6,12 @@ import duckdb
 import numpy as np
 from duckdb import DuckDBPyConnection
 from maplibre.basemaps import Basemap, Carto, OpenFreeMap
+from matplotlib import colors as mcolors
 from pypalettes import load_cmap
 
 from mapso import config
 from mapso.logs import LOGGER
+from mapso.map import config as map_config
 
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
 
@@ -103,6 +105,37 @@ def buffer_wkt_polygon(wkt: str, duckdb_con: DuckDBPyConnection, buffer_fraction
         SELECT ST_AsText(geom) FROM buffered
     """
     return duckdb_con.execute(query).fetchone()[0]
+
+
+def _cielab_lightness(rgb) -> float:
+    """CIELAB L* (0 black .. 100 white) of an sRGB triple in 0..1."""
+    def linear(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (linear(float(c)) for c in rgb[:3])
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b  # relative luminance (D65 white = 1)
+    return 116 * y ** (1 / 3) - 16 if y > 0.008856 else 903.3 * y
+
+
+def colormap_lightness_range(cmap_name: str) -> tuple[float, float]:
+    """(darkest, lightest) CIELAB L* over the colours of a pypalettes colormap."""
+    cmap = load_cmap(cmap_name)
+    n = getattr(cmap, "N", 256)
+    colors = cmap.colors if hasattr(cmap, "colors") else [cmap(i / max(n - 1, 1)) for i in range(n)]
+    lightness = [_cielab_lightness(mcolors.to_rgb(c)) for c in colors]
+    return min(lightness), max(lightness)
+
+
+def colormap_is_map_safe(cmap_name: str,
+                         lightness_range: tuple[float, float] = map_config.COLORMAP_LIGHTNESS_RANGE) -> bool:
+    """Does every colour of the palette sit clear of white and black?
+
+    A class drawn in a near-white or near-black colour disappears into the basemap (black
+    on the default dark-matter style, white on positron), so the default palettes
+    (`map.config.COLORMAPS`) all have to pass this. Explicit `colormap=` choices are the
+    user's; `Layer` only logs when one fails.
+    """
+    lo, hi = colormap_lightness_range(cmap_name)
+    return lightness_range[0] <= lo and hi <= lightness_range[1]
 
 
 def render_cmap_png(cmap_name, width=300, height=25):

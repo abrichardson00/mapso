@@ -51,15 +51,21 @@ In marimo, a cell calling one of these re-runs automatically on every map intera
 **Marimo** (the map *is* a reactive UI element):
 
 ```python
-import polars as pl
-from mapso.ui.marimo import MarimoMap, filter_options
+from mapso.ui.marimo import MarimoMap
 
 m = MarimoMap()
-m.add_data("quakes", pl.read_csv("quakes.csv"), selected_by=["bounds", "polygon"])
+m.add_data("quakes", "quakes.csv", selected_by=["bounds", "polygon"])
 m.add_circle_layer("quakes", color_by="depth", size_by="magnitude")
 m.add_filter("quakes", "DateTime")          # adds a time-range filter
-# display: m, filter_options(m)             # in a marimo cell
+controls = m.controls()                     # one synced control per filter
+# display: m, controls[("quakes", "DateTime")]   # in marimo cells
 ```
+
+The controls (a brushable histogram, a category list) keep their state in the kernel, on
+the map's filter: a brush in any view - the notebook, a second tab, a marimo-studio view -
+moves the brush everywhere and filters the map, and a cell that references the control
+re-runs. Outputs stay plain Python/SQL over the map (`m.get_data_in_bounds(...)`), so a
+dashboard needs no linking code. See docs/user_guide/controls.md.
 
 **Jupyter / anywhere anywidget runs** (framework-neutral core):
 
@@ -93,7 +99,7 @@ src/mapso/
     bundle.py         serialize a map to a parquet + manifest bundle
   simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
                       NoSimplification) + backends/ (compute engines that execute a plan)
-  ui/marimo/          MarimoMap + filter_options / layer_options UI
+  ui/marimo/          MarimoMap + synced filter controls / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks (03–10)

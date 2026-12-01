@@ -25,7 +25,10 @@ single notebook renders a wall of maps:
 - **06_polygons.py** — fill layer (~37k oil & gas fields).
 - **07_heatmap.py** — heatmap (California earthquakes).
 - **08_earthquakes.py** — one dataset styled richly (size by magnitude, colour by depth)
-  with a time-range filter and polygon selection returning the underlying quakes.
+  with a synced time-range control (`m.controls()`), a synced selection-mode select, and
+  polygon/click selection returning the underlying quakes. Has a marimo-studio dashboard
+  view (`examples/__marimo__/studio/08_earthquakes`, served at `/dashboard/`): the brush
+  and the mode show the same in the notebook and the view.
 - **09_multi_layer.py** — several layers on one map: separate sources (fill + line +
   circle), and a single mixed-geometry source via `add_geometry_layer` (fill for polygons,
   line for lines + polygon outlines, circles for points, in one call).
@@ -42,7 +45,7 @@ geometry complexity (vertex density), so sparse points stay full while vertex-he
 lines/polygons are pre-simplified for zoomed-out views and shown in full when you zoom in.
 
 Styling is set with the per-type layer helpers, e.g.
-`m.add_circle_layer(src, color="Apricot", color_by="category", size=4, size_by="value")`,
+`m.add_circle_layer(src, color="Bold", color_by="category", size=4, size_by="value")`,
 `m.add_line_layer(..., width=..., width_by=...)`, `m.add_fill_extrusion_layer(..., height=..., height_by=...)`,
 `m.add_text_layer(..., text_by=...)`, `m.add_heatmap_layer(..., weight_by=...)`. `color`
 takes a colormap name or a solid colour (hex / named).

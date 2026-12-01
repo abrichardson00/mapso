@@ -114,6 +114,42 @@ def resolve_release(release: str = "latest") -> str:
     return resolved
 
 
+# the part index in an item link: https://stac.../{release}/{theme}/{type}/00012/00012.json
+_ITEM_RE = re.compile(r"/(\d{5})/\1\.json$")
+
+
+def part_bboxes(bboxes: list, items: list, what: str = "") -> list:
+    """The per-part-file bboxes of a collection, in item order.
+
+    STAC puts the collection's OVERALL extent first in ``extent.spatial.bbox`` and the
+    finer per-item boxes after it. Overture's catalogue followed that from release
+    2026-10-21.0 (513 boxes for 512 buildings files); earlier releases listed exactly one
+    box per item. Accept both: drop a leading box that is the union of the rest, and
+    insist on one box per item afterwards, in the order of the item links (whose hrefs
+    carry the part index), since the by-index pairing is what the whole client rests on.
+    """
+    if len(bboxes) == len(items) + 1 and len(items) > 0:
+        rest = bboxes[1:]
+        west, south = min(b[0] for b in rest), min(b[1] for b in rest)
+        east, north = max(b[2] for b in rest), max(b[3] for b in rest)
+        overall = bboxes[0]
+        if overall[0] <= west and overall[1] <= south and overall[2] >= east and overall[3] >= north:
+            bboxes = rest
+    if len(bboxes) != len(items):
+        raise RuntimeError(
+            f"Overture STAC collection for {what} lists {len(bboxes)} bboxes but "
+            f"{len(items)} items - the by-index pairing this client relies on no longer holds"
+        )
+    for position, item in enumerate(items):
+        match = _ITEM_RE.search(str(item.get("href", "")))
+        if match and int(match.group(1)) != position:
+            raise RuntimeError(
+                f"Overture STAC collection for {what}: item link {position} points at part "
+                f"{match.group(1)} - the item links are no longer in part order"
+            )
+    return bboxes
+
+
 @dataclass(frozen=True)
 class PartFile:
     """One Overture GeoParquet part file, with the bbox and row count STAC reports for it."""
@@ -152,14 +188,9 @@ class OvertureCatalog:
             f"{STAC_ROOT}/{prefix}/collection.json",
             f"{prefix}/collection.json",
         ))
-        bboxes = collection["extent"]["spatial"]["bbox"]
         items = [link for link in collection.get("links", []) if link.get("rel") == "item"]
-        if len(bboxes) != len(items):
-            raise RuntimeError(
-                f"Overture STAC collection for {self.theme}/{self.type} lists "
-                f"{len(bboxes)} bboxes but {len(items)} items - the by-index pairing this "
-                "client relies on no longer holds"
-            )
+        bboxes = part_bboxes(collection["extent"]["spatial"]["bbox"], items,
+                             f"{self.theme}/{self.type}")
 
         self.row_count: int = collection.get("table:row_count") or 0
         self.columns: list[str] = [c["name"] for c in collection.get("table:columns", [])]

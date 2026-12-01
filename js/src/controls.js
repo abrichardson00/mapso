@@ -1,0 +1,456 @@
+// mapso control widgets (an anywidget ESM module): a brushable histogram for a range
+// filter, a clickable category list for a multi-select filter, and a synced select.
+//
+// The same rule as the map widget (index.js): PYTHON OWNS THE VALUE. A view that brushes
+// or clicks writes the new value to its model; the kernel applies it (to the map filter)
+// and sends it back out to EVERY view as a state update - marimo does not relay one
+// browser's write to the other views by itself. So every view, including the one that
+// made the change, hears about every change the same way, through `change:<trait>`.
+// Each view ignores an update equal to what it already shows (the echo of its own write),
+// which is what stops the round trip from looping. A view that mounts later gets the
+// current value with the model's state, because the value is a trait, not a message.
+//
+// Nothing here assumes `location.origin` (marimo-studio serves views in a sandboxed
+// iframe) and there are no dependencies: the histogram is hand-drawn SVG.
+
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const sameSet = (a, b) => same([...(a ?? [])].sort(), [...(b ?? [])].sort());
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+const el = (tag, className, parent) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  parent?.appendChild(node);
+  return node;
+};
+const SVG_NS = "http://www.w3.org/2000/svg";
+const svg = (tag, attrs = {}, parent) => {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  parent?.appendChild(node);
+  return node;
+};
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const DAY_MS = 864e5;
+
+/** A timestamp (epoch ms, shown as UTC - the data is naive) at a precision that fits `span`. */
+const fmtTime = (ms, spanMs) => {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const ymd = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  if (spanMs > 4 * 365 * DAY_MS) return String(d.getUTCFullYear());
+  if (spanMs > 3 * DAY_MS) return ymd;
+  const hm = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  if (spanMs > 2 * 3600e3) return `${ymd} ${hm}`;
+  return `${ymd} ${hm}:${pad2(d.getUTCSeconds())}`;
+};
+
+const fmtNumber = (v) => {
+  if (!Number.isFinite(v)) return "";
+  const a = Math.abs(v);
+  if (a !== 0 && (a >= 1e9 || a < 1e-4)) return v.toExponential(2);
+  return String(Number(v.toPrecision(5)));
+};
+
+/** A count: crossfilter counts can be fractional (time-bucket weights), so round. */
+const fmtCount = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString("en-GB") : "");
+
+const formatter = (kind) => (v, span) => (kind === "time" ? fmtTime(v, span) : fmtNumber(v));
+
+/** The label / value / buttons strip above a control. */
+const head = (parent, label) => {
+  const strip = el("div", "mapso-control-head", parent);
+  const labelEl = el("span", "mapso-control-label", strip);
+  labelEl.textContent = label ?? "";
+  const valueEl = el("span", "mapso-control-value", strip);
+  return { strip, labelEl, valueEl };
+};
+
+// ---- range: a histogram with an x brush ---------------------------------------------
+
+const EDGE_PX = 6; // grab zone at each brush edge
+const MIN_BRUSH_PX = 2; // narrower than this on release = no brush
+
+function renderRange({ model, el: root }) {
+  const container = el("div", "mapso-control mapso-range", root);
+  const { labelEl, valueEl, strip } = head(container, model.get("label"));
+  const clearBtn = el("button", "mapso-control-btn", strip);
+  clearBtn.type = "button";
+  clearBtn.textContent = "clear";
+  clearBtn.title = "Clear the selection";
+  const plot = svg("svg", { class: "mapso-range-plot" }, container);
+  const barsG = svg("g", { class: "bars" }, plot);
+  const brushG = svg("g", { class: "brush" }, plot);
+  const overlay = svg("rect", { class: "overlay" }, plot);
+  const axisG = svg("g", { class: "axis" }, plot);
+
+  const fmt = () => formatter(model.get("kind"));
+  // what this view currently shows; compared with incoming updates to drop echoes
+  let shown = model.get("selection") ?? null;
+  let live = null; // the brush while dragging (data units), null when not dragging
+  let drag = null;
+
+  const geometry = () => {
+    const width = Math.max(container.clientWidth, 40);
+    const height = Math.max(Number(model.get("height")) || 64, 32);
+    const axisH = 14;
+    return { width, height, plotH: height - axisH, left: 1, right: width - 1 };
+  };
+  const domain = () => {
+    const d = model.get("domain") ?? [0, 1];
+    const lo = Number(d[0]);
+    const hi = Number(d[1]);
+    return hi > lo ? [lo, hi] : [lo, lo + 1];
+  };
+  const scale = (g) => {
+    const [lo, hi] = domain();
+    const k = (g.right - g.left) / (hi - lo);
+    return {
+      x: (v) => g.left + (v - lo) * k,
+      v: (px) => lo + (px - g.left) / k,
+    };
+  };
+
+  const selectionText = (sel) => {
+    const [lo, hi] = domain();
+    const f = fmt();
+    if (sel === null) return `${f(lo, hi - lo)} – ${f(hi, hi - lo)}`;
+    return `${f(sel[0], sel[1] - sel[0])} – ${f(sel[1], sel[1] - sel[0])}`;
+  };
+
+  const drawBars = (g, s) => {
+    barsG.replaceChildren();
+    const bins = model.get("bins") ?? {};
+    const xs = bins.x ?? [];
+    const counts = bins.count ?? [];
+    const width = Number(bins.width) || (domain()[1] - domain()[0]) / Math.max(xs.length, 1);
+    // crossfilter counts are keyed by bin INDEX, not by x: Python computes the current
+    // bins' x from the bin number, which can differ from the scanned histogram's x by
+    // float rounding, and an exact-x lookup would then draw nothing
+    const [lo] = domain();
+    const binOf = (x) => Math.round((Number(x) - lo) / width);
+    const current = model.get("current");
+    const curByBin = new Map();
+    if (current?.x) current.x.forEach((x, i) => curByBin.set(binOf(x), Number(current.count[i])));
+    const max = Math.max(1, ...counts.map(Number));
+    const sel = live ?? shown;
+    xs.forEach((x0, i) => {
+      const x = Number(x0);
+      const px = s.x(x);
+      const w = Math.max(1, s.x(x + width) - px - 0.5);
+      const h = (Number(counts[i]) / max) * g.plotH;
+      const out = sel !== null && (x + width < sel[0] || x > sel[1]);
+      svg("rect", {
+        class: `bar base${out ? " out" : ""}`,
+        x: px, y: g.plotH - h, width: w, height: h,
+      }, barsG);
+      if (curByBin.size) {
+        const c = curByBin.get(binOf(x)) ?? 0;
+        const hc = Math.min(g.plotH, (c / max) * g.plotH);
+        svg("rect", {
+          class: `bar cur${out ? " out" : ""}`,
+          x: px, y: g.plotH - hc, width: w, height: hc,
+        }, barsG);
+      }
+    });
+  };
+
+  const drawBrush = (g, s) => {
+    brushG.replaceChildren();
+    const sel = live ?? shown;
+    valueEl.textContent = selectionText(sel);
+    container.classList.toggle("has-selection", sel !== null);
+    if (sel === null) return;
+    const x0 = s.x(sel[0]);
+    const x1 = s.x(sel[1]);
+    svg("rect", { class: "body", x: x0, y: 0, width: Math.max(1, x1 - x0), height: g.plotH }, brushG);
+    svg("line", { class: "edge", x1: x0, x2: x0, y1: 0, y2: g.plotH }, brushG);
+    svg("line", { class: "edge", x1: x1, x2: x1, y1: 0, y2: g.plotH }, brushG);
+  };
+
+  const drawAxis = (g) => {
+    axisG.replaceChildren();
+    const [lo, hi] = domain();
+    const f = fmt();
+    const y = g.height - 3;
+    const left = svg("text", { x: g.left, y, "text-anchor": "start" }, axisG);
+    left.textContent = f(lo, hi - lo);
+    const right = svg("text", { x: g.right, y, "text-anchor": "end" }, axisG);
+    right.textContent = f(hi, hi - lo);
+  };
+
+  const draw = () => {
+    const g = geometry();
+    const s = scale(g);
+    plot.setAttribute("width", g.width);
+    plot.setAttribute("height", g.height);
+    plot.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
+    overlay.setAttribute("x", 0);
+    overlay.setAttribute("y", 0);
+    overlay.setAttribute("width", g.width);
+    overlay.setAttribute("height", g.plotH);
+    labelEl.textContent = model.get("label") ?? "";
+    drawBars(g, s);
+    drawBrush(g, s);
+    drawAxis(g);
+  };
+
+  // ---- brushing ----
+  const commit = (sel) => {
+    live = null;
+    if (same(sel, shown)) return draw();
+    shown = sel;
+    draw();
+    model.set("selection", sel);
+    model.save_changes();
+  };
+
+  const hit = (px) => {
+    const sel = shown;
+    if (sel === null) return "new";
+    const s = scale(geometry());
+    const x0 = s.x(sel[0]);
+    const x1 = s.x(sel[1]);
+    if (Math.abs(px - x0) <= EDGE_PX) return "left";
+    if (Math.abs(px - x1) <= EDGE_PX) return "right";
+    if (px > x0 && px < x1) return "move";
+    return "new";
+  };
+  const localX = (e) => e.clientX - plot.getBoundingClientRect().left;
+
+  overlay.addEventListener("pointermove", (e) => {
+    if (drag !== null) return;
+    const mode = hit(localX(e));
+    overlay.style.cursor = mode === "move" ? "move" : mode === "new" ? "crosshair" : "ew-resize";
+  });
+  overlay.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    overlay.setPointerCapture(e.pointerId);
+    const px = localX(e);
+    const g = geometry();
+    const s = scale(g);
+    const mode = hit(px);
+    drag = { mode, startPx: px, start: shown, g, s, moved: false };
+    if (mode === "new") live = null;
+  });
+  overlay.addEventListener("pointermove", (e) => {
+    if (drag === null) return;
+    const { mode, startPx, start, g, s } = drag;
+    const [lo, hi] = domain();
+    const px = clamp(localX(e), g.left, g.right);
+    if (Math.abs(px - startPx) >= 1) drag.moved = true;
+    if (mode === "new") {
+      const a = s.v(Math.min(px, startPx));
+      const b = s.v(Math.max(px, startPx));
+      live = [a, b];
+    } else if (mode === "move") {
+      const w = start[1] - start[0];
+      let a = s.v(s.x(start[0]) + (px - startPx));
+      a = clamp(a, lo, hi - w);
+      live = [a, a + w];
+    } else if (mode === "left") {
+      const v = s.v(px);
+      live = v <= start[1] ? [v, start[1]] : [start[1], v];
+    } else {
+      const v = s.v(px);
+      live = v >= start[0] ? [start[0], v] : [v, start[0]];
+    }
+    const sel = live;
+    live = sel;
+    drawBars(g, s);
+    drawBrush(g, s);
+  });
+  const endDrag = (e) => {
+    if (drag === null) return;
+    const { mode, moved, s } = drag;
+    drag = null;
+    const sel = live;
+    live = null;
+    if (!moved) {
+      // a click outside the brush clears it; a click on it leaves it alone
+      if (mode === "new" && shown !== null) commit(null);
+      else draw();
+      return;
+    }
+    if (sel === null) return draw();
+    const [lo, hi] = domain();
+    const a = clamp(sel[0], lo, hi);
+    const b = clamp(sel[1], lo, hi);
+    if (s.x(b) - s.x(a) < MIN_BRUSH_PX) return commit(null);
+    // snapped to the domain edges, so a brush over everything is exactly "no filter"
+    commit([a, b]);
+    void e;
+  };
+  overlay.addEventListener("pointerup", endDrag);
+  overlay.addEventListener("pointercancel", endDrag);
+  overlay.addEventListener("dblclick", () => commit(null));
+  clearBtn.addEventListener("click", () => commit(null));
+
+  // ---- python -> view ----
+  const onSelection = () => {
+    const incoming = model.get("selection") ?? null;
+    if (same(incoming, shown)) return; // the echo of our own write, or a repeat
+    shown = incoming;
+    live = null;
+    drag = null;
+    draw();
+  };
+  model.on("change:selection", onSelection);
+  const redraws = ["change:bins", "change:current", "change:domain", "change:label", "change:kind", "change:height"];
+  for (const ev of redraws) model.on(ev, draw);
+
+  const observer = new ResizeObserver(() => draw());
+  observer.observe(container);
+  draw();
+
+  return () => {
+    observer.disconnect();
+    model.off("change:selection", onSelection);
+    for (const ev of redraws) model.off(ev, draw);
+  };
+}
+
+// ---- category: a clickable list of values with count bars ----------------------------
+
+function renderCategory({ model, el: root }) {
+  const container = el("div", "mapso-control mapso-category", root);
+  const { labelEl, valueEl, strip } = head(container, model.get("label"));
+  const allBtn = el("button", "mapso-control-btn", strip);
+  allBtn.type = "button";
+  allBtn.textContent = "all";
+  const noneBtn = el("button", "mapso-control-btn", strip);
+  noneBtn.type = "button";
+  noneBtn.textContent = "none";
+  const rows = el("div", "mapso-category-rows", container);
+
+  let shown = [...(model.get("selected") ?? [])];
+
+  const draw = () => {
+    rows.replaceChildren();
+    labelEl.textContent = model.get("label") ?? "";
+    const options = model.get("options") ?? [];
+    const current = model.get("current");
+    const selected = new Set(shown.map((v) => JSON.stringify(v)));
+    const max = Math.max(1, ...options.map((o) => Number(o.count) || 0));
+    valueEl.textContent = `${selected.size} of ${options.length}`;
+    for (const option of options) {
+      const key = JSON.stringify(option.value);
+      const on = selected.has(key);
+      const row = el("div", `mapso-category-row${on ? " on" : ""}`, rows);
+      el("span", "box", row);
+      const name = el("span", "name", row);
+      name.textContent = String(option.value);
+      name.title = String(option.value);
+      const bar = el("span", "bar", row);
+      const base = el("i", "base", bar);
+      base.style.width = `${((Number(option.count) || 0) / max) * 100}%`;
+      let shownCount = option.count;
+      if (current !== null && current !== undefined) {
+        const c = Number(current[String(option.value)] ?? 0);
+        const cur = el("i", "cur", bar);
+        cur.style.width = `${Math.min(100, (c / max) * 100)}%`;
+        shownCount = c;
+      }
+      const n = el("span", "n", row);
+      n.textContent = shownCount === null || shownCount === undefined ? "" : fmtCount(Number(shownCount));
+      row.addEventListener("click", (e) => {
+        // click toggles one value; alt/meta-click keeps only that value
+        const only = e.altKey || e.metaKey;
+        const next = only
+          ? [option.value]
+          : on ? shown.filter((v) => JSON.stringify(v) !== key) : [...shown, option.value];
+        commit(next);
+      });
+    }
+  };
+
+  const commit = (next) => {
+    if (sameSet(next, shown)) return;
+    shown = [...next];
+    draw();
+    model.set("selected", shown);
+    model.save_changes();
+  };
+  allBtn.addEventListener("click", () => commit((model.get("options") ?? []).map((o) => o.value)));
+  noneBtn.addEventListener("click", () => commit([]));
+
+  const onSelected = () => {
+    const incoming = model.get("selected") ?? [];
+    if (sameSet(incoming, shown)) return; // our own echo
+    shown = [...incoming];
+    draw();
+  };
+  model.on("change:selected", onSelected);
+  const redraws = ["change:options", "change:current", "change:label"];
+  for (const ev of redraws) model.on(ev, draw);
+  draw();
+  return () => {
+    model.off("change:selected", onSelected);
+    for (const ev of redraws) model.off(ev, draw);
+  };
+}
+
+// ---- select: one value out of a list -------------------------------------------------
+
+function renderSelect({ model, el: root }) {
+  const container = el("div", "mapso-control mapso-select", root);
+  const label = el("label", "", container);
+  const labelEl = el("span", "mapso-control-label", label);
+  const select = el("select", "", label);
+
+  let shown = model.get("value") ?? null;
+  const keyOf = (v) => JSON.stringify(v ?? null);
+
+  const draw = () => {
+    labelEl.textContent = model.get("label") ?? "";
+    select.replaceChildren();
+    const options = model.get("options") ?? [];
+    options.forEach((option, i) => {
+      const o = el("option", "", select);
+      o.value = String(i);
+      o.textContent = String(option.label ?? option.value);
+    });
+    const index = options.findIndex((o) => keyOf(o.value) === keyOf(shown));
+    select.selectedIndex = index;
+  };
+
+  select.addEventListener("change", () => {
+    const options = model.get("options") ?? [];
+    const option = options[Number(select.value)];
+    if (option === undefined || keyOf(option.value) === keyOf(shown)) return;
+    shown = option.value;
+    model.set("value", shown);
+    model.save_changes();
+  });
+
+  const onValue = () => {
+    const incoming = model.get("value") ?? null;
+    if (keyOf(incoming) === keyOf(shown)) return; // our own echo
+    shown = incoming;
+    draw();
+  };
+  model.on("change:value", onValue);
+  const redraws = ["change:options", "change:label"];
+  for (const ev of redraws) model.on(ev, draw);
+  draw();
+  return () => {
+    model.off("change:value", onValue);
+    for (const ev of redraws) model.off(ev, draw);
+  };
+}
+
+const RENDERERS = { range: renderRange, category: renderCategory, select: renderSelect };
+
+function render({ model, el: root }) {
+  const kind = model.get("control");
+  const impl = RENDERERS[kind];
+  if (impl === undefined) {
+    root.textContent = `mapso: unknown control ${JSON.stringify(kind)}`;
+    return;
+  }
+  return impl({ model, el: root });
+}
+
+export default { render };

@@ -92,6 +92,10 @@ class FilteringMixin:
         self.bound_updated_needed = True
         self.polygon_selection_update_needed = True
 
+        # synced controls: mirror the filter into its control, re-count the others
+        # (crossfilter), notify listeners (ControlsMixin)
+        self._after_filter_change(source_name, filter_name)
+
 
     def _apply_client_side_filter(self, source_name: str):
         """
@@ -168,7 +172,8 @@ class FilteringMixin:
                 *sel_plan, sel_bbox, filter_sql, weight_sql, raw_filter_sql)
 
 
-    def _build_source_filter_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False):
+    def _build_source_filter_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False,
+                                 exclude: str | None = None):
         """
         Combine filter SQL conditions for one source with 'AND', as applied to the table
         `zoom` fetches (via source.render_filter_condition, so e.g. the cube can widen a
@@ -177,18 +182,20 @@ class FilteringMixin:
         By default only SERVER-side filters are included - this is the render path, where
         client-side filters act via the maplibre set_filter instead. Selection queries pass
         include_client_side=True: a selection is a data query, so it should honour every
-        active filter (client-side ones have a valid SQL condition too).
+        active filter (client-side ones have a valid SQL condition too). `exclude` leaves
+        one filter (by name) out - a control's crossfilter counts against the OTHER filters.
         """
         source = self.sources[source_name]
         sql_filter_string = ""
-        for filter in self.filters[source_name].values():
-            if (filter.client_side and not include_client_side) or filter.is_noop():
+        for filter_name, filter in self.filters[source_name].items():
+            if (filter.client_side and not include_client_side) or filter.is_noop() or filter_name == exclude:
                 continue
             sql_filter_string += f"AND {source.render_filter_condition(filter, zoom)}\n"
         return sql_filter_string
 
 
-    def _build_time_weight_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False) -> str:
+    def _build_time_weight_sql(self, source_name: str, zoom: int | float, include_client_side: bool = False,
+                               exclude: str | None = None) -> str:
         """
         A per-row SQL weight for aggregating sources (the cube), = product of each filter's
         render_time_weight. Scales a bucket's aggregated count by the fraction the selection
@@ -197,8 +204,8 @@ class FilteringMixin:
         """
         source = self.sources[source_name]
         weights = []
-        for filter in self.filters[source_name].values():
-            if (filter.client_side and not include_client_side) or filter.is_noop():
+        for filter_name, filter in self.filters[source_name].items():
+            if (filter.client_side and not include_client_side) or filter.is_noop() or filter_name == exclude:
                 continue
             w = source.render_time_weight(filter, zoom)
             if w != "1.0":

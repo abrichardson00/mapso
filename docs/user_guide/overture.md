@@ -9,7 +9,7 @@ from mapso.ui.marimo import MarimoMap
 
 m = MarimoMap()
 m.add_overture("buildings", theme="buildings", bbox=(-0.14, 51.49, -0.07, 51.53))
-m.add_fill_layer("buildings", color_by="height", colormap="Sunset")
+m.add_fill_layer("buildings", color_by="height", colormap="Sunset2")
 m
 ```
 

@@ -32,8 +32,10 @@ scripts/check_wasm_extensions.sh                # can mapso run in Pyodide yet? 
 src/mapso/
   map/
     map.py            Map core: sources + layers + filters + view state (mixins)
-    mixins/           data (add_data/selection state), layer_api, filtering,
-                      selection, interaction (view updates + render cache), widget
+    mixins/           data (add_data/selection state), layer_api, filtering, controls
+                      (Map.controls(), crossfilter counts), selection, interaction
+                      (view updates + render cache), widget
+    controls.py       filter <-> control bindings (wire conversion, crossfilter SQL)
     inputs/           everything add_data accepts, reduced to one DuckDB relation:
                       base.py (the DataInput protocol), frames.py, files.py, duckdb.py,
                       ibis.py, geometry.py (the geometry resolver), fingerprint.py
@@ -52,9 +54,12 @@ src/mapso/
   simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
                       NoSimplification) + backends/ (compute engines that execute a
                       plan: DuckDB today, e.g. Spark SQL + Sedona later)
-  widget/             MapWidget: mapso's own MapLibre anywidget (widget.py) + its built
-                      bundle (static/widget.js, widget.css - built from js/, committed)
-  ui/marimo/          MarimoMap + filter_options / layer_options UI
+  widget/             MapWidget: mapso's own MapLibre anywidget (widget.py) + the synced
+                      filter controls (controls.py: RangeControl, CategoryControl,
+                      SelectControl) + their built bundles (static/widget.js, widget.css,
+                      controls.js, controls.css - built from js/, committed)
+  ui/marimo/          MarimoMap + filter_options (controls as reactive marimo elements,
+                      synced_select) / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks
@@ -179,9 +184,11 @@ resolution is never cached at all (it streams). `_fetch` falls back to a stale c
 when the network fails, so re-fetching every run does not make flaky connectivity fatal.
 
 **Which files a viewport needs** comes from Overture's STAC catalogue (`catalog.py`):
-`collection.json` carries one bbox per part file in the same order as its `item` links,
-and the S3 bucket listing maps each `part-{NNNNN}-` index to its object key in one
-request - so no per-item JSON is ever fetched. Two cached HTTP requests then answer every
+`collection.json` carries one bbox per part file in the same order as its `item` links
+(since release 2026-10-21.0 preceded by the collection's OVERALL extent, as STAC
+specifies - `part_bboxes` drops a leading box that contains the rest and checks the item
+hrefs are in part order), and the S3 bucket listing maps each `part-{NNNNN}-` index to its
+object key in one request - so no per-item JSON is ever fetched. Two cached HTTP requests then answer every
 viewport offline. A London viewport reads 2 of 512 buildings files: ~7s instead of ~112s.
 
 **The streaming guard** (`_can_read_raw`): a viewport touching more than
@@ -196,7 +203,10 @@ which is a true upper bound but a poor predictor (a London buildings viewport bo
 of defence, since a source with no tiles has no coarser fallback).
 
 **Theme specs** (`schema.py`) declare the flattening projection and the
-dimension/measure/passthrough split per `(theme, type)`. Declaring roles replaces
+dimension/measure/passthrough split per `(theme, type)`. A new release can change the
+schema (2026-10-21.0 dropped places' `categories` struct; `taxonomy."primary"` replaces
+it) - the first symptom is a Binder Error on the projection when the pyramid rebuilds, and
+`collection.json`'s `table:columns` lists the current columns. Declaring roles replaces
 `_classify_columns`' `COUNT(DISTINCT)` probes, which are impossible against 2.5 billion
 rows. Keep dimensions LOW cardinality: they are the tile group key, and a high-cardinality
 one fragments every spatial bin down to single features (using `categories.primary`, ~1,500
@@ -329,7 +339,12 @@ unsimplified features).
 Render-cache hysteresis lives in mixins/interaction.py: world regime (coarsest tile,
 whole-world dataset held once on the layer) vs dynamic regime (buffered-viewport
 superset, `render_buffer_fraction=0.2`, refetch only on `zoom_hysteresis=1.0` zoom moves
-or viewport escape).
+or viewport escape). A zoom move only counts when it changes what is fetched: the
+zoom-matched tile level changed, OR the last fetch was downgraded by the feature budget
+(`state["plan"] != source.path_for_zoom(zoom)`). The second test matters past the pyramid
+top, where every zoom maps to the same "full-res" level: without it a dense viewport
+downgraded to the top tile (Overture buildings over London at z12) was held through every
+zoom-in, since the shrinking viewport never leaves the buffered bounds either.
 
 **Selection**: sources added with `selected_by=["bounds", "polygon", "click"]` return
 lazy DuckDB relations (`get_data_in_bounds()`, `get_data_in_polygon(s)`,
@@ -374,7 +389,73 @@ marimo-studio views do both of those things.
   `line-dasharray` that MapLibre 5.3 rejects.
 - Tooltips are `{{ column }}` templates (values HTML-escaped). There is no mustache.
 - Rebuild after touching `js/`: `cd js && npm install && npm run build`. anywidget reads
-  `_esm` at import time, so restart the kernel/server to pick a new bundle up.
+  `_esm` at import time, so restart the kernel/server to pick a new bundle up. The build
+  writes two bundles: the map (js/src/index.js, MapLibre included) and the controls
+  (js/src/controls.js, dependency-free) so a dashboard of controls does not load MapLibre
+  per control.
+
+## Architecture: synced controls
+
+`Map.controls()` (mixins/controls.py) returns one synced widget per filter, keyed by
+`(source, column)`: a `RangeControl` (histogram + x brush) for a `RangeFilter`, a
+`CategoryControl` (clickable value list) for a `MultiSelectFilter`. `synced_select` is a
+one-of-many choice with the same mechanics for things that are not map filters (08's
+selection mode). They exist because of a marimo fact:
+
+- **marimo keeps an input element's value in the browser that set it.** The kernel
+  receives it and stores it (`session_view.ui_values`), but only replays it to a view that
+  (re)connects - it never sends it to the OTHER open views. An `mo.ui.altair_chart` brush
+  filtered the map everywhere, but a second tab or a marimo-studio view never showed the
+  brush. Swapping in another marimo element cannot help. Rule: anything that must look
+  the same in every view has to come from state the kernel owns and pushes.
+
+So the controls are built like `MapWidget`:
+- **The map is the single state store.** A control is a VIEW of `map.filters[source][name]`,
+  never the owner of a value (`map/controls.py`: `RangeBinding`, `CategoryBinding`). A
+  view's write becomes `_update_filter_property(...)`; the control starts from the
+  filter's current state, so re-creating it or mounting a new view shows the brush that
+  is applied. A fresh filter keeps every row, so a fresh control has no brush / all
+  selected, which `Filter.is_noop()` leaves out of the render SQL - displaying a control
+  never triggers the raw full-res fallback.
+- **Every change is re-sent to EVERY view** (`widget/controls.py: SyncedControl`). A
+  view's write arrives under ipywidgets' property lock, which suppresses the echo, and
+  marimo drops the `echo_update` it would send anyway - exactly why the other views never
+  heard. The control calls `send_state(trait)` itself after applying a view's write; the
+  JS ignores an update equal to what it already shows, so the round trip ends there.
+- **Wire units**: numbers as-is, timestamps as epoch ms (naive = UTC). Back in Python the
+  value takes the type of the column's min (`from_wire`): dates for a DATE column, so the
+  filter's bounds stay comparable with the column and `is_noop` keeps working. A brush at
+  the domain edge snaps to the column's exact min/max objects (a full-width brush is
+  provably a no-op).
+- **Crossfilter** (`map.crossfilter`, default True): after each view update and filter
+  change every control re-counts its bins for the viewport and the OTHER filters on its
+  source (`_crossfilter_read`: the zoom-matched tile, bbox-pruned, with the render's
+  time-bucket widening/weighting, `exclude=` on the filter-SQL builders) and pushes them
+  as its `current` trait. Exact for dimensions and at full resolution; a measure on an
+  aggregated tile is binned by its per-bin mean (the render's estimate). The JS matches
+  current bins to the scanned histogram by bin INDEX, not x (float rounding).
+- **marimo binds a widget's comm, and the virtual file serving its ESM, to the cell that
+  CREATED the widget** (`CommLifecycleItem`, `VirtualFileLifecycleItem`) and disposes
+  both when that cell re-runs: a ModelClose to every view, the JS unserved. A control is
+  created by whichever cell first calls `m.controls()` - usually one that references `m`
+  and so re-runs on every pan - while the widget lives on, held by the map. Every view
+  then reported "Model not found" after the first map move. `ui/marimo/filter_options.py:
+  bind_widget_to_cell` moves those two lifecycle items to the MAP's cell
+  (`MarimoMap._home_cell_id`), so they are disposed when the map is rebuilt, like the map
+  widget's own; `ensure_widget_open` re-opens a comm under the same model id if one gets
+  closed anyway. This reaches into marimo's `cell_lifecycle_registry` (no public API
+  hands a resource to another cell) - re-check it when marimo is upgraded.
+- **Reactivity in marimo**: the wrapped elements are `mo.ui.anywidget`s (`SyncedElement`,
+  `.value` = the control's value), so a cell that references one re-runs on a change from
+  ANY view. `m.filters_changed()` (a `mo.state` getter, also returned by
+  `filter_controls`/`filter_options`) is for cells that reference only the map. A widget
+  is wrapped exactly once (`synced_element` caches on the map): two elements sharing one
+  comm would only re-run the last one's cells.
+- **Browser verification**: `scripts/check_synced_controls.py` drives the notebook and the
+  Studio view of 08 (served at `/` and `/dashboard/` of a headless `marimo edit`) in two
+  Playwright pages and asserts the brush, the select and the kernel's counts in both
+  directions, plus a late-mounting view. Kill a server with `fuser -k <port>/tcp`, not
+  `pkill -f` (which can kill your own shell).
 
 ## Gotchas / constraints
 
@@ -393,6 +474,15 @@ marimo-studio views do both of those things.
   lines (feature counts); debug-level per-query detail (scans, index, date normalisation).
   Enable with `configure_logging("INFO")` (or `"DEBUG")` in the notebook/app; the library
   is silent by default.
+- **Default palettes must stay clear of white and black.** `map/config.py: COLORMAPS`
+  (the layer-options UI's choices, the first one the default) are pypalettes names whose
+  every colour has CIELAB L* within `COLORMAP_LIGHTNESS_RANGE` (25-85), checked by
+  `helpers.colormap_is_map_safe` and enforced by tests/test_colormaps.py: a class drawn
+  near-black vanishes on the default dark-matter basemap, near-white on positron (the
+  old "Amethyst" ended in #000000, "Sunset" in cream). An explicit `colormap=` that fails
+  is honoured but logged. A feature with no value in the colour-by column (a NULL
+  height, an unseen category) draws in `MISSING_VALUE_COLOR` (mid grey): MapLibre's own
+  fallback for a colour expression that yields nothing is black.
 - **add_layer / add_filter are idempotent** (so re-running a notebook cell is safe): the
   dict key is the identity and re-adding an existing key is a no-op that returns the
   existing object — no `_2`/`_3` suffixes. `add_filter`: one filter per (source, column,

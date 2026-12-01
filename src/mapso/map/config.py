@@ -1,5 +1,24 @@
 
-COLORMAPS = ["Apricot", "Amethyst", "Andri", "Anemone", "Antique", "Archambault"]
+# The default palettes offered for layers (the first is the default colormap). Every
+# entry must pass helpers.colormap_is_map_safe: no colour lighter or darker than
+# COLORMAP_LIGHTNESS_RANGE (CIELAB L*), because a near-white or near-black class vanishes
+# into the basemap - black on the default dark-matter, white on positron (the old
+# "Amethyst" ended in #000000, "Anemone" in #F1F4EE). tests/test_colormaps.py enforces it.
+# The first six are qualitative (categories), then two sequential (numeric columns) and
+# one diverging.
+COLORMAPS = [
+    "Hokusai1", "Tiepolo", "Nizami", "Derain", "Antique", "Bold",
+    "Starfish", "Sunset2",
+    "OskarSchlemmer",
+]
+COLORMAP_LIGHTNESS_RANGE = (25.0, 85.0)  # CIELAB L* bounds every default palette colour must respect
+
+# colour for a feature the colour-by column says nothing about: a NULL (Overture buildings
+# mostly have no height; a tile bin whose members all lack one is NULL too) or a category
+# value the column scan never saw. Without it MapLibre falls back to ITS default, which
+# is black - invisible on the default dark basemap. A mid grey reads as "no data" on both
+# light and dark basemaps.
+MISSING_VALUE_COLOR = "#888888"
 
 MIN_ZOOM_SIMPLIFIED = 4
 

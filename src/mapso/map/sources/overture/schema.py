@@ -67,18 +67,20 @@ THEME_SPECS: dict[str, ThemeSpec] = {
             "id", _NAME,
             # the TOP of Overture's category hierarchy: 13 values (food_and_drink,
             # shopping, health_care, ...) - a legend you can read and a dimension the cube
-            # can actually aggregate on. categories.primary has ~1,500 values, which
+            # can actually aggregate on. taxonomy.primary has ~1,500 values, which
             # fragments every spatial bin down to single features: as a dimension it made
-            # the finest tile hold every row and the extract 180MB.
+            # the finest tile hold every row and the extract 180MB. (Release 2026-10-21.0
+            # dropped the old `categories` struct; `taxonomy` carries primary, hierarchy
+            # and alternates in both the old and the new schema.)
             "taxonomy.hierarchy[1] AS category",
-            'categories."primary" AS subcategory',
+            'taxonomy."primary" AS subcategory',
             "confidence",
             "addresses[1].country AS country",
         ],
         dimensions=["category", "country"],
         measures=["confidence"],
         passthrough=["id", "name", "subcategory"],
-        description="points of interest (74 million worldwide) with category and confidence",
+        description="points of interest (88 million worldwide) with category and confidence",
     ),
     "divisions/division_area": ThemeSpec(
         select=[

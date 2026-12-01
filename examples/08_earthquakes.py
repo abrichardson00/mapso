@@ -20,7 +20,7 @@ def imports():
     import polars as pl
     from pathlib import Path
 
-    from mapso.ui.marimo import MarimoMap, filter_controls
+    from mapso.ui.marimo import MarimoMap, synced_select
 
     def data_dir():
         for p in [Path.cwd(), *Path.cwd().parents]:
@@ -29,7 +29,7 @@ def imports():
         raise FileNotFoundError("test_data/ not found - run from the repo")
 
     DATA = data_dir()
-    return DATA, MarimoMap, duckdb, filter_controls, mo, pl
+    return DATA, MarimoMap, duckdb, mo, pl, synced_select
 
 
 @app.cell
@@ -41,6 +41,11 @@ def intro(mo):
     magnitude** and **coloured by depth**. Drag the time histogram to filter by year,
     draw a polygon (top-right control) or click a quake to pull the matching rows out
     as a dataframe; the summary and charts below follow the selection.
+
+    The histogram and the selection-mode control are mapso's **synced controls**: their
+    state lives in the kernel (the map's filter), so a brush dragged here moves the brush
+    in every other view of this notebook (another tab, the Studio dashboard) and the
+    histogram re-counts itself for the current viewport.
     """)
     return
 
@@ -64,7 +69,7 @@ def build_map(DATA, MarimoMap, duckdb):
         source,
         selected_by=["bounds", "polygon", "click"],
     )
-    m.add_circle_layer("quakes", colormap="Anemone", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
+    m.add_circle_layer("quakes", colormap="Sunset2", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
     m.add_filter("quakes", "DateTime")  # range filter on the (bucketed) timestamp
     return m, quakes
 
@@ -76,24 +81,28 @@ def map_view(m):
 
 
 @app.cell
-def time_filter(filter_controls, m):
-    # one brushable histogram per range filter; brushing the DateTime chart filters the map
-    charts, filters_changed = filter_controls(m)
-    time_filter_chart = charts[("quakes", "DateTime")]
+def time_filter(m):
+    # one synced control per filter: a brushable histogram for the DateTime range. Its
+    # state IS the map's filter, so the brush shows the same in every view and a cell
+    # that references `time_filter_chart` re-runs on every brush, wherever it happened.
+    controls = m.controls()
+    time_filter_chart = controls[("quakes", "DateTime")]
     time_filter_chart
-    return filters_changed, time_filter_chart
+    return (time_filter_chart,)
 
 
 @app.cell
-def selection_mode(mo):
-    mode = mo.ui.dropdown(
-        options={
+def selection_mode(synced_select):
+    # a synced select (not mo.ui.dropdown, whose value stays in the browser that set it):
+    # the chosen mode lives in the kernel and shows the same in every view
+    mode = synced_select(
+        {
             "Auto (polygons › click › viewport)": "auto",
             "Viewport": "viewport",
             "Drawn polygons": "polygons",
             "Clicked point": "click",
         },
-        value="Auto (polygons › click › viewport)",
+        value="auto",
         label="Selection",
     )
     mode
@@ -101,10 +110,10 @@ def selection_mode(mo):
 
 
 @app.cell
-def selection(filters_changed, m, mode):
-    # re-runs on pan/zoom/draw/click (references m), on the time filter (filters_changed())
-    # and on the mode dropdown. Every getter honours the active time filter.
-    filters_changed()
+def selection(m, mode, time_filter_chart):
+    # re-runs on pan/zoom/draw/click (references m), on the time brush (references the
+    # control) and on the mode control. Every getter honours the active time filter.
+    time_filtered = time_filter_chart.value is not None  # a brush is applied
     has_polygons = len(m.drawn_polygons) > 0
     has_click = m.new_click is not None
     selection_scope = mode.value
@@ -121,11 +130,11 @@ def selection(filters_changed, m, mode):
     selected_quakes = rel.project(
         "DateTime, Latitude, Longitude, Depth, Magnitude, MagType, NbStations, EventID"
     ).pl()
-    return selected_quakes, selection_scope
+    return selected_quakes, selection_scope, time_filtered
 
 
 @app.cell
-def summary(m, mo, pl, quakes, selected_quakes, selection_scope):
+def summary(m, mo, pl, quakes, selected_quakes, selection_scope, time_filtered):
     # JSON-friendly headline numbers for the selection (projected into the Studio view)
     time_filter_range = next(iter(m.filters["quakes"].values()))
     n = len(selected_quakes)
@@ -143,6 +152,7 @@ def summary(m, mo, pl, quakes, selected_quakes, selection_scope):
         "mean_depth_km": float(selected_quakes["Depth"].mean()) if n else None,
         "first": selected_quakes["DateTime"].min().isoformat() if n else None,
         "last": selected_quakes["DateTime"].max().isoformat() if n else None,
+        "time_filtered": time_filtered,
         "filter_from": str(time_filter_range.range_lower),
         "filter_to": str(time_filter_range.range_upper),
         "strongest": None

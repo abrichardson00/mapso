@@ -46,7 +46,7 @@ def _(AIS_CSV, MarimoMap, filter_options):
         persist_parquet_files=True, 
         override_big_data_warning=True
     )
-    m.add_line_layer("ais", colormap="Archambault", color_by="vessel_type_detail_level_2", width=1, opacity=0.6)
+    m.add_line_layer("ais", colormap="Nizami", color_by="vessel_type_detail_level_2", width=1, opacity=0.6)
     m.add_filter('ais', 'event_date_end', filter_type='range')
 
     filters, filters_changed = filter_options(m)

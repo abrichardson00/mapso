@@ -5,6 +5,12 @@ import marimo as mo
 
 from mapso.logs import LOGGER
 from mapso.map import Map
+from mapso.ui.marimo.filter_options import (
+    SyncedElement,
+    current_cell_id,
+    filters_changed,
+    synced_element,
+)
 
 
 class MarimoMap(Map, mo.ui.anywidget):
@@ -23,7 +29,9 @@ class MarimoMap(Map, mo.ui.anywidget):
 
     Because ``m`` is a reactive UI element, a cell that calls one of its selection getters
     references ``m`` and so re-runs automatically on map interaction - no ``show()`` handle
-    and no bare ``widget`` line. (Filters are a separate reactive signal; see filter_options.)
+    and no bare ``widget`` line. Filters have their own synced controls (``m.controls()``,
+    reactive elements that look the same in every view) and a change signal
+    (``m.filters_changed``) for cells that reference only the map.
 
     Sources/layers are added to the underlying widget as add_data/add_layer are called.
     The widget (mapso.widget.MapWidget) keeps them as Python-side state that every view
@@ -56,6 +64,10 @@ class MarimoMap(Map, mo.ui.anywidget):
                      render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis, bounds=bounds,
                      memory_limit=memory_limit)
+        # the cell this map is built in: its synced controls' comms are bound to it (they
+        # are created later, from whichever cell first asks for them - see
+        # filter_options.bind_widget_to_cell)
+        self._home_cell_id = current_cell_id()
         self._create_maplibre_shell()           # empty widget: projection, controls, draw
         mo.ui.anywidget.__init__(self, self.m)  # wrap it as the marimo element (sets self.widget = self.m)
         self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
@@ -75,6 +87,24 @@ class MarimoMap(Map, mo.ui.anywidget):
             self._apply_layer_tooltip(layer)
             LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
         return layer
+
+    def controls(self, source_name: str | None = None) -> dict[tuple[str, str], SyncedElement]:
+        """
+        One reactive, synced control per filter, keyed by ``(source_name, column)`` - see
+        ``Map.controls``. Each is a ``mo.ui.anywidget`` whose state is the map's filter:
+        brushing it in any view (the notebook, a second tab, a marimo-studio view) filters
+        the map and moves the brush everywhere, and a cell that references it re-runs on
+        every change. Built once per filter, so re-running the cell keeps the brush.
+        """
+        return {key: synced_element(self, key, widget)
+                for key, widget in Map.controls(self, source_name).items()}
+
+    @property
+    def filters_changed(self):
+        """A marimo state getter that ticks on every filter change. Call it
+        (``m.filters_changed()``) in a cell that references only ``m`` but should re-run
+        when a filter changes - e.g. one computing ``m.get_data_in_bounds(...)``."""
+        return filters_changed(self)
 
     def _mime_(self):
         t = time.perf_counter()

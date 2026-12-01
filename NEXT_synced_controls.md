@@ -1,5 +1,34 @@
 # Next: synced map controls for marimo dashboards
 
+> **Status (2026-11-04): landed.** All four steps below are implemented; the design
+> section is now described in AGENTS.md ("Architecture: synced controls") and
+> docs/user_guide/controls.md. What exists:
+>
+> - `mapso/widget/controls.py` - `RangeControl` (histogram + brush), `CategoryControl`,
+>   `SelectControl`: Python-owned value, re-broadcast to every view on a view's write
+>   (js/src/controls.js, a second dependency-free esbuild bundle).
+> - `mapso/map/controls.py` + `mixins/controls.py` - `Map.controls()` / `Map.control()`,
+>   filter <-> control bindings, `on_filter_change`, crossfilter (`map.crossfilter`,
+>   bins re-counted for the viewport + the OTHER filters via the render's read path).
+> - `mapso/ui/marimo/filter_options.py` - `filter_controls` / `filter_options` keep their
+>   shapes on top of `Map.controls()` (altair is gone); `MarimoMap.controls()`,
+>   `MarimoMap.filters_changed`, `synced_select`. The `map._filter_controls` cache is
+>   gone: controls start from the filter, so re-running a cell keeps the brush.
+> - examples/08_earthquakes.py uses `m.controls()` and `synced_select`; the Studio view
+>   is unchanged (it projects the same cells). tests/test_controls.py covers state
+>   round-trips, broadcast, no-op start, dates, crossfilter, listeners, the marimo
+>   wrappers. scripts/check_synced_controls.py is the Playwright two-page check
+>   (notebook + Studio view, both directions, late-mounting view) - it passes.
+>
+> One thing the plan did not foresee: marimo binds a widget's comm AND the virtual file
+> serving its ESM to the cell that created the widget and disposes both when that cell
+> re-runs - so a control created by a cell that references `m` died on the first pan
+> ("Model not found" in every view). `bind_widget_to_cell` re-homes those lifecycle
+> items to the map's cell (private marimo API; see AGENTS.md). Not done: the selection
+> getters are untouched, as planned; `pyproject`'s marimo extra still lists altair
+> (unused by mapso now, harmless).
+
+
 Handoff for a fresh agent. Read AGENTS.md first, especially "Architecture: the map widget".
 
 ## The goal

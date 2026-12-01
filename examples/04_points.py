@@ -54,7 +54,7 @@ def _(MarimoMap, load, mo):
     # column + the feature count (aggregated when zoomed out).
     m_circle = MarimoMap()
     m_circle.add_data("ports", load("ports.csv"), selected_by=["bounds", "polygon"])
-    m_circle.add_circle_layer("ports", colormap="Apricot", color_by="COUNTRY", size=4, opacity=0.8)
+    m_circle.add_circle_layer("ports", colormap="Bold", color_by="COUNTRY", size=4, opacity=0.8)
     mo.vstack([mo.md("### Circle — coloured by country (hover for the default tooltip)"), m_circle])
     return (m_circle,)
 

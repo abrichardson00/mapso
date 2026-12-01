@@ -125,7 +125,7 @@ def _(MarimoMap, NoSimplification, load):
 
     m_geo = MarimoMap()
     m_geo.add_data("mixed", mixed, simplification=NoSimplification())
-    m_geo.add_geometry_layer("mixed", colormap="Archambault", color_by="kind",
+    m_geo.add_geometry_layer("mixed", colormap="Tiepolo", color_by="kind",
                              width=1.5, size=3, opacity=0.6)
     m_geo
     return

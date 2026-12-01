@@ -51,7 +51,7 @@ def _(MarimoMap, load):
     # big, but the browser copes), so opt out of the guard explicitly
     m.add_data("pipelines", load("pipelines.csv"), selected_by=["bounds", "polygon"],
                override_big_data_warning=True)
-    m.add_line_layer("pipelines", colormap="Archambault", color_by="Product", width=2, opacity=0.6)
+    m.add_line_layer("pipelines", colormap="Nizami", color_by="Product", width=2, opacity=0.6)
     return (m,)
 
 

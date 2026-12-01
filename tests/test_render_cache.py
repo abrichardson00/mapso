@@ -120,6 +120,40 @@ def test_zoom_hysteresis(agg_map):
     assert c.plan == 2
 
 
+def test_budget_downgraded_plan_refetches_on_zoom_in(agg_map):
+    # Past the pyramid top every zoom maps to the same "full-res" level, so the level test
+    # alone never refetches there. But the feature budget can downgrade a full-res render
+    # to a tile (a dense, wide viewport); zooming in shrinks the viewport, so the raw read
+    # may now fit - the cache must notice the stored plan is not what the zoom implies.
+    # (Overture buildings over London stayed on the z12 tile all the way to z19.)
+    m, src = agg_map, agg_map.sources["pts"]
+    c = Counters(m, src)
+    zoom = src.max_zoom_simplified + 1.5  # full-res zoom
+    assert src.path_for_zoom(zoom)[1] is True
+
+    budget = src.RENDER_FEATURE_BUDGET
+    src.RENDER_FEATURE_BUDGET = -1  # no count fits (even 0 rows) -> coarsest tile
+    view(m, zoom, -30, 30, 40, 70)
+    src.RENDER_FEATURE_BUDGET = budget
+    assert c.plan == 1
+    assert m.render_state["pts"]["plan"][1] is False  # downgraded, not raw
+
+    # inside the hysteresis band: still no refetch, downgraded or not
+    view(m, zoom + 0.5, -17.5, 40, 22.5, 60)
+    assert c.plan == 1
+
+    # past the band, same matched level, viewport inside the buffer: the stale plan refetches
+    view(m, zoom + 1.5, -8.75, 45, 11.25, 55)
+    assert c.plan == 2
+    assert "over budget" in m.last_source_update["pts"]["reason"]
+    assert m.render_state["pts"]["plan"][1] is True  # now raw
+
+    # once the plan matches the zoom, further zooming is free again
+    view(m, zoom + 3.0, -2, 48, 4, 52)
+    assert c.plan == 2
+    assert "render plan is unchanged" in m.last_source_update["pts"]["reason"]
+
+
 def test_min_zoom_floor_clamps_pyramid_and_extends_world_regime(agg_map):
     m, src = agg_map, agg_map.sources["pts"]
     # the fixture's fixed policy asks for min_zoom=0; the config floor must raise it

@@ -100,14 +100,19 @@ class InteractionMixin:
                             source.matched_zoom_level(state["zoom"])
                             != source.matched_zoom_level(self.current_zoom)
                         )
+                        # the last fetch may have been DOWNGRADED by the feature budget
+                        # (plan_render stepped to a coarser tile than the zoom implies). The
+                        # viewport shrinks as the user zooms in, so the budget may now allow
+                        # the finer source - that plan is stale even though the zoom-matched
+                        # level did not change (past the pyramid top it never changes).
+                        plan_downgraded = state["plan"] != source.path_for_zoom(self.current_zoom)
                         zoom_reason = ""
-                        if dz >= self.zoom_hysteresis and level_changed:
+                        if dz >= self.zoom_hysteresis and (level_changed or plan_downgraded):
                             # the hysteresis band only matters when the zoom actually picks a
                             # different file; a source with no simplified tiles (or past its
                             # last level) renders the same data at every zoom
-                            zoom_reason = (
-                                f"zoom moved {dz:.2f} >= {self.zoom_hysteresis} (render level changed)"
-                            )
+                            what = "render level changed" if level_changed else "last plan was over budget"
+                            zoom_reason = f"zoom moved {dz:.2f} >= {self.zoom_hysteresis} ({what})"
                         bounds_reason = ""
                         if not (
                             state["buf"][0] <= west
@@ -151,6 +156,9 @@ class InteractionMixin:
                     weight_sql,
                     raw_filter_sql,
                 )
+
+            # synced controls follow the viewport (crossfilter, ControlsMixin)
+            self._refresh_controls()
 
         self.old_bounds_wkt = self.bounds_wkt
         self.prev_zoom = self.current_zoom

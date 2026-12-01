@@ -45,7 +45,7 @@ def _(DATA, MarimoMap):
     # circles coloured by mean population (quantile colour scale handles the heavy skew).
     # A custom hover tooltip shows the mean population and how many points the bin aggregates.
     m.add_circle_layer(
-        "pop", colormap="Amethyst", color_by="population_2015", opacity=0.6, size_by="population_2015",
+        "pop", colormap="Starfish", color_by="population_2015", opacity=0.6, size_by="population_2015",
         tooltip="Mean population: {{ population_2015 }}<br>Points in bin: {{ n_geoms_aggregated }}",
     )
     m

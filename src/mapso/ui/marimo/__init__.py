@@ -1,4 +1,10 @@
-from .filter_options import filter_controls, filter_options
+from .filter_options import (
+    SyncedElement,
+    filter_controls,
+    filter_options,
+    filters_changed,
+    synced_select,
+)
 from .layer_options import layer_options
 from .map import MarimoMap
 
@@ -11,4 +17,7 @@ __all__ = [
     "layer_options",
     "filter_options",
     "filter_controls",
+    "filters_changed",
+    "synced_select",
+    "SyncedElement",
 ]

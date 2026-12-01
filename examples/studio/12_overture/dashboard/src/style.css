@@ -1,0 +1,251 @@
+:root {
+  color-scheme: light dark;
+  font-family: var(--text-font, Inter, ui-sans-serif, system-ui, sans-serif);
+  --accent: var(--primary, #0880ea);
+  --card-bg: var(--card, var(--background, Canvas));
+  --card-fg: var(--card-foreground, var(--foreground, CanvasText));
+  --line: var(--border, #e2e8f0);
+  --radius-card: var(--radius, 0.75rem);
+}
+
+body {
+  margin: 0;
+  background: var(--background, Canvas);
+  color: var(--foreground, CanvasText);
+}
+
+.page {
+  width: min(100% - 2rem, 90rem);
+  margin-inline: auto;
+  padding-block: 1.5rem 3rem;
+  display: grid;
+  gap: 1.5rem;
+}
+
+/* header */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.25rem;
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-family: var(--heading-font, inherit);
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.lede {
+  margin: 0.5rem 0 0;
+  max-width: 48rem;
+  color: var(--muted-foreground, #64748b);
+}
+
+/* two-column explorer: map on the left, filter + numbers on the right */
+.explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.map-column,
+.side-column {
+  display: grid;
+  gap: 1.5rem;
+  min-width: 0;
+}
+
+.map-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--card-bg);
+}
+
+/* native marimo output hosts */
+marimo-cell,
+marimo-output {
+  display: block;
+  min-width: 0;
+  --marimo-cell-background: transparent;
+  --marimo-cell-font: inherit;
+  --marimo-cell-foreground: var(--card-fg);
+  --marimo-cell-accent: var(--accent);
+  --marimo-cell-padding: 0;
+}
+
+.map-host {
+  --marimo-cell-skeleton-height: 500px;
+  --marimo-cell-skeleton-radius: 0;
+}
+
+.filter-host {
+  --marimo-cell-skeleton-height: 200px;
+}
+
+.info-host {
+  --marimo-cell-skeleton-height: 160px;
+}
+
+/* cards */
+.card {
+  background: var(--card-bg);
+  color: var(--card-fg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 1rem 1.25rem 1.25rem;
+  min-width: 0;
+}
+
+.card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin-bottom: 0.75rem;
+}
+
+.card h2,
+.buildings h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.8125rem;
+}
+
+.empty {
+  margin: 0;
+  padding: 1rem 0;
+  text-align: center;
+  color: var(--muted-foreground, #64748b);
+}
+
+.value-error {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, #e5484d 12%, transparent);
+  color: #e5484d;
+  font-size: 0.8125rem;
+}
+
+/* KPI tiles */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.75rem;
+}
+
+.kpi {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--card-fg) 4%, transparent);
+}
+
+.kpi-label {
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.kpi-value {
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-detail {
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.75rem;
+}
+
+/* top categories */
+.list-heading {
+  margin: 1rem 0 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--muted-foreground, #64748b);
+}
+
+.category-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+}
+
+.category-list li {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) 2fr auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.category-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.category-bar {
+  display: block;
+  height: 0.5rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--card-fg) 8%, transparent);
+  overflow: hidden;
+}
+
+.category-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.category-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground, #64748b);
+}
+
+/* buildings */
+.buildings {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.buildings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 64rem) {
+  .explorer,
+  .buildings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

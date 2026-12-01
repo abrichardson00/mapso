@@ -2,7 +2,7 @@
   "name": "mapso-widget",
   "private": true,
   "type": "module",
-  "description": "Front end of mapso's map widget (an anywidget ESM module). Built into src/mapso/map/widget/static/.",
+  "description": "Front ends of mapso's widgets (anywidget ESM modules): the map (src/index.js) and the synced controls (src/controls.js). Built into src/mapso/widget/static/.",
   "scripts": {
     "build": "node build.mjs"
   },
