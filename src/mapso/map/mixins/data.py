@@ -8,7 +8,7 @@ from duckdb import DuckDBPyRelation
 
 from mapso.config import MAX_INPUT_VERTICES
 from mapso.logs import LOGGER
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, ensure_spatial
 from mapso.map.inputs import resolve, resolve_geometry
 from mapso.map.inputs.guard import check_input_size
 from mapso.map.sources import DynamicDataFrameSource, ParquetSource
@@ -52,6 +52,7 @@ class DataSourcesMixin:
         rebuild: bool = False,
         refresh: Literal["auto", "always", "never"] = "auto",
         fingerprint=None,
+        render: Literal["geojson", "mvt"] | None = None,
         df=None,
         **input_options,
     ):
@@ -139,6 +140,11 @@ class DataSourcesMixin:
         :param fingerprint: an explicit version tag for the build cache (any string): the
             build is reused as long as you pass the same tag. Overrides the automatic
             content/metadata fingerprint - for remote data with no cheap freshness signal.
+        :param render: how the map draws this source: 'geojson' (the viewport's features
+            pushed to the browser as GeoJSON) or 'mvt' (vector tiles the browser requests
+            one at a time, encoded by DuckDB's ST_AsMVT - smaller payloads, and MapLibre
+            caches and drops tiles itself). Defaults to the Map's `render`. Doesn't change
+            the build: both draw from the same pyramid.
         :param input_options: reader options for file inputs (``hive_partitioning=True``,
             ``header=False``, ...) or ``version_column=`` for an ibis input.
         """
@@ -148,7 +154,7 @@ class DataSourcesMixin:
                 raise TypeError("add_data() needs the input as its second argument")
             data = df  # the old keyword
 
-        con = self.duckdb_con
+        con = ensure_spatial(self.duckdb_con)  # geometry detection, the guard and the build
         data_input = resolve(data, con, **input_options)
         from_sql = data_input.from_sql(con)
         spec = resolve_geometry(con, from_sql, data_input.schema(con), geometry=geometry, crs=crs)
@@ -156,6 +162,7 @@ class DataSourcesMixin:
                          max_input_gb, max_input_vertices, override_big_data_warning)
 
         resolve_encoding(storage)  # fail on a bad value before any work
+        render = self._check_render_mode(render)
         self.sources[name] = ParquetSource(
             name,
             con,
@@ -172,6 +179,7 @@ class DataSourcesMixin:
             rebuild=rebuild or refresh == "always",
             refresh=refresh,
             fingerprint=fingerprint,
+            render=render,
         )
         # remembered so refresh() can rebuild with the same options. dict(...) rather
         # than a literal on purpose: these are the add_data kwargs it is splatted back into
@@ -182,7 +190,7 @@ class DataSourcesMixin:
             simplification=simplification, partitions=partitions, parquet_url=parquet_url,
             max_input_gb=max_input_gb, max_input_vertices=max_input_vertices,
             override_big_data_warning=override_big_data_warning, refresh=refresh,
-            fingerprint=fingerprint,
+            fingerprint=fingerprint, render=render,
         )
 
         self._register_source(name, selected_by)
@@ -262,6 +270,7 @@ class DataSourcesMixin:
         simplification=None,
         persist_parquet_files: bool = True,
         rebuild: bool = False,
+        render: Literal["geojson", "mvt"] | None = None,
     ):
         """
         Add an `Overture Maps <https://overturemaps.org>`_ theme as a data source, without
@@ -304,6 +313,7 @@ class DataSourcesMixin:
         :type persist_parquet_files: bool
         :param rebuild: Ignore any cached pyramid and rebuild it.
         :type rebuild: bool
+        :param render: As for :meth:`add_data`.
         """
         t_start = time.perf_counter()
         from mapso.map.sources.overture import OvertureSource
@@ -319,11 +329,70 @@ class DataSourcesMixin:
             simplification=simplification,
             persist_parquet_files=persist_parquet_files,
             rebuild=rebuild,
+            render=self._check_render_mode(render),
         )
         self._register_source(name, selected_by)
 
         LOGGER.info("add_overture %r: %.3fs total (incl. source build)", name,
                     time.perf_counter() - t_start)
+
+    def export_tiles(self, name: str, directory) -> str:
+        """
+        Write a source's built tile pyramid to `directory` as a tile set: its parquet files
+        plus a ``tileset.json`` manifest. :meth:`add_tiles` reads it back - on a map with
+        neither the original data nor DuckDB's spatial extension, e.g. a marimo notebook
+        exported to WASM (put the directory in the notebook's ``public/`` folder).
+
+        :param name: a source added with add_data (not partitioned).
+        :param directory: where to write; created if missing.
+        :returns: the directory, as a string.
+        """
+        from mapso.map.sources.tileset import export_tileset
+
+        source = self.sources.get(name)
+        if not isinstance(source, ParquetSource):
+            raise ValueError(f"{name!r} is not a built source")
+        return str(export_tileset(source, directory))
+
+    def add_tiles(
+        self,
+        name: str,
+        location,
+        *,
+        selected_by: Literal["bounds"] | list[Literal["bounds"]] | None = None,
+        render: Literal["geojson", "mvt"] | None = None,
+    ):
+        """
+        Add a tile set written by :meth:`export_tiles` as a read-only source. Needs no
+        original data and no DuckDB spatial extension, so it works in Pyodide (WASM),
+        where add_data cannot run yet.
+
+        Layers, filters, synced controls and bounds selections work as for add_data;
+        polygon and click selections don't. Each zoom shows the stored tile rows as they
+        are (no render-time re-aggregation).
+
+        :param name: a name for the source.
+        :param location: the tile set's directory, or its URL (http/https - e.g.
+            ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). Files
+            are downloaded on first use.
+        :param selected_by: 'bounds' (or None).
+        :param render: as for :meth:`add_data`; 'mvt' needs the spatial extension, so
+            without it (Pyodide) the tile set renders as GeoJSON.
+        """
+        from mapso.map.helpers import spatial_available
+        from mapso.map.sources.tileset import TileSetSource
+
+        modes = _normalise_selected_by(selected_by)
+        if set(modes) - {"bounds"}:
+            raise ValueError("a tile set supports selected_by='bounds' only: polygon and "
+                             "click selections need the spatial extension and the original data")
+        render = self._check_render_mode(render)
+        if render == "mvt" and not spatial_available():
+            render = "geojson"
+        t_start = time.perf_counter()
+        self.sources[name] = TileSetSource(name, self.duckdb_con, location, render=render)
+        self._register_source(name, selected_by)
+        LOGGER.info("add_tiles %r: %.3fs total", name, time.perf_counter() - t_start)
 
     def add_dynamic_data(self, name: str):
         """
@@ -360,6 +429,8 @@ class DataSourcesMixin:
     def _push_source_data(self, name: str, world: bool = False):
         """Push a source's current (or cached whole-world) GeoJSON to every layer on it and
         refresh their data-driven properties."""
+        if self.is_tiled(name):  # the browser fetches a tiled source's data itself
+            return
         source = self.sources[name]
         for layer_name, layer in self.layers[name].items():
             if world:
@@ -385,7 +456,11 @@ class DataSourcesMixin:
         when filters change in the world regime - see refresh_world_cache) to its layers. No
         query, no re-assembly: the coarsest-tile dataset is zoom-independent, so the cached
         dict can be re-pushed verbatim when the map returns to whole-world view.
+        A tiled source has no GeoJSON to push: its views refetch their tiles instead.
         """
+        if self.is_tiled(name):
+            self._invalidate_tiles(name)
+            return
         self._push_source_data(name, world=True)
 
     def refresh_world_cache(self, name):

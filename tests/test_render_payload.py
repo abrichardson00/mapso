@@ -27,7 +27,7 @@ def _crossing_lines(n=400):
 
 
 def test_lines_are_collected_not_noded():
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("l", _crossing_lines())
     src = m.sources["l"]
     tile = src._parquet_files[min(k for k in src._parquet_files if k != "full")]
@@ -37,7 +37,7 @@ def test_lines_are_collected_not_noded():
 
 
 def test_geojson_coordinates_are_trimmed():
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("p", uniform_points(200))
     text = json.dumps(m.sources["p"].world_geojson)
     decimals = [len(tok.split(".")[1]) for tok in text.replace("]", ",").replace("[", ",").split(",")
@@ -48,7 +48,7 @@ def test_geojson_coordinates_are_trimmed():
 def test_untouched_filters_are_noops():
     import polars as pl
     df = _crossing_lines().with_columns(speed=pl.int_range(0, 400) / 10)
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("l", df)
     before = m._source_filter_signature("l")
     for col, kind in (("speed", "range"), ("kind", "multiselect")):

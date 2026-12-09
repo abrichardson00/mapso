@@ -51,7 +51,8 @@ class MarimoMap(Map, mo.ui.anywidget):
                  height: int = 500, render_buffer_fraction: float = 0.2,
                  zoom_hysteresis: float = 1.0,
                  bounds: tuple[float, float, float, float] | None = None,
-                 memory_limit: str | float | None = None):
+                 memory_limit: str | float | None = None,
+                 render: Literal["geojson", "mvt"] | None = None):
         if theme is None:
             # follow the notebook theme; app_meta() can be absent outside a running
             # marimo app, so fall back to dark rather than failing.
@@ -63,7 +64,7 @@ class MarimoMap(Map, mo.ui.anywidget):
         Map.__init__(self, globe=globe, theme=theme, height=height,
                      render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis, bounds=bounds,
-                     memory_limit=memory_limit)
+                     memory_limit=memory_limit, render=render)
         # the cell this map is built in: its synced controls' comms are bound to it (they
         # are created later, from whichever cell first asks for them - see
         # filter_options.bind_widget_to_cell)
@@ -83,6 +84,7 @@ class MarimoMap(Map, mo.ui.anywidget):
                                   tooltip=tooltip)
         if not existed:
             t = time.perf_counter()
+            self._ensure_widget_tile_source(source_name)
             self.m.add_layer(layer.to_maplibre())
             self._apply_layer_tooltip(layer)
             LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
@@ -101,9 +103,11 @@ class MarimoMap(Map, mo.ui.anywidget):
 
     @property
     def filters_changed(self):
-        """A marimo state getter that ticks on every filter change. Call it
-        (``m.filters_changed()``) in a cell that references only ``m`` but should re-run
-        when a filter changes - e.g. one computing ``m.get_data_in_bounds(...)``."""
+        """A marimo state getter that ticks on every filter change, for a cell that
+        references only ``m`` but should re-run when a filter changes - e.g. one computing
+        ``m.get_data_in_bounds(...)``. marimo tracks state by GLOBAL NAME, so bind it in the
+        map's cell (``filters_changed = m.filters_changed``) and call ``filters_changed()``
+        in the other cell; ``m.filters_changed()`` there is not seen."""
         return filters_changed(self)
 
     def _mime_(self):

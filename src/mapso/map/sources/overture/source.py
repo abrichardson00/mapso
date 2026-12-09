@@ -44,6 +44,7 @@ from typing import Literal
 from duckdb import DuckDBPyConnection
 
 from mapso.logs import LOGGER
+from mapso.map.helpers import ensure_spatial
 from mapso.map.inputs.geometry import GeometrySpec
 from mapso.map.sources.overture.catalog import OvertureCatalog
 from mapso.map.sources.overture.schema import resolve
@@ -136,12 +137,14 @@ class OvertureSource(GeoParquetSource):
         simplification: SimplificationPolicy | None = None,
         persist_parquet_files: bool = True,
         rebuild: bool = False,
+        render: str = "geojson",
     ):
         # Source.__init__ directly: the ParquetSource constructor IS the local build
         # pipeline (input -> base table -> cascade -> export), and an Overture source
         # replaces that with its own. Everything below the constructor is inherited.
         Source.__init__(self, name)
-        self.con = con
+        self.render = render
+        self.con = ensure_spatial(con)
         self.layout = SourceLayout()
         self.storage = storage or OvertureStorage()
         self._persist_full_res = self.storage.full_res == "local"

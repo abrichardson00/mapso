@@ -77,9 +77,28 @@ Future roadmap:
 - guard works. Could be cool to have a 'compulsory filter' as an alternative option to 'override' here. Thinking if we have a huge dataset hosted on blob storage, partitioned by day - then could show a few days at time, while asserting that one couldn't show years worth of data.
 - Support for different options than DuckDB for the simplification / geoparquet writing? At least a Spark+Sedona option would be good.
 - Add support for creation of h3 geoms for any chosen resolution (map input geom to this)???
+- Vector tiles (render="mvt", DuckDB's ST_AsMVT) landed 2026-12-08 - see AGENTS.md
+  "Architecture: vector tiles". Follow-ups: try it on the big examples (AIS, 10) in a
+  browser and compare with GeoJSON; tune TILE_FEATURE_BUDGET; decide whether mvt should
+  become the default; the same tile_mvt could write a static tile set / PMTiles export.
 - WASM export (run mapso fully in the browser: marimo WASM notebooks / marimo-studio
   `--runtime wasm` exports). BLOCKED on DuckDB, re-check with:
       scripts/check_wasm_extensions.sh
+      uv run --with playwright python scripts/check_pyodide.py   (runs mapso IN Pyodide)
+  State as of 2026-12-08 (check_pyodide.py, Pyodide 314.0.8): mapso's wheel installs
+  (deps=False - marimo-studio[deno] etc. have no Pyodide build; the map needs none of them)
+  and `import mapso` works. DuckDB 1.5.1 there has only the 8 core geometry functions
+  (ST_AsWKB/AsText/GeomFromWKB/Intersects_Extent/CRS...); INSTALL spatial is still a 404,
+  and Map() now raises a clear RuntimeError saying so. When spatial appears, the render="mvt"
+  path needs no change for WASM (tiles go over the comm, in-process in Pyodide) - rerun
+  check_pyodide.py, whose last stage builds a map and a tile.
+  UPDATE 2026-12-09: the read-only viewer exists - Map.export_tiles / Map.add_tiles
+  (sources/tileset.py) - and runs in WASM (examples/15_wasm_tiles.py,
+  scripts/export_wasm_demo.py). Vector tiles are now the default render outside Pyodide,
+  and spatial loads lazily (helpers.ensure_spatial). Follow-ups: partitioned and Overture
+  tile set export; polygon/click selection on a tile set via shapely; render-time
+  re-aggregation in Python for tile sets with many dimension combinations per bin; publish
+  mapso to PyPI so a WASM notebook can just `import mapso`.
   State as of 2026-11-03 (tested in headless Chromium on Pyodide 314.0.7):
   * Pyodide now ships everything else mapso needs: duckdb 1.5.1, polars 1.33.1, shapely,
     geopandas, pyarrow, pandas, numpy, matplotlib, pydantic. The map widget (mapso.widget)

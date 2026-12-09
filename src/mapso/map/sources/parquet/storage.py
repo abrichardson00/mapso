@@ -46,12 +46,15 @@ class GeometryEncoding:
         re-aggregation's ST_Union_Agg).
     :param selection_projection: the selection read's projection - real ``geom`` and
         ``centroid`` GEOMETRY columns rebuilt from storage.
+    :param geom_projection: like ``read_projection`` but yielding a real GEOMETRY ``geom``
+        in place of the GeoJSON text (the vector-tile read encodes from it).
     """
     name: str
     stored_geom_expr: str
     read_projection: str
     geom_read_expr: str
     selection_projection: str
+    geom_projection: str
 
 
 WKB = GeometryEncoding(
@@ -61,6 +64,7 @@ WKB = GeometryEncoding(
     geom_read_expr="geom",
     selection_projection=("* EXCLUDE (xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
                           "ST_Point(centroid_lng, centroid_lat) AS centroid"),
+    geom_projection="* EXCLUDE (xmin, xmax, ymin, ymax)",
 )
 
 GEOJSON_TEXT = GeometryEncoding(
@@ -71,6 +75,7 @@ GEOJSON_TEXT = GeometryEncoding(
     selection_projection=("* EXCLUDE (geometry, xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
                           "ST_GeomFromGeoJSON(geometry) AS geom, "
                           "ST_Point(centroid_lng, centroid_lat) AS centroid"),
+    geom_projection="* EXCLUDE (geometry, xmin, xmax, ymin, ymax), ST_GeomFromGeoJSON(geometry) AS geom",
 )
 
 ENCODINGS: dict[str, GeometryEncoding] = {e.name: e for e in (WKB, GEOJSON_TEXT)}
@@ -154,11 +159,12 @@ class StorageMixin:
 
     def _viewport_numbers(self, bounds_wkt: str):
         """The viewport envelope as plain (x0, x1, y0, y1), kept numeric so the parquet scan
-        stays numeric and row-group pruning can kick in."""
-        return self.con.sql(
-            f"SELECT ST_XMin(g), ST_XMax(g), ST_YMin(g), ST_YMax(g) "
-            f"FROM (SELECT ST_GeomFromText('{bounds_wkt}') AS g)"
-        ).fetchone()
+        stays numeric and row-group pruning can kick in. Parsed in Python, not with
+        ST_GeomFromText: a tile set renders without the spatial extension."""
+        from mapso.map.helpers import wkt_envelope  # (here: helpers imports mapso.map)
+
+        west, south, east, north = wkt_envelope(bounds_wkt)
+        return west, east, south, north
 
     def bbox_sql(self, bounds_wkt: str) -> Bbox:
         """A numeric bbox predicate over the stored xmin/xmax/ymin/ymax columns, from a WKT."""

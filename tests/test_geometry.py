@@ -13,14 +13,14 @@ import polars as pl
 import pytest
 from shapely.geometry import LineString, Point
 
-from mapso.map.helpers import spatial_duckdb_connect
+from mapso.map.helpers import ensure_spatial, spatial_duckdb_connect
 from mapso.map.inputs import resolve, resolve_geometry
 from mapso.map.inputs.geometry import GeometrySpec
 
 
 @pytest.fixture
 def con():
-    return spatial_duckdb_connect()
+    return ensure_spatial(spatial_duckdb_connect())  # these tests write ST_* SQL themselves
 
 
 def spec_for(con, obj, **kwargs) -> tuple[str, GeometrySpec]:

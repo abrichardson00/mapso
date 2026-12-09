@@ -93,7 +93,7 @@ def test_before_id_orders_the_snapshot_like_maplibre():
 
 
 def test_map_show_returns_a_populated_widget():
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("pts", uniform_points(300))
     m.add_layer("pts", "circle")
     w = m.show()
@@ -117,7 +117,7 @@ def test_each_view_is_answered_once():
 
 
 def test_layer_data_is_shipped_once():
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("pts", uniform_points(300))
     m.add_layer("pts", "circle")
     w = m.show()

@@ -1,5 +1,7 @@
 import math
+import re
 import sys
+import weakref
 from io import BytesIO
 
 import duckdb
@@ -57,9 +59,49 @@ def duckdb_memory_limit(setting: str | float | None = None) -> str | None:
     return f"{max(config.DUCKDB_MIN_MEMORY_LIMIT_GB, available * float(setting)):.1f}GiB"
 
 
+# connections spatial has been loaded on (ensure_spatial); weak, so a closed map's
+# connection is not kept alive by this
+_SPATIAL_LOADED: "weakref.WeakSet[DuckDBPyConnection]" = weakref.WeakSet()
+
+
+def spatial_available() -> bool:
+    """Whether DuckDB's spatial extension can be used here at all. False in Pyodide
+    (WASM), where DuckDB publishes no build of it yet - see scripts/check_pyodide.py."""
+    return sys.platform != "emscripten"
+
+
+def ensure_spatial(con: DuckDBPyConnection) -> DuckDBPyConnection:
+    """Load DuckDB's spatial extension on `con` (installing it the first time), once.
+
+    Called where mapso actually needs ST_* functions - building a source, a vector tile,
+    a polygon/click selection - so a map that only reads a pre-built tile set
+    (Map.add_tiles) never loads it, which is what lets that run in Pyodide.
+    """
+    if con in _SPATIAL_LOADED:
+        return con
+    try:
+        con.execute("LOAD spatial")
+    except duckdb.Error:
+        try:
+            con.execute("INSTALL spatial; LOAD spatial;")
+        except duckdb.Error as err:
+            if not spatial_available():
+                raise RuntimeError(
+                    "this needs DuckDB's spatial extension, which is not available in Pyodide "
+                    "(WASM) yet: DuckDB publishes no 'wasm_eh_pyodide' build of it "
+                    "(scripts/check_wasm_extensions.sh reports when one appears). In WASM, "
+                    "show a tile set built elsewhere instead: Map.export_tiles natively, then "
+                    "Map.add_tiles in the browser."
+                ) from err
+            raise
+    _SPATIAL_LOADED.add(con)
+    return con
+
+
 def spatial_duckdb_connect(memory_limit: str | float | None = None) -> DuckDBPyConnection:
-    """An in-memory DuckDB connection with spatial loaded. `memory_limit` is a fraction of
-    the memory available now (0.7) or a size DuckDB understands ("24GB"); None uses
+    """The map's in-memory DuckDB connection. Spatial is NOT loaded here: ensure_spatial
+    loads it where it is first needed. `memory_limit` is a fraction of the memory
+    available now (0.7) or a size DuckDB understands ("24GB"); None uses
     config.DUCKDB_MEMORY_LIMIT."""
     con = duckdb.connect()
     setting = config.DUCKDB_MEMORY_LIMIT if memory_limit is None else memory_limit
@@ -68,7 +110,7 @@ def spatial_duckdb_connect(memory_limit: str | float | None = None) -> DuckDBPyC
         # spill to disk (DuckDB's temp_directory) before the machine runs out of memory
         con.execute(f"SET memory_limit = '{limit}'")
         LOGGER.info("duckdb: memory_limit %s (setting: %s)", limit, setting)
-    con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
+    con.execute("SET arrow_large_buffer_size=true;")
     tables = con.execute("SHOW TABLES").fetchall()
     for (t,) in tables:
         con.execute(f"DROP TABLE {t}")
@@ -81,6 +123,7 @@ def spatial_duckdb_connect(memory_limit: str | float | None = None) -> DuckDBPyC
 
 
 def buffer_wkt_polygon(wkt: str, duckdb_con: DuckDBPyConnection, buffer_fraction: float = 0.1) -> str:
+    ensure_spatial(duckdb_con)
     query = f"""
         WITH original AS (
             SELECT ST_GeomFromText('{wkt}') AS geom
@@ -175,6 +218,19 @@ def maplibre_bounds_to_numbers(bounds_dict):
     sw = bounds_dict["_sw"]
     ne = bounds_dict["_ne"]
     return (sw["lng"], sw["lat"], ne["lng"], ne["lat"])
+
+
+_WKT_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def wkt_envelope(wkt: str) -> tuple[float, float, float, float]:
+    """(west, south, east, north) of any 2D WKT geometry, parsed in Python - so a viewport
+    can be turned into numbers without DuckDB's spatial extension."""
+    numbers = [float(v) for v in _WKT_NUMBER.findall(wkt[wkt.index("("):])]
+    if not numbers or len(numbers) % 2:
+        raise ValueError(f"not a 2D WKT geometry: {wkt[:80]!r}")
+    xs, ys = numbers[0::2], numbers[1::2]
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def wkt_bounds_to_numbers(wkt: str):

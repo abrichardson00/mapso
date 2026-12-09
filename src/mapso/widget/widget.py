@@ -21,13 +21,25 @@ set_paint_property, ...) so mapso's mixins drive either one the same way.
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import anywidget
 import traitlets
 
 STATIC = Path(__file__).parent / "static"
+
+# vector tiles served by Python over the widget comm: a source whose tile URL uses this
+# scheme is answered by MapWidget.tile_handler (see js/src/index.js: the protocol handler)
+TILE_SCHEME = "mapso"
+
+
+def tile_url(source_id: str, version: int = 0) -> str:
+    """The tile URL template of a comm-served vector source. `version` is a cache buster:
+    changing it makes MapLibre drop its cached tiles and ask again (after a filter change)."""
+    return f"{TILE_SCHEME}://{quote(source_id, safe='')}/{{z}}/{{x}}/{{y}}?v={version}"
 
 
 def _to_dict(obj: Any) -> Any:
@@ -69,6 +81,8 @@ class MapWidget(anywidget.AnyWidget):
         self._layers: dict[str, dict] = {}  # insertion order = draw order
         self._tooltips: dict[str, str] = {}
         self._answered_views: set[str] = set()
+        # answers the browser's vector-tile requests: (source id, z, x, y) -> MVT bytes
+        self.tile_handler: Callable[[str, int, int, int], bytes] | None = None
         self.on_msg(self._on_frontend_msg)
 
     # ---- state + transport ------------------------------------------------------------
@@ -88,6 +102,9 @@ class MapWidget(anywidget.AnyWidget):
         }
 
     def _on_frontend_msg(self, _widget, content, _buffers):
+        if isinstance(content, dict) and content.get("type") == "tile":
+            self._answer_tile(content)
+            return
         if isinstance(content, dict) and content.get("type") == "ready":
             view = content.get("view")
             # a view repeats "ready" until it hears back, and while the kernel is busy (a
@@ -97,6 +114,20 @@ class MapWidget(anywidget.AnyWidget):
                 return
             self._answered_views.add(view)
             self.send({"type": "snapshot", "view": view, "state": self.snapshot()})
+
+    def _answer_tile(self, request: dict) -> None:
+        """Answer one vector-tile request: the MVT bytes go back as a binary buffer (no
+        base64, no JSON), tagged with the request id so only the asking view uses them."""
+        reply = {"type": "tile", "id": request.get("id")}
+        try:
+            if self.tile_handler is None:
+                raise RuntimeError("no tile handler on this widget")
+            data = self.tile_handler(str(request["source"]), int(request["z"]),
+                                     int(request["x"]), int(request["y"]))
+        except Exception as err:  # the browser shows an empty tile and logs this
+            self.send({**reply, "error": f"{type(err).__name__}: {err}"})
+            return
+        self.send(reply, buffers=[data])
 
     def _op(self, op: str, *args) -> None:
         """Tell live views about a change (the state is already updated by the caller)."""
@@ -156,6 +187,12 @@ class MapWidget(anywidget.AnyWidget):
                     ordered[key] = value
             self._layers = ordered
         self._op("addLayer", spec, before_id)
+
+    def set_tiles(self, source_id: str, tiles: list[str]) -> None:
+        """Point a vector source at new tile URLs (e.g. a new cache-busting version)."""
+        if source_id in self._sources:
+            self._sources[source_id] = {**self._sources[source_id], "tiles": list(tiles)}
+        self._op("setTiles", source_id, list(tiles))
 
     def set_data(self, source_id: str, data: dict) -> None:
         if source_id in self._sources:

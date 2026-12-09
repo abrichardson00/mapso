@@ -56,11 +56,19 @@ class Layer(ABC):
         }
 
     def to_maplibre(self):
+        if getattr(self.source, "render", "geojson") == "mvt":
+            # a tiled source: the map's shared vector source, and the MVT layer within
+            # each tile that this layer draws (features, or one point per feature)
+            source = f"{self.source.name}_tiles"
+            source_layer = "centroids" if self.use_centroid else "features"
+        else:
+            source = self.maplibre_source_to_use
+            source_layer = self.source.maplibre_source_layer_name
         return MaplibreLayer(
             id=self.name,
             type=self.maplibre_layer_type,
-            source=self.maplibre_source_to_use,
-            source_layer=self.source.maplibre_source_layer_name,
+            source=source,
+            source_layer=source_layer,
             filter=self.maplibre_filter,
             paint={
                 self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](

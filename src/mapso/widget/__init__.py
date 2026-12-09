@@ -2,6 +2,6 @@
 synced filter controls (range histogram, category list, select)."""
 
 from .controls import CategoryControl, RangeControl, SelectControl, SyncedControl
-from .widget import MapWidget
+from .widget import MapWidget, tile_url
 
-__all__ = ["MapWidget", "SyncedControl", "RangeControl", "CategoryControl", "SelectControl"]
+__all__ = ["MapWidget", "tile_url", "SyncedControl", "RangeControl", "CategoryControl", "SelectControl"]

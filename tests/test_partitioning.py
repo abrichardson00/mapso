@@ -272,7 +272,7 @@ PART_DF = synthetic.grid_points(20, 20)
 @pytest.fixture
 def part_map():
     # one partition per category value; persist so the layout can be inspected
-    m = Map()
+    m = Map(render="geojson")  # the test inspects the pushed world GeoJSON
     m.add_data("grid_part", PART_DF, partitions=["category"], persist_parquet_files=True,
                simplification=AGG_POLICY)
     m.add_layer("grid_part", "circle")
@@ -310,7 +310,7 @@ def test_partitioned_build_drops_in_memory_tables(part_map):
 
 
 def test_partitioned_render_equals_unpartitioned(part_map):
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("plain", PART_DF, simplification=AGG_POLICY)
     a, b = m.sources["plain"], part_map.sources["grid_part"]
     assert a._zoom_levels == b._zoom_levels

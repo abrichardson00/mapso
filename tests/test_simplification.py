@@ -13,14 +13,14 @@ from mapso.config import (
     TILE_PX,
     WORLD_LON_DEGREES,
 )
-from mapso.map.helpers import spatial_duckdb_connect
+from mapso.map.helpers import ensure_spatial, spatial_duckdb_connect
 from mapso.simplification import DatasetStats, DensityPolicy, ZoomPlan
 from mapso.simplification.backends.duckdb import DuckDBBackend
 
 
 @pytest.fixture(scope="module")
 def con():
-    c = spatial_duckdb_connect()
+    c = ensure_spatial(spatial_duckdb_connect())  # these tests write ST_* SQL themselves
     yield c
     c.close()
 

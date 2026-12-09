@@ -24,7 +24,7 @@ from testutil import FixedPlanPolicy
 def agg_map():
     # fixed pyramid (policy min 0 -> clamped to the MIN_ZOOM_SIMPLIFIED floor 4, max 8)
     df = synthetic.clustered_points(n=2000, clusters=6)
-    m = Map(render_buffer_fraction=0.2, zoom_hysteresis=1.0)
+    m = Map(render="geojson", render_buffer_fraction=0.2, zoom_hysteresis=1.0)
     m.add_data("pts", df, storage="geoparquet", selected_by=["bounds"],
                simplification=FixedPlanPolicy())
     m.add_layer("pts", "circle")
@@ -175,7 +175,7 @@ def test_pyramid_floor_not_applied_when_pyramid_does_not_reach_it():
     # sparse data + a shallow fixed pyramid (max 2 < floor 4): the floor would leave an
     # empty pyramid, so it stays off and the pyramid keeps its own start
     df = synthetic.uniform_points(n=40, bbox=(-10, 35, 30, 65))
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", df, storage="geoparquet", simplification=FixedPlanPolicy(min_zoom=0, max_zoom=2))
     src = m.sources["d"]
     assert src.min_zoom_simplified == 0
@@ -189,7 +189,7 @@ def test_zoom_change_without_plan_change_does_not_refetch():
     # move beyond the hysteresis band must NOT refetch identical data. (Sparse data so the
     # clustering deepener adds no tile: then the source truly has no coarsest tile.)
     df = synthetic.uniform_points(n=40, bbox=(-10, 35, 30, 65))
-    m = Map(render_buffer_fraction=0.2, zoom_hysteresis=1.0)
+    m = Map(render="geojson", render_buffer_fraction=0.2, zoom_hysteresis=1.0)
     m.add_data("d", df, storage="geoparquet", simplification=NoSimplification())
     m.add_layer("d", "circle")
     m.show()

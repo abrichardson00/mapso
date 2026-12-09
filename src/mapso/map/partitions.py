@@ -72,9 +72,9 @@ def _relation(data, con: DuckDBPyConnection | None):
     error path use."""
     if isinstance(data, str) and con is not None:
         return con, data
-    from mapso.map.helpers import spatial_duckdb_connect
+    from mapso.map.helpers import ensure_spatial, spatial_duckdb_connect
     from mapso.map.inputs import resolve
-    con = con or spatial_duckdb_connect()
+    con = ensure_spatial(con or spatial_duckdb_connect())
     return con, resolve(data, con).from_sql(con)
 
 

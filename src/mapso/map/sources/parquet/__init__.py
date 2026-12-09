@@ -50,6 +50,7 @@ import tempfile
 
 from duckdb import DuckDBPyConnection
 
+from mapso.map.helpers import ensure_spatial
 from mapso.map.inputs import DataInput, GeometrySpec, resolve, resolve_geometry
 from mapso.map.remote import (
     SCHEME_TO_EXTENSION,
@@ -70,6 +71,7 @@ from mapso.map.sources.parquet.storage import (
     bbox_sql_from_numbers,
     resolve_encoding,
 )
+from mapso.map.sources.parquet.tiles import TileMixin
 from mapso.map.sources.source import Source
 from mapso.simplification import DEFAULT_POLICY, SimplificationPolicy
 from mapso.simplification.backends.duckdb import DuckDBBackend
@@ -89,7 +91,7 @@ def _layout_property(field: str):
 
 
 class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, RenderMixin,
-                    BuildMixin, Source):
+                    TileMixin, BuildMixin, Source):
     """The unified parquet-backed, geometry-aware, cube-aggregating map source.
 
     :param name: source name on the map.
@@ -115,6 +117,9 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
     :param rebuild: ignore a cached build.
     :param refresh: 'auto' / 'always' / 'never' - see Map.add_data.
     :param fingerprint: an explicit data fingerprint for the build cache.
+    :param render: how the map draws the source: 'geojson' (viewport GeoJSON pushed over
+        the widget comm) or 'mvt' (vector tiles the browser requests, see tiles.py). Not
+        part of the build - both draw from the same tiles.
     """
 
     # layout-backed attributes (see SourceLayout)
@@ -148,9 +153,11 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
         rebuild: bool = False,
         refresh: str = "auto",
         fingerprint=None,
+        render: str = "geojson",
     ):
         Source.__init__(self, name)
-        self.con = con
+        self.render = render
+        self.con = ensure_spatial(con)  # the build is ST_* throughout
         self.layout = SourceLayout()
         self._encoding = resolve_encoding(storage)
         self._parse_dates = parse_dates or {}

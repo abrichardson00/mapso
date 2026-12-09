@@ -1,0 +1,76 @@
+import marimo
+
+__generated_with = "0.25.2"
+app = marimo.App(width="medium")
+
+
+@app.cell
+def _():
+    import marimo as mo
+    from mapso import synthetic
+    from mapso.ui.marimo import MarimoMap
+
+    return MarimoMap, mo, synthetic
+
+
+@app.cell
+def _(mo):
+    mo.md("""
+    # Vector tiles (`render="mvt"`)
+
+    The same data drawn two ways. **GeoJSON** (the default) pushes the viewport's
+    features to the browser after each move. **Vector tiles** let the browser ask for
+    each map tile it needs; DuckDB encodes the tile (`ST_AsMVT`) and sends it back over
+    the widget, with no tile server involved. MapLibre caches the tiles, so panning
+    over ground you've already seen costs nothing.
+
+    Use the category control to filter: the tiled map refetches its tiles under the
+    new filter.
+    """)
+    return
+
+
+@app.cell
+def _(synthetic):
+    data = synthetic.clustered_points(n=300_000, clusters=8)
+    return (data,)
+
+
+@app.cell
+def _(MarimoMap, data):
+    tiled = MarimoMap(render="mvt")
+    tiled.add_data("pts", data, selected_by="bounds")
+    _ = tiled.add_layer("pts", "circle")
+    _ = tiled.add_filter("pts", "category", filter_type="multiselect")
+    return (tiled,)
+
+
+@app.cell
+def _(MarimoMap, data):
+    geojson = MarimoMap()  # render="geojson", the default
+    geojson.add_data("pts", data, selected_by="bounds")
+    _ = geojson.add_layer("pts", "circle")
+    return (geojson,)
+
+
+@app.cell
+def _(mo, tiled):
+    mo.vstack([mo.md("### Vector tiles"), *tiled.controls().values(), tiled])
+    return
+
+
+@app.cell
+def _(tiled):
+    # re-runs on every pan/zoom: what the tiled map did, and how many tiles Python holds
+    tiled.debug_summary()
+    return
+
+
+@app.cell
+def _(geojson, mo):
+    mo.vstack([mo.md("### GeoJSON (for comparison)"), geojson])
+    return
+
+
+if __name__ == "__main__":
+    app.run()

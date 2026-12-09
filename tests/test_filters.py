@@ -61,7 +61,7 @@ def test_iso_date_strings_detected_as_timestamps():
         "s_slash": ["01/02/2020", "06/01/2020", "01/01/2021"],  # ambiguous -> left categorical
         "name": ["alpha-one", "beta-two", "gamma-three"],       # has '-' but not a date
     })
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", df, storage="geoparquet")
     cols = m.sources["d"].columns
     assert cols["s_isodate"]["data_type"] == "TIMESTAMP" and cols["s_isodate"]["default_filter_type"] == "range"
@@ -79,7 +79,7 @@ def test_parse_dates_explicit_format():
         "geom": ["POINT (0 0)", "POINT (1 1)", "POINT (2 2)"],
         "event_date": ["01/02/2020", "06/01/2020", "15/03/2021"],  # dd/mm/yyyy (ambiguous)
     })
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", df, storage="geoparquet", parse_dates={"event_date": "%d/%m/%Y"})
     col = m.sources["d"].columns["event_date"]
     assert col["data_type"] == "TIMESTAMP"
@@ -92,7 +92,7 @@ def test_filter_change_restyles_aggregated_view():
     # n_geoms_aggregated etc.) via the server-side refetch - not merely hide features. On the
     # cube this is exact.
     df = synthetic.clustered_points(n=2000, clusters=6)
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", df, selected_by=["bounds"], storage="geoparquet", simplification=AGG_POLICY)
     m.add_layer("d", "circle")
     m.show()
@@ -114,7 +114,7 @@ def test_client_side_filter_is_view_only():
     # re-fetching, so the underlying render data is NOT re-aggregated. It is excluded from
     # the render SQL but still honoured by selection queries.
     df = synthetic.clustered_points(n=2000, clusters=6)
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", df, selected_by=["bounds"], storage="geoparquet", simplification=AGG_POLICY)
     m.add_layer("d", "circle")
     m.add_filter("d", "category", filter_name="cat", client_side=True)
@@ -132,7 +132,7 @@ def test_client_side_filter_is_view_only():
 
 
 def test_client_side_defaults_to_false_server_side():
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", DATASETS["grid_points"], storage="geoparquet")
     m.add_filter("d", "category")                       # default
     m.add_filter("d", "value", client_side=True)        # explicit opt-in
@@ -144,7 +144,7 @@ def test_client_side_defaults_to_false_server_side():
 def test_add_filter_is_idempotent():
     # re-adding the same (source, column, filter type) is a no-op - a re-run notebook
     # cell must not pile up _2/_3 duplicates; the original filter object is kept.
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", DATASETS["grid_points"], storage="geoparquet")
     f1 = m.add_filter("d", "category")
     f2 = m.add_filter("d", "category")
@@ -157,7 +157,7 @@ def test_add_filter_is_idempotent():
 
 def test_add_filter_infers_type_from_scan():
     # categorical -> MultiSelectFilter; numeric/timestamp -> RangeFilter
-    m = Map()
+    m = Map(render="geojson")
     m.add_data("d", DATASETS["grid_points"], storage="geoparquet")
     m.add_filter("d", "category")
     m.add_filter("d", "value")

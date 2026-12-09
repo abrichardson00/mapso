@@ -33,6 +33,8 @@ def estimate_non_point_vertices(con: DuckDBPyConnection, from_sql: str, geom_exp
     reservoir sample above `sample_rows`."""
     if total_rows == 0:
         return 0
+    from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
+    ensure_spatial(con)
     sample = ""
     if total_rows > sample_rows:
         sample = f"USING SAMPLE reservoir({sample_rows} ROWS) REPEATABLE (42)"

@@ -7,9 +7,12 @@ datasets in notebooks. You hand it data — a dataframe, a file or URL, a SQL qu
 relation, an ibis table — and it renders in a MapLibre map that stays fast at every zoom, and
 lets you query data back as dataframes based on viewport bounds or drawn polygons.
 
-Despite the repo name there is **no HTTP tile server yet**. Data path: any input → one DuckDB
+Despite the repo name there is **no HTTP tile server**. Data path: any input → one DuckDB
 relation (`map/inputs/`) → in-memory DuckDB (spatial extension) → zoom pyramid spilled to
-parquet on disk → GeoJSON pushed to a MapLibre widget over the anywidget comm.
+parquet on disk → either vector tiles (MVT, DuckDB's `ST_AsMVT`) the browser requests tile
+by tile over the anywidget comm (`render="mvt"`, the default) or GeoJSON pushed over the
+same comm (`render="geojson"`; the default in Pyodide). A built pyramid can be exported as
+a tile set and shown by a map with no spatial extension at all - including in WASM.
 
 ## Commands
 
@@ -20,6 +23,9 @@ uv run mkdocs serve     # docs site (mkdocs-material; sources live in docs/)
 uv run marimo edit examples/08_earthquakes.py   # walkthrough notebooks
 (cd js && npm install && npm run build)          # rebuild the map widget's JS/CSS bundle
 scripts/check_wasm_extensions.sh                # can mapso run in Pyodide yet? (TODO -> WASM export)
+uv run --with playwright python scripts/check_pyodide.py   # run mapso in Pyodide (headless Chromium)
+uv run python scripts/check_pyodide.py --serve             # the same, as a page in your browser
+uv run python scripts/export_wasm_demo.py                  # examples/15 as a WASM page, served
 ```
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
@@ -394,6 +400,81 @@ marimo-studio views do both of those things.
   (js/src/controls.js, dependency-free) so a dashboard of controls does not load MapLibre
   per control.
 
+## Architecture: vector tiles (render="mvt")
+
+`Map(render=...)` sets the default - `"mvt"`, or `"geojson"` where spatial is unavailable
+(`mixins/tiles.py: default_render`) - and `add_data(render=...)` / `add_overture(...)` /
+`add_tiles(...)` override it per source. It is a RENDERING choice, not a different source:
+both modes draw from the same pyramid, and the build cache ignores it. Tests of the
+GeoJSON machinery (render cache, world cache, pushed payloads) pin `Map(render="geojson")`.
+
+- **The tile read** (`sources/parquet/tiles.py`, `TileMixin.tile_mvt(z, x, y, ...)`) is the
+  GeoJSON render with the tile's bounds as the viewport: `plan_render` (pyramid level,
+  feature budget - `TILE_FEATURE_BUDGET` per tile instead of `RENDER_FEATURE_BUDGET` per
+  viewport - and the selective full-res fallback) + `build_relation(geometry="geom")`, then
+  `ST_Transform` to 3857 + `ST_AsMVTGeom` (clip/quantise to `MVT_EXTENT`, `MVT_BUFFER` past
+  the edge, read with a matching bbox pad) + `ST_AsMVT`. Each tile carries two MVT layers,
+  concatenated (an MVT is a list of layers): `features`, and `centroids` (one point per
+  feature, half-open tile bounds so each lands in exactly one tile) for circle / heatmap /
+  text layers (`layer.use_centroid`). ST_AsMVT only encodes VARCHAR/FLOAT/DOUBLE/INTEGER/
+  BIGINT/BOOLEAN properties: the rest are cast (timestamps to ISO text). An empty tile is a
+  valid empty MVT.
+- **Transport: no HTTP server.** A tiled source is ONE shared vector source on the widget,
+  id `{name}_tiles`, tiles `mapso://{name}_tiles/{z}/{x}/{y}?v={version}`
+  (`mapso.widget.tile_url`). The JS registers a MapLibre protocol for `mapso://`; MapLibre's
+  protocol registry is page-global while comms are per view, so each view rewrites the URLs
+  to `mapso://{view id}/...` and the handler routes a request to its view, which sends
+  `{"type": "tile", id, source, z, x, y}`; Python (`MapWidget.tile_handler` =
+  `Map._serve_tile`) answers with the MVT as a binary BUFFER (no base64/JSON) tagged with the
+  id. Every view hears every reply; only the asker has the id pending. An error reply
+  resolves to an empty tile (MapLibre would otherwise retry). It works wherever the comm
+  does - including a Pyodide kernel, where the comm is in-process.
+- **No pushes on a view change** (`_tiled_view_update`): MapLibre fetches, caches and
+  drops tiles itself; the buffered-viewport/hysteresis/world-cache machinery is skipped,
+  and no whole-world GeoJSON is built at add_data time (`_setup_render`). Only the bounds
+  selection follows the viewport (zoom-matched level, lazy).
+- **A server-side filter change** (and `push_world_cache`, e.g. after `refresh()`) bumps
+  the source's tile version (`_invalidate_tiles`): a new URL via `set_tiles`, so every view
+  drops its cached tiles and refetches. The widget's source spec carries the new URL, so a
+  late view does too. Python keeps an LRU of recent tiles keyed by version
+  (`TILE_CACHE_SIZE`), since a second view asks for the same tiles.
+- Client-side filters (`set_filter`), selections, tooltips and synced controls work as for
+  a GeoJSON source - none of them read the pushed data.
+
+## Architecture: the spatial extension is loaded lazily
+
+`spatial_duckdb_connect` (helpers.py) no longer loads spatial: `Map()` costs nothing and a
+map that only shows a tile set never loads it. `helpers.ensure_spatial(con)` (idempotent,
+a WeakSet of connections) loads it where ST_* is first needed: `add_data`, the
+ParquetSource / OvertureSource / DynamicDataFrameSource constructors, `resolve_geometry`,
+the vertex guard, `DuckDBBackend`, `tile_mvt`, and the three selection builders. DuckDB does
+NOT auto-load spatial for an ST_* call (a CatalogException), so a new code path that runs
+ST_* SQL must call it too - or the bug shows up only on a fresh connection. In Pyodide it
+raises a RuntimeError naming the tile-set route. The viewport bounds are parsed in Python
+(`helpers.wkt_envelope`), not with ST_GeomFromText, for the same reason.
+
+## Architecture: tile sets and WASM
+
+`Map.export_tiles(name, dir)` copies a built (non-partitioned, all-local) source's parquet
+pyramid to `dir` with `tileset.json` (format, version, storage encoding, the SourceLayout
+with RELATIVE file names). `Map.add_tiles(name, dir_or_url)` reads it back as a
+`TileSetSource` (sources/tileset.py): no original data, no build, no spatial. Why it works
+without spatial: core DuckDB 1.5 reads GeoParquet's GEOMETRY and has `ST_AsWKB`; the
+viewport prune is numeric; GeoJSON comes from shapely, registered as the DuckDB function
+`mapso_wkb_to_geojson` (arrow UDF); stats are rescanned from the parquet (no ST_*). What it
+gives up: no render-time re-aggregation (stored bin x dimension rows are drawn as they are -
+counts stay exact), bounds selection only, and `render="mvt"` only where spatial exists
+(it falls back to geojson in Pyodide). A URL tile set (Pyodide has no httpfs) downloads each
+file on first read into a temp dir - natively via urllib, in Pyodide via a synchronous
+XMLHttpRequest (`pyodide.code.run_js`, binary-safe text read).
+
+WASM status (scripts/check_pyodide.py): `import mapso` and tile sets work in Pyodide
+314.0.8; building does not (no `wasm_eh_pyodide` spatial). examples/15_wasm_tiles.py is
+the demo, exported by scripts/export_wasm_demo.py: it micropip-installs mapso's wheel from
+`public/` with `deps=False` (marimo-studio[deno] etc. have no Pyodide build) plus the
+runtime deps by name. Verified in headless Chromium: map, zoom, synced controls,
+crossfilter, and a viewport query cell all run in the page.
+
 ## Architecture: synced controls
 
 `Map.controls()` (mixins/controls.py) returns one synced widget per filter, keyed by
@@ -447,8 +528,11 @@ So the controls are built like `MapWidget`:
   hands a resource to another cell) - re-check it when marimo is upgraded.
 - **Reactivity in marimo**: the wrapped elements are `mo.ui.anywidget`s (`SyncedElement`,
   `.value` = the control's value), so a cell that references one re-runs on a change from
-  ANY view. `m.filters_changed()` (a `mo.state` getter, also returned by
-  `filter_controls`/`filter_options`) is for cells that reference only the map. A widget
+  ANY view. `m.filters_changed` (a `mo.state` getter, also returned by
+  `filter_controls`/`filter_options`) is for cells that reference only the map - bound to
+  a GLOBAL name (`filters_changed = m.filters_changed`), since marimo tracks state by the
+  names a cell references: `m.filters_changed()` inside the cell never re-runs it
+  (verified in examples/15_wasm_tiles.py). A widget
   is wrapped exactly once (`synced_element` caches on the map): two elements sharing one
   comm would only re-run the last one's cells.
 - **Browser verification**: `scripts/check_synced_controls.py` drives the notebook and the

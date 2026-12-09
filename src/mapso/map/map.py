@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from collections.abc import Callable
 from typing import Literal
 
@@ -13,13 +14,15 @@ from mapso.map.mixins import (
     InteractionMixin,
     LayerApiMixin,
     SelectionMixin,
+    TilesMixin,
     WidgetMixin,
 )
+from mapso.map.mixins.tiles import default_render
 from mapso.map.sources import Source
 
 
 class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, SelectionMixin, InteractionMixin,
-          WidgetMixin):
+          TilesMixin, WidgetMixin):
     """
     A map: holds data sources, layers and filters, runs the DuckDB spatial queries,
     and builds a maplibre widget.
@@ -56,12 +59,18 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         zoom_hysteresis: float = 1.0,
         bounds: tuple[float, float, float, float] | None = None,
         memory_limit: str | float | None = None,
+        render: Literal["geojson", "mvt"] | None = None,
     ):
         """
         :param memory_limit: how much memory DuckDB may use before it spills to disk - a
             fraction of the memory available when the map is created (default
             config.DUCKDB_MEMORY_LIMIT, 0.4) or a size such as "24GB". Raise it on a big
             machine; Python, input dataframes and GEOS (ST_Union_Agg) use memory on top.
+        :param render: how sources are drawn unless add_data says otherwise: 'mvt'
+            (vector tiles the browser requests tile by tile, encoded by DuckDB - see
+            mixins/tiles.py) or 'geojson' (the viewport's features pushed as GeoJSON).
+            Default: 'mvt', or 'geojson' where DuckDB's spatial extension is unavailable
+            (Pyodide), since the tiles are encoded by it.
         """
 
         self.globe = globe
@@ -79,6 +88,13 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         # than zoom_hysteresis levels - so small pans/zooms cost nothing.
         self.render_buffer_fraction = render_buffer_fraction
         self.zoom_hysteresis = zoom_hysteresis
+
+        # vector-tile rendering (TilesMixin): the default render mode, each tiled
+        # source's tile version (bumped to make the browser refetch) and recent tiles
+        self.render = render if render is not None else default_render()
+        self._check_render_mode(self.render)
+        self._tile_versions: dict[str, int] = {}
+        self._tile_cache: OrderedDict = OrderedDict()
 
         # source information
         self.sources: dict[str, Source] = {}

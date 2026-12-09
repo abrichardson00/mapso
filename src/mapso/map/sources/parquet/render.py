@@ -81,7 +81,8 @@ class RenderMixin:
 
     # ---- render plan ------------------------------------------------------------------
 
-    def _budgeted_source(self, zoom, bbox: str, tile_filter: str, raw_filter: str):
+    def _budgeted_source(self, zoom, bbox: str, tile_filter: str, raw_filter: str,
+                         budget: int | None = None):
         """
         Choose the render source (a parquet path) whose viewport feature count is within
         RENDER_FEATURE_BUDGET, from finest to coarsest starting at the zoom-matched
@@ -89,6 +90,8 @@ class RenderMixin:
         the zoom-matched tile is usually already under budget (one count), but a dense
         viewport steps to progressively coarser tiles rather than rendering raw.
         """
+        if budget is None:
+            budget = self.RENDER_FEATURE_BUDGET
         files = self.layout.parquet_files
         # candidates finest -> coarsest: raw first only when the zoom is past simplification
         # (and only when reading it here is affordable - see _can_read_raw)
@@ -107,17 +110,18 @@ class RenderMixin:
             n = self.con.sql(
                 f"SELECT COUNT(*) FROM {self._read_sql(path, bbox)} WHERE {bbox} {flt}"
             ).fetchone()[0]
-            if n <= self.RENDER_FEATURE_BUDGET:
+            if n <= budget:
                 return path, is_raw
         return candidates[-1]  # coarsest available (best effort if even it is over budget)
 
     def plan_render(self, zoom: int | float, bbox: str, filter_sql_string: str = "",
-                    full_res_filter_sql: str | None = None) -> tuple[str, bool]:
+                    full_res_filter_sql: str | None = None, budget: int | None = None) -> tuple[str, bool]:
         """
         Choose which parquet file a render at this zoom/viewport should read: the
         full-resolution selective-filter fallback first, then the feature-budget walk from
         the zoom-matched tile down to coarser tiles. Returns (path, is_raw); no relation is
-        built here - pair with build_relation().
+        built here - pair with build_relation(). `budget` overrides RENDER_FEATURE_BUDGET
+        (a vector tile has its own, smaller one).
         """
         if full_res_filter_sql is None:
             full_res_filter_sql = filter_sql_string
@@ -133,7 +137,7 @@ class RenderMixin:
 
         # pick the finest source whose viewport count is within the feature budget, so a
         # dense viewport steps to a coarser tile instead of dumping raw at the browser
-        return self._budgeted_source(zoom, bbox, filter_sql_string, full_res_filter_sql)
+        return self._budgeted_source(zoom, bbox, filter_sql_string, full_res_filter_sql, budget)
 
     # ---- render relation --------------------------------------------------------------
 
@@ -160,7 +164,8 @@ class RenderMixin:
         return parts, nw
 
     def build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
-                       weight_sql: str = "1.0", full_res_filter_sql: str | None = None) -> DuckDBPyRelation:
+                       weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
+                       geometry: str = "geojson") -> DuckDBPyRelation:
         """
         Build the render relation for a pre-chosen (path, is_raw) (from plan_render), as a
         lazy relation of GeoJSON-text features plus centroid coords. No count scans, so
@@ -173,7 +178,13 @@ class RenderMixin:
         aggregated tile and may be storage-specific (e.g. a bucketed-timestamp range widened
         to whole buckets - see render_filter_condition); `full_res_filter_sql` is the RAW
         condition for the raw path, defaulting to `filter_sql_string`.
+
+        `geometry` picks the geometry column: "geojson" (default) a ``geometry`` GeoJSON-text
+        column, what the GeoJSON render pushes; "geom" a real GEOMETRY ``geom`` column, for
+        the vector-tile encoder (tiles.py).
         """
+        if geometry not in ("geojson", "geom"):
+            raise ValueError(f"geometry must be 'geojson' or 'geom', not {geometry!r}")
         if full_res_filter_sql is None:
             full_res_filter_sql = filter_sql_string
 
@@ -184,7 +195,8 @@ class RenderMixin:
             # Rendering nothing is the right answer - the caller surfaces "zoom in".
             blocked = "" if self._can_read_raw(bbox) else " AND false"
             return self.con.sql(f"""
-                SELECT {self._encoding.read_projection}
+                SELECT {self._encoding.read_projection if geometry == "geojson"
+                        else self._encoding.geom_projection}
                 FROM {self._read_sql(path, bbox)}
                 WHERE {bbox} {full_res_filter_sql}{blocked}
             """)
@@ -219,7 +231,7 @@ class RenderMixin:
             )
             SELECT
                 * EXCLUDE geom,
-                {geojson_sql('geom')} AS geometry,
+                {geojson_sql('geom') + " AS geometry" if geometry == "geojson" else "geom"},
                 CASE WHEN geom_family = 'POINT' THEN 0.0 ELSE ST_Area_Spheroid(geom) END AS area,
                 CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type,
                 ST_X(ST_Centroid(geom)) AS centroid_lng,
@@ -270,6 +282,14 @@ class RenderMixin:
 
     def _setup_render(self):
         initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT)
+        if getattr(self, "render", "geojson") == "mvt":
+            # vector tiles: the browser asks for each tile itself (tile_mvt), so there is
+            # no whole-world GeoJSON to build, hold or push - only its schema
+            self.data_schema = initial_data.limit(0).pl().schema
+            self.snapshot_world_cache()
+            self.maplibre_source = None
+            self.maplibre_centroid_source = None
+            return
         self.set_geojson_frame(initial_data.pl())
         # snapshot the initial (whole-world) dataset for cheap re-pushes when the map
         # returns to whole-world view (Map.push_world_cache): the coarsest-tile data is

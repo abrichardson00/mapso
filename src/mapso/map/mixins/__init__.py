@@ -4,6 +4,7 @@ from .filtering import FilteringMixin
 from .interaction import InteractionMixin
 from .layer_api import LayerApiMixin
 from .selection import SelectionMixin
+from .tiles import TilesMixin
 from .widget import WidgetMixin
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "WidgetMixin",
     "InteractionMixin",
     "SelectionMixin",
+    "TilesMixin",
 ]

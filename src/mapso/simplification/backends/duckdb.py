@@ -83,7 +83,8 @@ class DuckDBBackend(SimplificationBackend):
     """The spatial-compute stages, executed as DuckDB SQL on the shared in-memory con."""
 
     def __init__(self, con: DuckDBPyConnection):
-        self.con = con
+        from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
+        self.con = ensure_spatial(con)  # every stage is ST_*
 
     def scan_stats(self, name: str) -> DatasetStats:
         t = time.perf_counter()

@@ -13,6 +13,7 @@ from duckdb import DuckDBPyConnection
 from maplibre.sources import GeoJSONSource
 
 from mapso.logs import LOGGER
+from mapso.map.helpers import ensure_spatial
 from mapso.map.inputs import resolve, resolve_geometry
 from mapso.map.sources.parquet.render import geojson_collections
 from mapso.map.sources.parquet.stats import scan_column_stats
@@ -29,8 +30,8 @@ class DataFrameSource(Source):
         super().__init__(name)
         if con is None:
             con = duckdb.connect()
-            con.execute("INSTALL spatial; LOAD spatial; SET arrow_large_buffer_size=true;")
-        self.con = con
+            con.execute("SET arrow_large_buffer_size=true;")
+        self.con = ensure_spatial(con)
         self.maplibre_source = GeoJSONSource(data={})
         self.maplibre_centroid_source = GeoJSONSource(data={})
 

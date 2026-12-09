@@ -53,6 +53,46 @@ const renderTemplate = (template, properties) =>
 const newViewId = () =>
   globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
+// ---- vector tiles served by Python ------------------------------------------------
+//
+// A vector source whose tiles are `mapso://<source>/{z}/{x}/{y}?v=<n>` is answered by the
+// kernel (MapWidget.tile_handler -> ST_AsMVT) over this widget's comm: no HTTP server, so
+// it works wherever the widget does (Jupyter, marimo, marimo-studio, and a Pyodide kernel).
+// MapLibre's protocol registry is global to the page while the comm is per view, so each
+// view rewrites its sources' URLs to `mapso://<view id>/<source>/...` and the one handler
+// routes a request to the view that made it.
+const TILE_SCHEME = "mapso";
+const tileRequesters = new Map(); // view id -> (url, source, z, x, y, abortController) => Promise<ArrayBuffer>
+// tiles a view keeps (as promises, so concurrent asks share one request): MapLibre asks for
+// the same tile once per visible world copy at low zoom, and again on panning back
+const TILE_MEMO_SIZE = 64;
+let protocolRegistered = false;
+
+const registerTileProtocol = () => {
+  if (protocolRegistered) return;
+  protocolRegistered = true;
+  maplibregl.addProtocol(TILE_SCHEME, async (params, abortController) => {
+    // mapso://<view>/<source>/<z>/<x>/<y>?v=<n>
+    const path = params.url.slice(`${TILE_SCHEME}://`.length).split("?")[0];
+    const [view, source, z, x, y] = path.split("/");
+    const request = tileRequesters.get(view);
+    if (request === undefined) throw new Error(`[mapso] no view ${view} for tile ${params.url}`);
+    const data = await request(params.url, decodeURIComponent(source), Number(z), Number(x), Number(y),
+                               abortController);
+    return { data };
+  });
+};
+
+const isServedTiles = (spec) =>
+  spec?.type === "vector" && (spec.tiles ?? []).some((t) => t.startsWith(`${TILE_SCHEME}://`));
+
+/** A comm reply buffer (DataView, typed array or ArrayBuffer) as its own ArrayBuffer. */
+const toArrayBuffer = (buf) => {
+  if (buf === undefined || buf === null) return new ArrayBuffer(0);
+  if (buf instanceof ArrayBuffer) return buf;
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+};
+
 function render({ model, el }) {
   const viewId = newViewId();
   const container = document.createElement("div");
@@ -71,12 +111,50 @@ function render({ model, el }) {
 
   const log = (...args) => console.debug("[mapso]", ...args);
 
+  // vector tiles: requests in flight, answered by "tile" messages (see onMessage)
+  let tileSeq = 0;
+  const pendingTiles = new Map(); // request id -> {resolve, reject}
+  registerTileProtocol();
+  const tileMemo = new Map(); // tile url (incl. its version) -> Promise<ArrayBuffer>
+  const fetchTile = (url, source, z, x, y) => {
+    let tile = tileMemo.get(url);
+    if (tile === undefined) {
+      tile = new Promise((resolve, reject) => {
+        const id = `${viewId}:${tileSeq++}`;
+        pendingTiles.set(id, { resolve, reject });
+        model.send({ type: "tile", id, source, z, x, y });
+      });
+      tile.catch(() => tileMemo.delete(url));
+      tileMemo.set(url, tile);
+      while (tileMemo.size > TILE_MEMO_SIZE) tileMemo.delete(tileMemo.keys().next().value);
+    }
+    return tile;
+  };
+  tileRequesters.set(viewId, (url, source, z, x, y, abortController) =>
+    new Promise((resolve, reject) => {
+      let settled = false;
+      const settle = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        fn(value);
+      };
+      // an abort only releases MapLibre: the shared request still completes and is kept
+      abortController?.signal?.addEventListener("abort", () =>
+        settle(reject, new DOMException("tile request aborted", "AbortError")));
+      // a COPY each time: MapLibre transfers the buffer to its worker, which detaches it
+      fetchTile(url, source, z, x, y).then((buf) => settle(resolve, buf.slice(0)), (err) => settle(reject, err));
+    }));
+  const viewTiles = (tiles) =>
+    tiles.map((t) => t.replace(`${TILE_SCHEME}://`, `${TILE_SCHEME}://${viewId}/`));
+  const forView = (spec) => (isServedTiles(spec) ? { ...spec, tiles: viewTiles(spec.tiles) } : spec);
+
   // ---- python -> map --------------------------------------------------------------
 
   const upsertSource = (id, spec) => {
     const existing = map.getSource(id);
-    if (existing === undefined) map.addSource(id, spec);
+    if (existing === undefined) map.addSource(id, forView(spec));
     else if (spec.type === "geojson" && existing.setData) existing.setData(spec.data);
+    else if (isServedTiles(spec) && existing.setTiles) existing.setTiles(viewTiles(spec.tiles));
   };
 
   const upsertLayer = (layer, beforeId) => {
@@ -126,6 +204,7 @@ function render({ model, el }) {
     addSource: (id, spec) => upsertSource(id, spec),
     addLayer: (layer, beforeId) => upsertLayer(layer, beforeId),
     setData: (id, data) => map.getSource(id)?.setData(data),
+    setTiles: (id, tiles) => map.getSource(id)?.setTiles(viewTiles(tiles)),
     setPaintProperty: (id, prop, value) => map.setPaintProperty(id, prop, value),
     setLayoutProperty: (id, prop, value) => map.setLayoutProperty(id, prop, value),
     setFilter: (id, filter) => map.setFilter(id, filter ?? null),
@@ -165,7 +244,20 @@ function render({ model, el }) {
     }
   };
 
-  const onMessage = (msg) => {
+  const onMessage = (msg, buffers) => {
+    if (msg?.type === "tile") {
+      // every view hears every reply; only the asking view has the id pending
+      const pending = pendingTiles.get(msg.id);
+      if (pending === undefined) return;
+      pendingTiles.delete(msg.id);
+      if (msg.error) {
+        console.error("[mapso] tile failed:", msg.error);
+        pending.resolve(new ArrayBuffer(0)); // an empty tile, rather than MapLibre retrying
+      } else {
+        pending.resolve(toArrayBuffer(buffers?.[0]));
+      }
+      return;
+    }
     if (map === null || msg === null || typeof msg !== "object") return;
     if (msg.type === "snapshot") {
       if (msg.view !== viewId || synced) return; // another view's answer, or a repeat
@@ -265,6 +357,9 @@ function render({ model, el }) {
   model.on("change:height", onHeight);
 
   return () => {
+    tileRequesters.delete(viewId);
+    for (const { reject } of pendingTiles.values()) reject(new DOMException("view closed", "AbortError"));
+    pendingTiles.clear();
     clearInterval(readyTimer);
     observer.disconnect();
     model.off("msg:custom", onMessage);

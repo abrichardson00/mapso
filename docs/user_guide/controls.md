@@ -75,10 +75,16 @@ the same widgets come back and the brush is kept. A filter that still keeps ever
 no-op (`Filter.is_noop()`): it is left out of the render SQL, so merely displaying a
 control never triggers the full-resolution fallback.
 
-For a cell that references only the map, `m.filters_changed()` (a marimo state getter)
-re-runs it on any filter change:
+For a cell that references only the map, `m.filters_changed` (a marimo state getter)
+re-runs it on any filter change. marimo tracks state by GLOBAL NAME, so bind it to a
+variable in the cell that builds the map and reference that variable - calling
+`m.filters_changed()` directly is not seen:
 
 ```python
-m.filters_changed()
+# the cell that builds the map
+filters_changed = m.filters_changed
+
+# a cell that should follow the filters
+filters_changed()
 m.get_data_in_polygons("quakes").pl()
 ```

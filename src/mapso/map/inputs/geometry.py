@@ -261,6 +261,8 @@ def resolve_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[
     :param crs: the input's CRS when it is not EPSG:4326 (an EPSG code or 'EPSG:xxxx').
     :returns: a GeometrySpec whose ``expr`` yields EPSG:4326 GEOMETRY.
     """
+    from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
+    ensure_spatial(con)
     types = dict(schema)
     probe = _Probe(con, from_sql, types, n=sample_rows)
     spec = _resolve(probe, types, geometry).with_crs(crs)

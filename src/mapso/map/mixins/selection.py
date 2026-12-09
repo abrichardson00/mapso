@@ -7,7 +7,7 @@ from duckdb import DuckDBPyRelation
 
 from mapso.config import CLICK_TOLERANCE_PX
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, ensure_spatial, meters_per_pixel
 from mapso.map.sources import ParquetSource
 
 # metres per degree at the equator; used to convert a click pick radius (metres) into the
@@ -24,6 +24,7 @@ class SelectionMixin:
         full-resolution base table when full_resolution, else the current-zoom
         approximation. Geometry is returned as WKT text (this is the selection shape).
         """
+        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
         source = self.sources[source_name]
         if not isinstance(source, ParquetSource):
             raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
@@ -85,6 +86,7 @@ class SelectionMixin:
         nearest to the click first. A click is a data query like the polygon selections, so
         it honours EVERY active filter (client-side ones too - see _build_source_filter_sql).
         """
+        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
         source = self.sources[source_name]
         if not isinstance(source, ParquetSource):
             raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
@@ -162,6 +164,7 @@ class SelectionMixin:
         intersection clip; only the column names/types matter (they differ between the
         full-resolution base table and a zoom approximation, so match the resolution).
         """
+        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
         source = self.sources[source_name]
         if not isinstance(source, ParquetSource):
             raise ValueError(f"Selection not supported for source type: {type(source).__name__}")

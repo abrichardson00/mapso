@@ -139,6 +139,18 @@ class FilteringMixin:
         weight_sql = self._build_time_weight_sql(source_name, zoom)
         raw_filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM)
 
+        if self.is_tiled(source_name):
+            # vector tiles: a new tile version makes every view refetch under the new
+            # filters; the bounds selection follows as for a view change
+            self._invalidate_tiles(source_name)
+            if self.bounds_wkt:
+                self._tiled_view_update(source_name, filter_sql, weight_sql, raw_filter_sql,
+                                        wkt_bounds_to_numbers(self.bounds_wkt))
+            elif source_name in self.data_in_bounds:
+                self.data_in_bounds[source_name] = source.get_data(
+                    0, GLOBAL_MAP_BOUNDS_WKT, filter_sql, weight_sql, raw_filter_sql)
+            return
+
         # whole-world view (or no view yet): re-fetch the (small) coarsest-tile world
         # dataset and refresh the world cache under the new filters; otherwise re-fetch
         # the buffered viewport, matching _handle_view_update.

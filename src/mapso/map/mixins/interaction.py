@@ -61,6 +61,11 @@ class InteractionMixin:
                 # raw (un-widened) filter for the full-resolution / selective-fallback path
                 raw_filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM)
 
+                if self.is_tiled(source_name):  # vector tiles: the browser fetches its own
+                    self._tiled_view_update(source_name, filter_sql, weight_sql, raw_filter_sql,
+                                            (west, south, east, north))
+                    continue
+
                 if source.renders_coarsest_tile(self.current_zoom):
                     # ---- world regime: whole-world dataset on the layer, set once ----
                     self.render_state.pop(source_name, None)
@@ -202,6 +207,9 @@ class InteractionMixin:
                 continue
             zoom = self.current_zoom if self.current_zoom is not None else 0
             lines.append(f"  {name}: {source.describe_zoom_regime(zoom)}")
+            if self.is_tiled(name):
+                lines.append(f"    vector tiles: version {self._tile_versions.get(name, 0)}, "
+                             f"{sum(1 for k in self._tile_cache if k[0] == name)} cached in Python")
             last = self.last_source_update.get(name)
             if last:
                 lines.append(f"    last update: {last['action']} - {last['reason']}")

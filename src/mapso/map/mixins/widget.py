@@ -34,6 +34,7 @@ class WidgetMixin:
         # once mounted (mapso/widget), so sources/layers can be added at any time - before
         # or after the map is displayed, and however many times it is displayed.
         self.m: MapWidget = MapWidget(options, height=self.height)
+        self.m.tile_handler = self._serve_tile  # vector tiles (render="mvt"), see TilesMixin
 
         self.m.set_projection(type="vertical-perspective" if self.globe else "mercator")
         self.m.add_control("FullscreenControl")
@@ -46,6 +47,7 @@ class WidgetMixin:
             # each layer carries its own copy of its source's data (an inline GeoJSON source,
             # updated by id via set_data(layer_name)), so the source itself is not added:
             # a separate named copy would never be read or updated, only shipped.
+            self._ensure_widget_tile_source(source_name)
             for layer in self.layers[source_name].values():
                 t = time.perf_counter()
                 self.m.add_layer(layer.to_maplibre())

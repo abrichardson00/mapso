@@ -19,3 +19,5 @@ tiles
 
 # example data for loading in
 test_data/
+# tile sets built by examples/15_wasm_tiles.py when run natively
+examples/public/
