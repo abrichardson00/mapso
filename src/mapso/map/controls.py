@@ -112,9 +112,11 @@ class RangeBinding(FilterBinding):
         if self.lo is None or self.hi is None:
             raise ValueError(f"can't build a range control for {self.column!r}: the column has no values")
         self.wire_lo, self.wire_hi = to_wire(self.lo, self.is_time), to_wire(self.hi, self.is_time)
-        # a hive partition column's histogram is one bar per distinct value (its stats
-        # come from the partition values), so the crossfilter groups by value too
-        self.per_value = self.column in getattr(self.source, "_partition_columns", ())
+        # one bar per distinct value - a hive partition column (its stats come from the
+        # partition values) or a column with few values (stats: histogram_per_value) - so
+        # the crossfilter groups by value too
+        self.per_value = (self.column in getattr(self.source, "_partition_columns", ())
+                          or bool(info.get("histogram_per_value")))
         self.widget = RangeControl(
             label=self.label,
             kind="time" if self.is_time else "number",
@@ -133,7 +135,7 @@ class RangeBinding(FilterBinding):
         else:
             xs = [to_wire(x, self.is_time) for x in histogram[self.column].to_list()]
             counts = histogram["count"].to_list()
-        return {"x": xs, "count": counts, "width": self._bin_width(xs)}
+        return {"x": xs, "count": counts, "width": self._bin_width(xs), "per_value": self.per_value}
 
     def _bin_width(self, xs: list[float]) -> float:
         span = self.wire_hi - self.wire_lo
@@ -182,9 +184,11 @@ class RangeBinding(FilterBinding):
         if parts is None:
             self.widget.current = None
             return
-        read, where, weight = parts
+        read, where, weight, aggregated = parts
         q = _q(self.column)
         count = f"SUM(n_geoms_aggregated * ({weight}))"
+        bucket = (self.map.sources[self.source_name].layout.time_bucket.get(self.column)
+                  if aggregated and self.is_time and not self.per_value else None)
         try:
             if self.per_value:
                 rows = self.map.duckdb_con.sql(
@@ -192,6 +196,10 @@ class RangeBinding(FilterBinding):
                     f"GROUP BY x ORDER BY x"
                 ).fetchall()
                 xs = [to_wire(x, self.is_time) for x, _ in rows]
+            elif bucket is not None:
+                rows = self.map.duckdb_con.sql(self._bucket_spread_sql(read, where, count, bucket)).fetchall()
+                span = self.wire_hi - self.wire_lo
+                xs = [self.wire_lo + b / HISTOGRAM_BINS * span for b, _ in rows]
             else:
                 expr = f"epoch({q})" if self.is_time else q
                 lo = f"epoch(TIMESTAMP '{self.lo}')" if self.is_time else repr(float(self.lo))
@@ -206,6 +214,41 @@ class RangeBinding(FilterBinding):
             LOGGER.debug("control refresh for %s.%s failed: %s", self.source_name, self.column, exc)
             return
         self.widget.current = {"x": xs, "count": [float(c or 0) for _, c in rows]}
+
+
+    def _bucket_spread_sql(self, read: str, where: str, count: str, bucket: str) -> str:
+        """Bin counts for a time dimension read from a TILE, where each row holds a bucket
+        START (e.g. the hour) standing for timestamps anywhere in [start, start + bucket).
+        Binned on the start alone, a bucket wider than a histogram bin piled its whole
+        count into one bin and left the next ones empty: a comb. Each bucket's count is
+        spread over the bins it overlaps instead, in proportion to the overlap - the
+        render's own assumption (render_time_weight) that data is even within a bucket.
+        The bucket is clipped to the column's [min, max] first, so no count spills past
+        the histogram's ends."""
+        q = _q(self.column)
+        n = HISTOGRAM_BINS
+        lo, hi = f"epoch(TIMESTAMP '{self.lo}')", f"epoch(TIMESTAMP '{self.hi}')"
+        return f"""
+            WITH buckets AS (
+                SELECT greatest(epoch({q}), {lo}) AS t0,
+                       least(epoch({q} + INTERVAL '1 {bucket}'), {hi}) AS t1,
+                       {count} AS c
+                FROM {read} {where} AND {q} IS NOT NULL
+                GROUP BY {q}
+            ),
+            spread AS (
+                SELECT t0, t1, c, unnest(range(
+                    CAST(FLOOR({n} * (t0 - {lo}) / ({hi} - {lo})) AS BIGINT),
+                    CAST(FLOOR({n} * (t1 - {lo}) / ({hi} - {lo})) AS BIGINT) + 1)) AS b
+                FROM buckets WHERE t1 >= t0 AND {hi} > {lo}
+            )
+            SELECT b, SUM(CASE WHEN t1 = t0 THEN c ELSE c * greatest(0.0,
+                       least(t1, {lo} + (b + 1) * ({hi} - {lo}) / {n})
+                       - greatest(t0, {lo} + b * ({hi} - {lo}) / {n})) / (t1 - t0) END) AS c
+            FROM spread
+            GROUP BY b HAVING SUM(c) > 0
+            ORDER BY b
+        """
 
 
 class CategoryBinding(FilterBinding):
@@ -233,7 +276,7 @@ class CategoryBinding(FilterBinding):
         parts = self.map._crossfilter_read(self.source_name, self.filter_name, static=static)
         if parts is None:
             return None
-        read, where, weight = parts
+        read, where, weight, _ = parts
         q = _q(self.column)
         try:
             rows = self.map.duckdb_con.sql(

@@ -1,77 +1,94 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
     import marimo as mo
-    from pathlib import Path
 
+    from example_data import dataset
     from mapso.ui.marimo import MarimoMap
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-    return DATA, MarimoMap, mo
+    return MarimoMap, dataset, mo
 
 
 @app.cell
 def _(mo):
     mo.md("""
-    # Australia population — a heavy one (~13M points)
+    # Australia's population — 13 million points
 
-    A stress test: ~13 million population points. `storage="cube_parquet"` aggregates the
-    points into a spatial cube and spills it to parquet, so RAM stays bounded and only
-    the aggregated, viewport-culled data is ever sent to the browser. **The first build
-    reads a ~1 GB CSV and constructs the cube — expect it to take a while.**
+    Meta's [high-resolution population density](https://data.humdata.org/dataset/australia-high-resolution-population-density-maps-demographic-estimates)
+    estimate for Australia: one point per ~30 m grid cell with people in it, **13.3
+    million** points. The first run downloads the grid (~90 MB zip, CC BY 4.0) to
+    `data/large/` and builds the pyramid (seconds).
+
+    Zoomed out, each circle is a bin of cells: its colour and size are the bin's mean
+    population per cell, and its tooltip says how many cells it holds. Brush the
+    `population_2020` histogram to keep only the denser cells.
+
+    Draw a polygon to **count the people inside it**: an exact sum over the cells in
+    the polygon, however many millions that is.
     """)
     return
 
 
 @app.cell
-def _(DATA, MarimoMap):
-    # 13M rows (latitude, longitude, population_2015/2020). Pass the PATH, not a dataframe:
-    # DuckDB reads the 1 GB CSV straight from disk, so it never sits in Python memory too.
-    pop = DATA / "population_aus_2018-10-01.csv"
-
-    m = MarimoMap()
-    m.add_data("pop", pop, selected_by=["bounds", "polygon"])
-    # circles coloured by mean population (quantile colour scale handles the heavy skew).
-    # A custom hover tooltip shows the mean population and how many points the bin aggregates.
+def _(MarimoMap, dataset):
+    AUSTRALIA = (112.0, -44.0, 154.0, -10.0)
+    m = MarimoMap(height=600, bounds=AUSTRALIA)
+    # pass the PATH: DuckDB reads the file from disk, so it never sits in Python memory
+    m.add_data("pop", dataset("population"), selected_by=["bounds", "polygon"],
+               persist_parquet_files=True)
+    # quantile colour scale: handles the heavy skew (most cells hold a few people)
     m.add_circle_layer(
-        "pop", colormap="Starfish", color_by="population_2015", opacity=0.6, size_by="population_2015",
-        tooltip="Mean population: {{ population_2015 }}<br>Points in bin: {{ n_geoms_aggregated }}",
+        "pop", colormap="Starfish", color_by="population_2020", opacity=0.6,
+        size_by="population_2020",
+        tooltip="Mean people per cell: {{ population_2020 }}<br>Cells in bin: {{ n_geoms_aggregated }}",
     )
-    m
-    return (m,)
+    m.add_filter("pop", "population_2020", filter_type="range")
+    filters_changed = m.filters_changed
+    return filters_changed, m
 
 
 @app.cell
-def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) population bins in the
-    # current viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m.get_data_in_bounds("pop").limit(10).pl()
+def _(m, mo):
+    mo.vstack([m.controls()[("pop", "population_2020")], m])
+    return
+
+
+@app.cell
+def _(filters_changed, m, mo):
+    # people in view: an exact sum over every cell in the viewport (and in the brushed
+    # population range). Re-runs on every pan/zoom and filter change.
+    filters_changed()
+    _cells, _people_2015, _people_2020 = m.get_data_in_bounds("pop", full_resolution=True).aggregate(
+        "count(*), sum(population_2015), sum(population_2020)"
+    ).fetchone()
+    mo.md(
+        f"**{(_people_2020 or 0):,.0f} people** in view (2020 estimate) across {_cells:,} cells"
+        + (f" · {(_people_2020 - _people_2015) / _people_2015:+.1%} since 2015" if _people_2015 else "")
+    )
+    return
+
+
+@app.cell
+def _(m, mo):
+    # one row per drawn polygon: the people inside it
+    _rows = [
+        m.get_data_in_polygon("pop", _pid).aggregate(
+            f"'{_pid}' AS polygon, count(*) AS cells, round(sum(population_2020)) AS people_2020"
+        ).pl()
+        for _pid in m.drawn_polygons
+    ]
+    mo.vstack(_rows) if _rows else mo.md("_Draw a polygon on the map to count the people inside it._")
     return
 
 
 @app.cell
 def _(m):
-    # live preview of the POLYGON selection (full-resolution): the underlying points in
-    # the selected drawn polygon(s), first 10 rows.
-    m.get_data_in_selected_polygons("pop").limit(10).pl()
-    return
-
-
-@app.cell
-def _(m):
-    # render-cache debug: per-source regime, what the last view update did and why,
-    # the buffered bounds, and world-cache freshness.
+    # render debug: what the last view update did and why
     m.debug_summary()
     return
 

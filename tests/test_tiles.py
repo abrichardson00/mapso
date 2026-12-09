@@ -89,6 +89,50 @@ def test_empty_tile_is_a_valid_empty_mvt(gdal, tmp_path):
     assert decode(gdal, tile, FEATURES_LAYER, z, x, y, tmp_path) == []
 
 
+def test_a_feature_geos_cannot_encode_does_not_blank_the_tile(gdal, tmp_path):
+    # snapping this (valid) polygon to the tile grid makes GEOS throw inside ST_AsMVTGeom;
+    # that used to fail the WHOLE tile, which the widget draws as an empty square
+    from pathlib import Path
+
+    import polars as pl
+
+    from mapso.simplification import NoSimplification
+
+    lines_ = [ln for ln in (Path(__file__).parent / "fixtures" / "mvt_topology_polygon.wkt")
+              .read_text().splitlines() if ln and not ln.startswith("#")]
+    z, x, y = (int(v) for v in lines_[0].split())
+    west, south, east, north = tile_bounds(z, x, y)
+    cx, cy = (west + east) / 2, (south + north) / 2
+    square = (f"POLYGON(({cx} {cy}, {cx + 0.1} {cy}, {cx + 0.1} {cy + 0.1}, "
+              f"{cx} {cy + 0.1}, {cx} {cy}))")
+    df = pl.DataFrame({"geom": [lines_[1], square], "kind": ["awkward", "plain"]})
+    m = Map()
+    m.add_data("poly", df, render="mvt", simplification=NoSimplification())
+    tile = m.sources["poly"].tile_mvt(z, x, y)
+    kinds = {f["kind"] for f in decode(gdal, tile, FEATURES_LAYER, z, x, y, tmp_path)}
+    assert "plain" in kinds  # the rest of the tile still renders
+    assert "awkward" in kinds  # and the awkward one is recovered by its made-valid retry
+
+
+def test_a_zero_length_line_does_not_blank_the_tile(gdal, tmp_path):
+    # a line whose points all coincide (a vessel's two identical AIS positions) has an
+    # empty centroid, stored as NULL; DuckDB spatial's ST_AsMVTGeom misreads a NULL that
+    # shares a vector with real geometries, which used to fail the whole tile
+    import polars as pl
+
+    from mapso.simplification import NoSimplification
+
+    wkt = [f"LINESTRING({i} {i}, {i + 1} {i + 0.5})" for i in range(5)]
+    wkt.insert(2, "LINESTRING(2.5 2.5, 2.5 2.5)")
+    df = pl.DataFrame({"geom": wkt, "kind": ["line"] * 2 + ["stuck"] + ["line"] * 3})
+    m = Map()
+    m.add_data("tracks", df, render="mvt", simplification=NoSimplification())
+    z, x, y = 3, 4, 3  # 0..10 E, 0..41 N: every line
+    tile = m.sources["tracks"].tile_mvt(z, x, y)
+    assert {f["kind"] for f in decode(gdal, tile, FEATURES_LAYER, z, x, y, tmp_path)} >= {"line"}
+    assert len(decode(gdal, tile, CENTROIDS_LAYER, z, x, y, tmp_path)) == 5
+
+
 @pytest.mark.parametrize("storage", ["geoparquet", "parquet"])
 def test_tiles_from_both_storage_encodings(gdal, tmp_path, storage):
     m = Map()

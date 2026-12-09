@@ -267,6 +267,19 @@ class RenderMixin:
         path, is_raw = self.plan_render(zoom, bbox, filter_sql_string, full_res_filter_sql)
         return self.build_relation(path, is_raw, bbox, filter_sql_string, weight_sql, full_res_filter_sql)
 
+    def get_full_resolution_data(self, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
+        """
+        Every full-resolution feature in the viewport under a RAW filter condition, as a
+        lazy relation with get_data's columns. Unlike get_data at a full-resolution zoom,
+        there is no feature budget: get_data is a render, and a render of a dense viewport
+        steps to a coarser tile - which a data query must not do silently (a bounds
+        selection over the Netherlands' 4.6M road segments came back as 4k aggregated
+        bins). The streaming guard of a remote source still applies (see build_relation).
+        """
+        bbox = self.bbox_sql(bounds_wkt)
+        return self.build_relation(self.layout.parquet_files["full"], True, bbox,
+                                   filter_sql_string, "1.0", filter_sql_string)
+
     # ---- GeoJSON ----------------------------------------------------------------------
 
     def set_geojson_data(self, data: DuckDBPyRelation):

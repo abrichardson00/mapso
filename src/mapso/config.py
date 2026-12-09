@@ -14,7 +14,7 @@ TARGET_BIN_PX_NONPOINT = 2  # 5
 # drawn union keeps only the N largest members (ST_Length for lines, ST_Area for polygons).
 # Counts and measures still aggregate over ALL members, so feature conservation, exact
 # filtering and density encoding stay exact - only the drawn geometry is budgeted.
-# None = keep every member (default). Per-source override: DensityPolicy(max_features_per_bin=...)
+# None = keep every member. Per-source override: DensityPolicy(max_features_per_bin=...)
 MAX_FEATURES_PER_BIN = 5  # 2
 TARGET_SIMPLIFY_PX = 1.0  # line/polygon simplification tolerance, in screen px (only affects
 # ST_Simplify on lines/polygons - points aren't simplified - so
@@ -106,8 +106,7 @@ DUCKDB_MEMORY_LIMIT: str | float | None = 0.4
 DUCKDB_MIN_MEMORY_LIMIT_GB = 1.0
 
 # CSV inputs (add_data(path)): DuckDB's read_csv rejects lines over 2 MB by default, and
-# geometry written as WKT text easily exceeds that (test_data/pipelines.csv has a 7.8 MB
-# line). mapso raises the limit for CSVs it reads; pass max_line_size= to override. Keep it
+# geometry written as WKT text easily exceeds that (a pipelines CSV had a 7.8 MB line). mapso raises the limit for CSVs it reads; pass max_line_size= to override. Keep it
 # modest: DuckDB sizes each CSV read buffer at 16x this unless buffer_size is given, so
 # mapso also sets buffer_size (64 MB lines made 09's three CSV reads each want ~1 GB).
 CSV_MAX_LINE_SIZE = 16_000_000

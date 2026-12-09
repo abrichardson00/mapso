@@ -35,12 +35,11 @@ def _(mo):
 @app.cell
 def _(MarimoMap, synthetic):
     m = MarimoMap()
-    # a large timestamped dataset; cube_parquet aggregates + spills to parquet (low RAM)
+    # a large timestamped dataset: aggregated into a zoom pyramid spilled to parquet
     m.add_data(
         "events",
         synthetic.timestamped_points(n=6_000_000, span_hours=24 * 120, bbox=(-10, 35, 30, 65)),
         selected_by=["bounds", "polygon"],
-        storage="cube_parquet",
     )
     m.add_layer("events", "circle")
     m.add_filter("events", "ts")  # range filter on the timestamp column

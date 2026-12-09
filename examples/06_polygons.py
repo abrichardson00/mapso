@@ -1,85 +1,105 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
     import marimo as mo
-    from pathlib import Path
 
+    from example_data import BENELUX, dataset
     from mapso.ui.marimo import MarimoMap
-    from mapso.simplification.policies import NoSimplification
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-
-    def load(name, n=None):
-        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
-        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
-        # query reads only the first n rows.
-        if n is None:
-            return DATA / name
-        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
-        # raises it itself when handed a path, but this query is read as written)
-        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
-
-    return MarimoMap, load, mo
+    return BENELUX, MarimoMap, dataset, mo
 
 
 @app.cell
 def _(mo):
     mo.md("""
-    # Polygon layer — fill
+    # Polygon layer — land use across the Benelux
 
-    ~37k oil & gas fields (~3M vertices). Simplification is automatic; the polygons are
-    coarsened for zoomed-out views and shown in full when you zoom in.
+    **1.4 million** land-use polygons in the Netherlands, Belgium and Luxembourg, from
+    [Overture Maps](https://overturemaps.org)' base theme: farmland, housing, parks,
+    industry, golf courses... (Overture's grass verges are left out of the extract). The
+    first run downloads it to `data/large/`.
+
+    Zoomed out, polygons of the same `subtype` are merged and simplified per screen bin,
+    with their areas summed (`area_ha`); zoom in for the real polygons. Filter by
+    `subtype` with the control: exact at every zoom, since it is a group key of the
+    aggregation.
     """)
     return
 
 
 @app.cell
-def _(MarimoMap, load, mo):
-    # FILL - coloured by category
-    m_fill = MarimoMap()
-    m_fill.add_data(
-        "fields", 
-        load("fields.csv"), 
+def _(BENELUX, MarimoMap, dataset):
+    m = MarimoMap(height=600, bounds=BENELUX)
+    m.add_data(
+        "land_use",
+        dataset("land_use"),
         selected_by=["bounds", "polygon"],
-        # simplification=NoSimplification(),
-        override_big_data_warning=True)
-    m_fill.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.6)
-    mo.vstack([mo.md("### Fill — coloured by category"), m_fill])
-    return (m_fill,)
+        override_big_data_warning=True,  # vector tiles send only the tiles in view
+        persist_parquet_files=True,  # reuse the built pyramid next run (temp/land_use/)
+    )
+    m.add_fill_layer("land_use", colormap="Tiepolo", color_by="subtype", opacity=0.7)
+    m.add_filter("land_use", "subtype", filter_type="multiselect")
+    filters_changed = m.filters_changed
+    return filters_changed, m
 
 
 @app.cell
-def _(m_fill):
-    # live preview of the BOUNDS selection: the (aggregated) fields in the current
-    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m_fill.get_data_in_bounds("fields").limit(10).pl()
+def _(m, mo):
+    mo.hstack([m.controls()[("land_use", "subtype")], m], widths=[1, 3])
     return
 
 
 @app.cell
-def _(m_fill):
-    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
-    # (top-right control) to pull the underlying fields inside it, first 10 rows.
-    m_fill.get_data_in_selected_polygons("fields").limit(10).pl()
+def _(filters_changed, m, mo):
+    # land use in view, by subtype: an exact aggregate over the real polygons in the
+    # viewport, under the active filters. Re-runs on every pan/zoom and filter change.
+    filters_changed()
+    _by_subtype = (
+        m.get_data_in_bounds("land_use", full_resolution=True)
+        .aggregate("subtype, count(*) AS polygons, round(sum(area_ha)) AS hectares", "subtype")
+        .order("hectares DESC")
+        .pl()
+    )
+    mo.vstack([
+        mo.md(f"**{_by_subtype['polygons'].sum():,} polygons** in view. Designations overlap "
+              "(a nature reserve over farmland), so the hectares don't add up to the land area."),
+        _by_subtype,
+    ])
     return
 
 
 @app.cell
-def _(m_fill):
-    # render-cache debug: per-source regime, what the last view update did and why,
-    # the buffered bounds, and world-cache freshness.
-    m_fill.debug_summary()
+def _(m, mo):
+    # Draw a polygon: what the land inside it is used for. The selection clips each
+    # polygon to the drawn shape, so the area is measured on the clipped geometry.
+    _selected = m.get_data_in_polygons("land_use")
+    _mix = (
+        _selected.aggregate(
+            "subtype, class, count(*) AS polygons, "
+            "round(sum(ST_Area_Spheroid(ST_FlipCoordinates(ST_GeomFromText(geom)))) / 1e4, 1) AS hectares_inside",
+            "subtype, class",
+        )
+        .order("hectares_inside DESC")
+        .limit(25)
+        .pl()
+    )
+    mo.vstack([
+        mo.md("**Land use inside the drawn polygon(s)**" if len(m.drawn_polygons) else
+              "_Draw a polygon on the map to break down the land use inside it._"),
+        _mix,
+    ])
+    return
+
+
+@app.cell
+def _(m):
+    # render debug: what the last view update did, per source
+    m.debug_summary()
     return
 
 

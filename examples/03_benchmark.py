@@ -34,7 +34,8 @@ def _(mo):
         {"10k": 10_000, "50k": 50_000, "100k": 100_000, "500k": 500_000, "1M": 1_000_000},
         value="100k", label="rows",
     )
-    storage = mo.ui.dropdown(["duckdb", "parquet", "cube"], value="cube", label="storage")
+    # how geometry is stored in the parquet tiles: WKB (GeoParquet) or GeoJSON text
+    storage = mo.ui.dropdown(["geoparquet", "parquet"], value="geoparquet", label="storage")
     dataset = mo.ui.dropdown(["timestamps", "dates"], value="timestamps", label="dataset")
     run = mo.ui.run_button(label="Run benchmark")
     mo.hstack([n_rows, storage, dataset, run], justify="start", gap=1)

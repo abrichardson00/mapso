@@ -8,53 +8,91 @@ uv sync                                    # once (installs the package editable
 uv run marimo edit examples/01_quickstart.py
 ```
 
-Synthetic-data notebooks (no files needed, `import synthetic`):
+Most notebooks follow the same shape: a map, a **filter** applied to it (mapso's synced
+controls next to the map), and a **query back out of the map** below it: what is in the
+viewport (`get_data_in_bounds`), inside a drawn polygon (`get_data_in_polygons`) or under
+a click (`get_clicked_data`), as a lazy DuckDB relation that re-runs on every pan, zoom,
+draw and filter change.
 
-- **01_quickstart.py** — points on a map; draw a polygon to select, see the selection as a
-  live table.
-- **02_time_filtering.py** — a timestamped dataset with a range-filter slider; filtering
-  stays correct even on the aggregated (zoomed-out) view.
-- **03_benchmark.py** — pick a row count / storage backend / temporal type and measure
+## Data
+
+Every dataset is public. `example_data.py` knows where each comes from and how to turn
+it into GeoParquet; a notebook calls `dataset("roads")` and gets a local path, built on
+first use.
+
+| dataset       | rows   | geometry | source                                    | file                               |
+|---------------|--------|----------|-------------------------------------------|------------------------------------|
+| `ports`       | 12k    | point    | UN/LOCODE (UNECE)                         | `data/ports.parquet` (committed)   |
+| `countries`   | 177    | polygon  | Natural Earth 1:110m                      | `data/countries.parquet` (committed) |
+| `earthquakes` | 64k    | point    | USGS ComCat, California M2.5+ since 1990  | `data/california_earthquakes.parquet` (committed) |
+| `roads`       | 4.2M   | line     | Overture Maps transportation, Benelux     | `data/large/` (~450 MB, fetched)   |
+| `land_use`    | 1.4M   | polygon  | Overture Maps base/land_use, Benelux      | `data/large/` (~350 MB, fetched)   |
+| `ais`         | 8.8M   | point    | NOAA/BOEM Marine Cadastre AIS, 2023-06-01 | `data/large/` (~120 MB, fetched)   |
+| `ais_tracks`  | 344k   | line     | the same day as hourly vessel tracks      | `data/large/` (~50 MB, built)      |
+| `population`  | 13.3M  | point    | Meta Data for Good (HDX), Australia       | `data/large/` (~45 MB, fetched)    |
+
+Prefetch them all before a demo (downloads ~1 GB, a few minutes):
+
+```bash
+uv run python examples/example_data.py          # list them, and which are present
+uv run python examples/example_data.py all      # build everything missing
+```
+
+Licences: UN/LOCODE, Natural Earth, USGS and NOAA data are public domain or free to use;
+Overture's transportation and land use are ODbL (© OpenStreetMap contributors, Overture
+Maps Foundation); the HDX population grid is CC BY 4.0.
+
+## Notebooks
+
+Synthetic data (nothing to download):
+
+- **01_quickstart.py** — the whole API on one map: a category filter, the rows in view,
+  the rows in a drawn polygon. Then each synthetic dataset type in its own map.
+- **02_time_filtering.py** — 6M timestamped points with a brushable time histogram;
+  filtering stays exact on the aggregated (zoomed-out) view.
+- **03_benchmark.py** — pick a row count / storage encoding / temporal type and measure
   build + render time as the dataset grows.
 
-Real-data notebooks (read from `test_data/` at the repo root). One or two maps each, so no
-single notebook renders a wall of maps:
+Real data:
 
-- **04_points.py** — circle + text layers (world ports).
-- **05_lines.py** — line layer (~27k pipelines).
-- **06_polygons.py** — fill layer (~37k oil & gas fields).
-- **07_heatmap.py** — heatmap (California earthquakes).
+- **04_points.py** — circle + text layers over the world's ports, filtered by how they
+  connect inland and by continent; ports in view by country, ports in a polygon.
+- **05_lines.py** — every road, path and railway in the Benelux (**4.2M segments**),
+  filtered by road type; km of network in view, named roads crossing a polygon.
+- **06_polygons.py** — land use across the Benelux (**1.4M polygons**), filtered by
+  subtype; land use in view, and inside a drawn polygon (clipped hectares).
+- **07_heatmap.py** — California seismicity weighted by magnitude, filtered by event type
+  (earthquakes vs quarry blasts) and magnitude.
 - **08_earthquakes.py** — one dataset styled richly (size by magnitude, colour by depth)
   with a synced time-range control (`m.controls()`), a synced selection-mode select, and
   polygon/click selection returning the underlying quakes. Has a marimo-studio dashboard
   view (`examples/__marimo__/studio/08_earthquakes`, served at `/dashboard/`): the brush
   and the mode show the same in the notebook and the view.
-- **09_multi_layer.py** — several layers on one map: separate sources (fill + line +
-  circle), and a single mixed-geometry source via `add_geometry_layer` (fill for polygons,
-  line for lines + polygon outlines, circles for points, in one call).
-- **10_population.py** — a heavy stress test (~13M points) using `storage="cube_parquet"`.
+- **09_multi_layer.py** — several layers on one map around the Port of Rotterdam:
+  separate sources (fill + line + circle), and a single mixed-geometry source via
+  `add_geometry_layer`.
+- **10_population.py** — Australia's population on a 30 m grid (**13M points**); brush
+  the population histogram, count the people in view or in a drawn polygon.
+- **11_ais.py** — a day of vessel traffic in US waters (**8.8M positions** as 344k hourly
+  track pieces): brush a time window, filter by vessel type, click a track to identify the
+  vessel, draw a polygon to list who crossed it.
+- **12_overture.py** — global buildings and places straight from Overture Maps' public
+  GeoParquet, no extract at all: coarse zooms render from a small local tile cache built
+  over a bounding box; zooming in streams full detail live from their S3.
+- **14_vector_tiles.py** — the same data rendered as vector tiles (the default) and as
+  GeoJSON, side by side.
+- **15_wasm_tiles.py** — a pre-built tile set read back with no spatial extension, as
+  exported to a WebAssembly page by `scripts/export_wasm_demo.py`.
 
-Most notebooks also end with live preview cells below the map: the **bounds
-selection** and **polygon selection** as polars dataframes (first 10 rows), and a
-`m.debug_summary()` cell reporting what the render cache did on the last view update
-(refetch / skipped / world-cache push, buffered bounds, world-cache freshness). All of
-these re-run on every pan/zoom/draw because they reference the reactive map variable.
+Most notebooks end with an `m.debug_summary()` cell reporting what the renderer did on
+the last view update.
 
 Simplification is automatic — just `add_data` then a layer. The default policy keys off
 geometry complexity (vertex density), so sparse points stay full while vertex-heavy
 lines/polygons are pre-simplified for zoomed-out views and shown in full when you zoom in.
 
 Styling is set with the per-type layer helpers, e.g.
-`m.add_circle_layer(src, color="Bold", color_by="category", size=4, size_by="value")`,
+`m.add_circle_layer(src, colormap="Bold", color_by="category", size=4, size_by="value")`,
 `m.add_line_layer(..., width=..., width_by=...)`, `m.add_fill_extrusion_layer(..., height=..., height_by=...)`,
 `m.add_text_layer(..., text_by=...)`, `m.add_heatmap_layer(..., weight_by=...)`. `color`
-takes a colormap name or a solid colour (hex / named).
-
-Synthetic datasets come from `synthetic.py` (`clustered_points`, `grid_polygons`, `lines`,
-`timestamped_points(n=...)`, ...).
-
-No-data notebook (downloads nothing to the repo; reads Overture Maps' public GeoParquet):
-
-- **12_overture.py** - global buildings and points of interest straight from
-  [Overture Maps](https://overturemaps.org). Coarse zooms render from a small local tile
-  cache built over a bounding box; zooming in streams full detail live from their S3.
+takes a solid colour (hex / named); `colormap` a palette name for `color_by`.

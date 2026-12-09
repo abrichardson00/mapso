@@ -93,13 +93,15 @@ class ControlsMixin:
 
     def _crossfilter_read(self, source_name: str, filter_name: str, static: bool = False):
         """
-        ``(FROM fragment, WHERE clause, weight expression)`` to count a source's rows for a
+        ``(FROM fragment, WHERE clause, weight expression, aggregated)`` to count a source's rows for a
         control: the current viewport and the source's filters EXCEPT ``filter_name`` (a
         control shows its own filter as the brush, against the distribution the other
         filters leave), through the same zoom-matched tile, bbox pruning, time-bucket
         widening and weighting the render uses. ``static`` counts the whole dataset with
         no filters. None when the source has no parquet to read (a dynamic source), or
         when neither full resolution nor any tile can be read for this viewport.
+        ``aggregated`` is True when the read is a tile, where a bucketed time dimension
+        holds bucket starts rather than raw timestamps.
         """
         source = self.sources.get(source_name)
         if not isinstance(source, ParquetSource):
@@ -120,8 +122,8 @@ class ControlsMixin:
             zoom = max(levels)
             path, is_raw = source.layout.parquet_files[zoom], False
         if static:
-            return source._read_sql(path, bbox), f"WHERE {bbox}", "1.0"
+            return source._read_sql(path, bbox), f"WHERE {bbox}", "1.0", not is_raw
         filter_zoom = _FULL_RES_ZOOM if is_raw else zoom
         flt = self._build_source_filter_sql(source_name, filter_zoom, exclude=filter_name)
         weight = "1.0" if is_raw else self._build_time_weight_sql(source_name, zoom, exclude=filter_name)
-        return source._read_sql(path, bbox), f"WHERE {bbox} {flt}", weight
+        return source._read_sql(path, bbox), f"WHERE {bbox} {flt}", weight, not is_raw

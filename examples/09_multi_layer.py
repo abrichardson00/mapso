@@ -7,30 +7,14 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from pathlib import Path
 
-    from mapso.ui.marimo import MarimoMap
+    from example_data import dataset
     from mapso.simplification import NoSimplification
+    from mapso.ui.marimo import MarimoMap
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-
-    def load(name, n=None):
-        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
-        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
-        # query reads only the first n rows.
-        if n is None:
-            return DATA / name
-        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
-        # raises it itself when handed a path, but this query is read as written)
-        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
-
-    return MarimoMap, NoSimplification, load, mo
+    # the Port of Rotterdam and its hinterland
+    ROTTERDAM = (3.95, 51.8, 4.65, 52.05)
+    return MarimoMap, NoSimplification, ROTTERDAM, dataset, mo
 
 
 @app.cell
@@ -38,7 +22,8 @@ def _(mo):
     mo.md("""
     # Multiple layers on one map
 
-    Two ways to combine geometry types on a single map.
+    Two ways to combine geometry types on a single map, over the Port of Rotterdam.
+    Uses the same Overture extracts as notebooks 05 and 06 (downloaded on first use).
     """)
     return
 
@@ -48,49 +33,80 @@ def _(mo):
     mo.md("""
     ## 1. Separate sources, one layer each
 
-    Fields (fill) + pipelines (line) + ports (circle) on the same map. Each source is a
-    single geometry type, so each simplifies independently (the default policy). This is
-    the way to combine large mixed data - keep each geometry type its own source.
+    Land use (fill) + the main road and rail network (line) + ports (circle). Each
+    source is one geometry type, so each simplifies on its own terms: this is the way to
+    combine large data. Every `add_data` input here is a SQL query over the extracts,
+    cut to the area, so only those rows are built.
+
+    The road filter and the port selection are independent: filter the roads by type,
+    draw a polygon to list the ports inside it.
     """)
     return
 
 
 @app.cell
-def _(MarimoMap, load):
-    m = MarimoMap()
-    # fields/pipelines are over the default max_input_vertices (big rendered payloads,
-    # which the browser copes with), so opt out of the guard explicitly
-    m.add_data("fields", load("fields.csv"), override_big_data_warning=True)
-    m.add_data("pipelines", load("pipelines.csv"), override_big_data_warning=True)
-    m.add_data("ports", load("ports.csv"), selected_by=["bounds", "polygon"])
+def _(MarimoMap, ROTTERDAM, dataset):
+    w, s, e, n = ROTTERDAM
 
-    m.add_fill_layer("fields", colormap="Antique", color_by="Field_type_category", opacity=0.5)
-    m.add_line_layer("pipelines", color="#e15759", width=1.5, opacity=0.9)
-    m.add_circle_layer("ports", color="#4e79a7", size=3, opacity=0.9)
-    m
-    return (m,)
+    def clip(name, where="TRUE"):
+        # a query over the GeoParquet file, cut to the box
+        return f"""
+            SELECT * FROM read_parquet('{dataset(name)}')
+            WHERE ST_Intersects(geometry, ST_MakeEnvelope({w}, {s}, {e}, {n})) AND {where}
+        """
+
+    m = MarimoMap(height=600, bounds=ROTTERDAM)
+    m.add_data("land_use", clip("land_use"), override_big_data_warning=True)
+    m.add_data(
+        "roads",
+        clip("roads", "road_type IN ('motorway', 'main road', 'railway')"),
+        selected_by="bounds",
+    )
+    m.add_data(
+        "ports",
+        f"SELECT * FROM read_parquet('{dataset('ports')}') "
+        f"WHERE longitude BETWEEN {w} AND {e} AND latitude BETWEEN {s} AND {n}",
+        selected_by=["bounds", "polygon"],
+    )
+
+    m.add_fill_layer("land_use", colormap="Antique", color_by="subtype", opacity=0.5)
+    m.add_line_layer("roads", colormap="Bold", color_by="road_type", width=2, opacity=0.9)
+    m.add_circle_layer("ports", color="#4e79a7", size=5, opacity=0.9)
+    m.add_filter("roads", "road_type", filter_type="multiselect")
+    filters_changed = m.filters_changed
+    return filters_changed, m
 
 
 @app.cell
-def _(m):
-    # ports were made polygon-selectable above - draw + select a polygon to pull the
-    # ports inside it, first 10 rows as a polars dataframe
-    m.get_data_in_selected_polygons("ports").limit(10).pl()
+def _(m, mo):
+    mo.hstack([m.controls()[("roads", "road_type")], m], widths=[1, 3])
+    return
+
+
+@app.cell
+def _(filters_changed, m):
+    # km of (filtered) road and rail in view - re-runs on pan/zoom and on the road filter
+    filters_changed()
+    m.get_data_in_bounds("roads", full_resolution=True).aggregate(
+        "road_type, round(sum(length_m) / 1000, 1) AS km", "road_type"
+    ).order("km DESC").pl()
+    return
+
+
+@app.cell
+def _(m, mo):
+    # ports were made polygon-selectable above: draw a polygon to list the ports inside it
+    mo.vstack([
+        mo.md("**Ports in the drawn polygon(s)**" if len(m.drawn_polygons) else
+              "_Draw a polygon on the map to list the ports inside it._"),
+        m.get_data_in_polygons("ports").project("locode, name, connections, status").pl(),
+    ])
     return
 
 
 @app.cell
 def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) ports in the current
-    # viewport, first 10 rows
-    m.get_data_in_bounds("ports").limit(10).pl()
-    return
-
-
-@app.cell
-def _(m):
-    # render-cache debug (all three sources): regimes, last fetch decisions, buffered
-    # bounds, world-cache freshness
+    # render debug (all three sources): what the last view update did and why
     m.debug_summary()
     return
 
@@ -107,27 +123,44 @@ def _(mo):
 
     This is rendered at full resolution (`NoSimplification`): aggregating a *mixed*
     source would union unlike geometries into geometry-collections, so keep such sources
-    modest, or split by type as in section 1 for large data.
+    modest (here: the harbour area of the Maasvlakte), or split by type as in section 1
+    for large data.
     """)
     return
 
 
 @app.cell
-def _(MarimoMap, NoSimplification, load):
+def _(MarimoMap, NoSimplification, dataset):
+    HARBOUR = (3.98, 51.93, 4.1, 51.99)  # Maasvlakte
+    hw, hs, he, hn = HARBOUR
+    box = f"ST_Intersects(geometry, ST_MakeEnvelope({hw}, {hs}, {he}, {hn}))"
     # three files, one source: a UNION ALL over the files themselves (no dataframes)
     mixed = f"""
-        SELECT geom, 'port' AS kind FROM ({load("ports.csv", 400)})
+        SELECT ST_Point(longitude, latitude) AS geom, 'port' AS kind, name
+        FROM read_parquet('{dataset("ports")}')
+        WHERE longitude BETWEEN {hw} AND {he} AND latitude BETWEEN {hs} AND {hn}
         UNION ALL
-        SELECT geom, 'pipeline' AS kind FROM ({load("pipelines.csv", 1500)})
+        SELECT geometry AS geom, road_type AS kind, name
+        FROM read_parquet('{dataset("roads")}') WHERE {box} AND road_type <> 'path or track'
         UNION ALL
-        SELECT geom, 'field' AS kind FROM ({load("fields.csv", 1500)})
+        SELECT geometry AS geom, 'land use: ' || subtype AS kind, name
+        FROM read_parquet('{dataset("land_use")}') WHERE {box}
     """
 
-    m_geo = MarimoMap()
-    m_geo.add_data("mixed", mixed, simplification=NoSimplification())
+    m_geo = MarimoMap(height=520, bounds=HARBOUR)
+    m_geo.add_data("mixed", mixed, simplification=NoSimplification(), selected_by="polygon")
     m_geo.add_geometry_layer("mixed", colormap="Tiepolo", color_by="kind",
-                             width=1.5, size=3, opacity=0.6)
+                             width=1.5, size=4, opacity=0.6)
     m_geo
+    return (m_geo,)
+
+
+@app.cell
+def _(m_geo):
+    # draw a polygon: what it contains, by kind and geometry type
+    m_geo.get_data_in_polygons("mixed").aggregate(
+        "kind, geom_type, count(*) AS features", "kind, geom_type"
+    ).order("features DESC").pl()
     return
 
 

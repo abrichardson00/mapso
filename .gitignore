@@ -17,7 +17,8 @@ __marimo__
 # the duckdb database that gets created
 tiles
 
-# example data for loading in
-test_data/
+# the large example datasets, built from their public sources by examples/example_data.py
+# (the small ones in data/ are committed)
+data/large/
 # tile sets built by examples/15_wasm_tiles.py when run natively
 examples/public/

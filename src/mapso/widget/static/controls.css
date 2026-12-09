@@ -4,6 +4,10 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  /* a control takes the width it is GIVEN and never sizes its container: a flex row
+     (mo.hstack) sizes a column from its content's natural width, so the brush's value
+     text, longer while dragging, widened the column and shifted the map beside it */
+  contain: inline-size;
   font: 12px/1.4 system-ui, sans-serif;
   color: inherit;
   user-select: none;
@@ -21,11 +25,31 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.mapso-control-head > * {
+  flex-shrink: 0;
+}
+/* the label and value give way (truncate) rather than widen the control: a longer value
+   while dragging a brush (seconds appear) used to grow the strip, and with it the whole
+   column the control sits in - shifting the map beside it on every drag */
+.mapso-control-head > .mapso-control-label,
+.mapso-control-head > .mapso-control-value {
+  flex-shrink: 1;
+  min-width: 0;
+}
 .mapso-control-value {
   margin-left: auto;
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mapso-range-plot text.hint {
+  font-size: 10px;
+  font-style: italic;
+  fill: currentColor;
+  fill-opacity: 0.5;
+  pointer-events: none;
 }
 .mapso-control-btn {
   font: inherit;

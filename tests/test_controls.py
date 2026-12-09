@@ -116,6 +116,65 @@ def test_a_date_column_gets_dates_back():
     assert f.is_noop()
 
 
+def test_a_numeric_column_with_nulls_gets_a_range_control():
+    # a NULL used to be binned as a NULL histogram bar, which the control can't place
+    import polars as pl
+
+    df = synthetic.uniform_points(n=500).with_columns(
+        speed=pl.when(pl.int_range(pl.len()) % 5 == 0).then(None)
+        .otherwise(pl.int_range(pl.len()).cast(pl.Float64)))
+    m = Map()
+    m.add_data("d", df)
+    m.add_layer("d", "circle")
+    m.add_filter("d", "speed")
+    histogram = m.sources["d"].columns["speed"]["histogram"]
+    assert histogram["speed"].null_count() == 0
+    assert m.controls()[("d", "speed")].domain[1] == 499.0
+
+
+def test_crossfilter_spreads_a_tile_time_bucket_over_its_bins(m):
+    # on a tile `ts` holds month STARTS; binned on the start alone, each month's count
+    # piled into one histogram bin and left the next ~7 empty - a comb under the brush
+    assert m.sources["ev"].layout.time_bucket == {"ts": "month"}
+    t = m.controls()[("ev", "ts")]
+    assert sum(t.current["count"]) == pytest.approx(3000)  # spreading keeps every row
+    static = sum(1 for c in t.bins["count"] if c)
+    assert sum(1 for c in t.current["count"] if c) >= 0.9 * static
+    assert all(min(abs(x - b) for b in t.bins["x"]) < t.bins["width"] for x in t.current["x"])
+
+
+def test_a_column_with_few_values_gets_one_bar_per_value():
+    # 24 hourly values in 101 even bins drew 24 bars with gaps between: a comb
+    import polars as pl
+
+    df = synthetic.timestamped_points(n=2400, span_hours=24).with_columns(
+        hour=pl.col("ts").dt.truncate("1h"), score=pl.int_range(pl.len()) % 4 + 1)
+    m = Map()
+    m.add_data("ev", df)
+    m.add_layer("ev", "circle")
+    for col, n in (("hour", 24), ("score", 4)):
+        info = m.sources["ev"].columns[col]
+        assert info["histogram_per_value"] and len(info["histogram"]) <= n
+        m.add_filter("ev", col)
+        bins = m.controls()[("ev", col)].bins
+        assert len(bins["x"]) == len(info["histogram"]) and sum(bins["count"]) == 2400
+    assert "histogram_per_value" not in m.sources["ev"].columns["ts"]  # 2400 distinct
+
+
+def test_timestamp_histogram_bins_ignore_the_session_time_zone():
+    # the bins used to go through to_timestamp() (a TIMESTAMPTZ) cast back to TIMESTAMP,
+    # which shifted them by the session's UTC offset: the brush's domain (the column's
+    # min/max) and its bars then disagreed by hours
+    m = Map()
+    m.duckdb_con.execute("SET TimeZone = 'Asia/Kolkata'")  # +05:30, no DST
+    m.add_data("ev", synthetic.timestamped_points(n=2000, span_hours=24))
+    ts = next(c for c, v in m.sources["ev"].columns.items()
+              if "TIMESTAMP" in str(v.get("data_type")) and "histogram" in v)
+    info = m.sources["ev"].columns[ts]
+    bins = info["histogram"][ts]
+    assert bins.min() == info["min"] and bins.max() <= info["max"]
+
+
 def test_category_clicks_filter_and_everything_selected_is_a_noop(m):
     c = m.controls()[("ev", "category")]
     f = m.filters["ev"]["ev_category_multiselect"]

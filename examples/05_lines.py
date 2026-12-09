@@ -1,87 +1,116 @@
 import marimo
 
-__generated_with = "0.24.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
     import marimo as mo
-    from pathlib import Path
 
+    from example_data import BENELUX, dataset
     from mapso.ui.marimo import MarimoMap
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-
-    def load(name, n=None):
-        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
-        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
-        # query reads only the first n rows.
-        if n is None:
-            return DATA / name
-        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
-        # raises it itself when handed a path, but this query is read as written)
-        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
-
-    return MarimoMap, load, mo
+    return BENELUX, MarimoMap, dataset, mo
 
 
 @app.cell
 def _(mo):
     mo.md("""
-    # Line layer — pipelines
+    # Line layer — every road in the Benelux
 
-    ~27k pipelines (~5M vertices). The default simplification detects the geometry
-    complexity and pre-simplifies the lines for zoomed-out views, so the whole set
-    renders without choking; zoom in for full detail.
+    **4.2 million** road, path and railway segments (~30M vertices) in the Netherlands,
+    Belgium and Luxembourg, from [Overture Maps](https://overturemaps.org)'
+    transportation theme. The first run downloads the extract (~450 MB, a few minutes) to
+    `data/large/`, and mapso builds its zoom pyramid in under a minute. Later runs reuse
+    both.
+
+    Zoomed out, each tile draws a simplified, aggregated network: the longest
+    segments of each `road_type` per screen bin, with exact counts and summed
+    `length_m` behind them. Zoom in and you get every real segment. Filtering on
+    `road_type` stays exact at every zoom, because it is a dimension of the
+    aggregation (the map is grouped by it).
     """)
     return
 
 
 @app.cell
-def _(MarimoMap, load):
-    m = MarimoMap()
-    # 5.3M line vertices - over the default max_input_vertices (the rendered payload is
-    # big, but the browser copes), so opt out of the guard explicitly
-    m.add_data("pipelines", load("pipelines.csv"), selected_by=["bounds", "polygon"],
-               override_big_data_warning=True)
-    m.add_line_layer("pipelines", colormap="Nizami", color_by="Product", width=2, opacity=0.6)
-    return (m,)
+def _(BENELUX, MarimoMap, dataset):
+    m = MarimoMap(height=600, bounds=BENELUX)
+    m.add_data(
+        "roads",
+        dataset("roads"),
+        selected_by=["bounds", "polygon"],
+        # 30M line vertices is far past the default input guard, which exists to protect
+        # the browser from a giant GeoJSON payload - vector tiles (the default render)
+        # only ever send the tiles in view, so opt out of it
+        override_big_data_warning=True,
+        # keep the built pyramid in temp/roads/, so the next run reuses it
+        persist_parquet_files=True,
+    )
+    m.add_line_layer("roads", colormap="Nizami", color_by="road_type", width=1, opacity=0.7)
+    m.add_filter("roads", "road_type", filter_type="multiselect")
+    filters_changed = m.filters_changed
+    return filters_changed, m
 
 
 @app.cell
 def _(m, mo):
-    mo.vstack([mo.md("### Pipelines — coloured by product"), m])
+    mo.hstack([m.controls()[("roads", "road_type")], m], widths=[1, 3])
+    return
+
+
+@app.cell
+def _(filters_changed, m, mo):
+    # The network in view, by type: re-runs on every pan/zoom and filter change. With
+    # full_resolution=True it is an exact DuckDB aggregate over the real segments in the
+    # viewport (millions of them zoomed out), not over the drawn bins.
+    filters_changed()
+    _by_type = (
+        m.get_data_in_bounds("roads", full_resolution=True)
+        .aggregate(
+            "road_type, count(*) AS segments, round(sum(length_m) / 1000, 1) AS km",
+            "road_type",
+        )
+        .order("km DESC")
+        .pl()
+    )
+    mo.vstack([
+        mo.md(f"**{_by_type['km'].sum():,.0f} km** of network in view "
+              f"({_by_type['segments'].sum():,} segments)"),
+        _by_type,
+    ])
+    return
+
+
+@app.cell
+def _(m, mo):
+    # Draw a polygon (top-right control): the named roads crossing it, longest first
+    _selected = m.get_data_in_polygons("roads")
+    _roads = (
+        _selected.filter("name IS NOT NULL")
+        .aggregate(
+            "name, any_value(road_type) AS road_type, count(*) AS segments, "
+            "round(sum(length_m) / 1000, 2) AS km",
+            "name",
+        )
+        .order("km DESC")
+        .limit(25)
+        .pl()
+    )
+    mo.vstack([
+        mo.md(f"**{_selected.count('*').fetchone()[0]:,} segments** in the drawn polygon(s)"
+              if len(m.drawn_polygons) else
+              "_Draw a polygon on the map to list the roads that cross it._"),
+        _roads,
+    ])
     return
 
 
 @app.cell
 def _(m):
-    # render-cache debug: per-source regime, what the last view update did and why,
-    # the buffered bounds, and world-cache freshness.
+    # render debug: what the last view update did, per source
     m.debug_summary()
-    return
-
-
-@app.cell
-def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) pipelines in the current
-    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m.get_data_in_bounds("pipelines").limit(10).pl()
-    return
-
-
-@app.cell
-def _(m):
-    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
-    # (top-right control) to pull the underlying pipelines inside it, first 10 rows.
-    m.get_data_in_selected_polygons("pipelines").limit(10).pl()
     return
 
 

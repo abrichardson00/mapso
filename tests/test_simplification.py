@@ -242,3 +242,29 @@ def test_top_n_budgets_line_detail_without_losing_features():
     cons_n, verts_n = line_stats(3)
     assert cons_none == cons_n == 400   # counts conserved either way
     assert verts_n < verts_none         # drawn detail is budgeted
+
+
+def test_detail_budget_bounds_the_parts_of_every_level():
+    # above the base level a member is a whole multi-part union of the level below, so
+    # ranking members alone kept every part all the way up; each member is now also
+    # trimmed to its N largest parts, so the coarse levels stop carrying the fine ones
+    from mapso import synthetic
+    from mapso.map import Map
+    from testutil import FixedPlanPolicy
+
+    n = 2
+    m = Map()
+    # dense (many lines per bin), so the coarse groups have many members to budget
+    m.add_data("l", synthetic.lines(n=20_000, segments=2, bbox=(0, 0, 10, 10)),
+               simplification=FixedPlanPolicy(0, 8, target_bin_px_nonpoint=24, max_features_per_bin=n))
+    src = m.sources["l"]
+    coarsest = src.layout.parquet_files[min(src.layout.zoom_levels)]
+    parts, rows = m.duckdb_con.sql(
+        f"SELECT sum(ST_NumGeometries(geom)), count(*) FROM read_parquet('{coarsest}')"
+    ).fetchone()
+    # a group draws at most n members of at most n parts each - though a union still
+    # nodes crossing parts into a few more (before the trim: ~14 parts per row here)
+    assert parts <= rows * n * n * 2
+    total = m.duckdb_con.sql(
+        f"SELECT sum(n_geoms_aggregated) FROM read_parquet('{coarsest}')").fetchone()[0]
+    assert total == 20_000  # the counts still cover every feature

@@ -91,7 +91,7 @@ line-length = 100
 src = ["src", "tests"]
 # marimo notebooks, not library code: a bare trailing expression per cell is how a cell
 # renders its output, so B018/F841 fire on every one of them by design
-extend-exclude = ["examples", "src/mapso/test_notebook.py"]
+extend-exclude = ["examples"]
 
 [tool.ruff.lint]
 # `select`, not `extend-select`, so the rule set is exactly this and does not drift.

@@ -27,16 +27,18 @@ class WidgetMixin:
         if getattr(self, "bounds", None) is not None:
             options["bounds"] = list(self.bounds)
             options["fitBoundsOptions"] = {"padding": 24}
-        # TODO: maplibre layers seem sometimes buggy on globe view > 15 - investigate. (A
-        # maxZoom of 15 on globe was intended here, but py-maplibre was handed `max_zoom`,
-        # which MapLibre ignores, so it never applied; not enabling it silently now.)
         # the widget keeps the map's state on the Python side and every view asks for it
         # once mounted (mapso/widget), so sources/layers can be added at any time - before
         # or after the map is displayed, and however many times it is displayed.
         self.m: MapWidget = MapWidget(options, height=self.height)
         self.m.tile_handler = self._serve_tile  # vector tiles (render="mvt"), see TilesMixin
 
-        self.m.set_projection(type="vertical-perspective" if self.globe else "mercator")
+        # "globe" is MapLibre's preset: the sphere ("vertical-perspective") zoomed out,
+        # blending to mercator between z11 and z12. Pinning "vertical-perspective" kept the
+        # sphere at every zoom, where it loses float precision (lines drawn off the
+        # basemap, then partly missing) and requests extra tiles at several coarse zooms
+        # to cover the curve: a zoomed-in AIS view slowed to a crawl on globe only.
+        self.m.set_projection(type="globe" if self.globe else "mercator")
         self.m.add_control("FullscreenControl")
         self.m.add_mapbox_draw()
         LOGGER.info("map: widget shell created %.3fs", time.perf_counter() - t)

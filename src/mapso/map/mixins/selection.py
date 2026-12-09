@@ -354,9 +354,14 @@ class SelectionMixin:
             return self.data_in_bounds[source_name]
 
         bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
-        # a full-resolution bounds selection honours every active filter (incl. client-side);
+        # a full-resolution bounds selection honours every active filter (incl. client-side)
+        source = self.sources[source_name]
+        filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True)
+        if hasattr(source, "get_full_resolution_data"):
+            # every feature in view, not a render: no feature budget stepping it coarser
+            return source.get_full_resolution_data(bounds_wkt, filter_sql)
         # full-res needs no time weighting (raw ts is exact), so weight is "1.0" there
-        return self.sources[source_name].get_data(
+        return source.get_data(
             _FULL_RES_ZOOM, bounds_wkt,
             self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
             self._build_time_weight_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),

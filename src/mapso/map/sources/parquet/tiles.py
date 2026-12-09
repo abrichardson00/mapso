@@ -34,6 +34,18 @@ CENTROIDS_LAYER = "centroids"
 
 # columns that are render bookkeeping rather than data: not sent as tile properties
 # (geom_type IS sent - add_geometry_layer's sublayers filter on it)
+def _as_mvt_geom(geom_sql: str, envelope: str, buffer: int) -> str:
+    """ST_AsMVTGeom, never handed a NULL. DuckDB spatial (1.5.6) reads a NULL geometry
+    that shares a vector with non-NULL ones as a blob: "Unsupported geometry type <n>"
+    (n is whatever bytes it finds) or "Unexpected end of binary data", failing the whole
+    tile - drawn as an empty square. A zero-length line (a vessel's two identical
+    positions) has an empty centroid, so a NULL centroid_lng, and a WHERE on the
+    centroid does not keep it away: the projection can be evaluated before the filter.
+    CASE only evaluates its branch for the rows that take it."""
+    return (f"CASE WHEN ({geom_sql}) IS NOT NULL THEN "
+            f"ST_AsMVTGeom({geom_sql}, {envelope}, {MVT_EXTENT}, {buffer}, true) END")
+
+
 _INTERNAL_COLUMNS = {"geom", "geometry", "centroid", "centroid_lng", "centroid_lat",
                      "lon_bin", "lat_bin", "geom_family", "xmin", "xmax", "ymin", "ymax"}
 
@@ -98,18 +110,31 @@ class TileMixin:
         props_sql = ", ".join(props) + "," if props else ""
         envelope = f"ST_Extent(ST_TileEnvelope({int(z)}, {int(x)}, {int(y)}))"
         mvt_args = f"{MVT_EXTENT}, 'geom'"
+        # Snapping a valid polygon to the tile's integer grid can make it invalid, and GEOS
+        # then throws while clipping it (TopologyException: "side location conflict",
+        # "unable to assign free hole to a shell") - a few features per coarse tile of
+        # Overture land use. One such feature used to fail the WHOLE tile, which the
+        # widget draws as an empty square. TRY keeps the error to that feature: it is
+        # retried made valid, and dropped from this tile only if that fails too.
+        mercator = f"ST_Transform(geom, {_TO_MERCATOR})"
+        mvt_geom = (
+            f"coalesce("
+            f"TRY({_as_mvt_geom(mercator, envelope, MVT_BUFFER)}), "
+            # ST_MakeValid may return a collection (a polygon plus stray lines), which
+            # ST_AsMVT rejects: keep only the parts of the feature's own dimension
+            f"TRY({_as_mvt_geom(f'ST_CollectionExtract(ST_MakeValid({mercator}), ST_Dimension(geom) + 1)', envelope, MVT_BUFFER)}))"
+        )
+        centroid = f"ST_Transform(ST_Point(centroid_lng, centroid_lat), {_TO_MERCATOR})"
         sql = f"""
             WITH f AS ({rel.sql_query()}),
             features AS (
                 SELECT {props_sql}
-                    ST_AsMVTGeom(ST_Transform(geom, {_TO_MERCATOR}), {envelope},
-                                 {MVT_EXTENT}, {MVT_BUFFER}, true) AS geom
+                    {mvt_geom} AS geom
                 FROM f
             ),
             centroids AS (
                 SELECT {props_sql}
-                    ST_AsMVTGeom(ST_Transform(ST_Point(centroid_lng, centroid_lat), {_TO_MERCATOR}),
-                                 {envelope}, {MVT_EXTENT}, 0, true) AS geom
+                    {_as_mvt_geom(centroid, envelope, 0)} AS geom
                 FROM f
                 -- half-open, so a centroid on a tile edge belongs to exactly one tile
                 WHERE centroid_lng >= {west} AND centroid_lng < {east}

@@ -10,22 +10,22 @@ from mapso.map import Map
 from testutil import AGG_POLICY, VARIATIONS
 
 
-def test_auto_classifies_columns(fields_df):
+def test_auto_classifies_columns(country_polygons_df):
     m = Map()
-    m.add_data("fields", fields_df, storage="geoparquet")
+    m.add_data("fields", country_polygons_df, storage="geoparquet")
     src = m.sources["fields"]
     # low-cardinality categoricals -> dimensions; high-cardinality strings -> passthrough
-    assert "Type" in src._dimensions
-    assert "Country" in src._dimensions
-    assert "Name" in src._passthrough
+    assert "continent" in src._dimensions
+    assert "subregion" in src._dimensions
+    assert "country" in src._passthrough
 
 
-def test_dimensions_override(fields_df):
+def test_dimensions_override(country_polygons_df):
     m = Map()
-    m.add_data("fields", fields_df, storage="geoparquet", dimensions=["Country"])
+    m.add_data("fields", country_polygons_df, storage="geoparquet", dimensions=["continent"])
     src = m.sources["fields"]
-    assert src._dimensions == ["Country"]
-    assert "Type" not in src._dimensions  # not chosen -> classified as passthrough/measure
+    assert src._dimensions == ["continent"]
+    assert "subregion" not in src._dimensions  # not chosen -> classified as passthrough/measure
 
 
 def test_continuous_time_is_bucketed_and_filters_exactly():

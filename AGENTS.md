@@ -30,7 +30,12 @@ uv run python scripts/export_wasm_demo.py                  # examples/15 as a WA
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
   `tests/testutil.py` helper imports from any test folder.
-- Examples 01–12 are marimo notebooks over the CSVs in `test_data/`.
+- Examples are marimo notebooks. Their data is public and comes from
+  `examples/example_data.py`: `dataset(name)` returns a local GeoParquet path, building it
+  from its source on first use. The small sets (ports, countries, earthquakes) are
+  committed in `data/` and back the tests; the large ones (Overture roads/land use for
+  the Benelux, a day of NOAA AIS, Australia's population grid) are built into
+  `data/large/` (gitignored). `uv run python examples/example_data.py all` prefetches.
 
 ## Repository layout
 
@@ -71,7 +76,8 @@ src/mapso/
 examples/             marimo notebooks
 tests/                pytest suite
 docs/                 mkdocs site
-test_data/            CSVs/parquet used by examples and tests
+data/                 example datasets: small committed GeoParquet (also used by tests);
+                      data/large/ is built by examples/example_data.py (gitignored)
 TODO                  working backlog
 ```
 
@@ -273,7 +279,10 @@ re-export shim for the old import path. Its `__init__` runs the whole build:
    (`MAX_FEATURES_PER_BIN` / `DensityPolicy(max_features_per_bin=N)`) keeps only the N
    LARGEST members of each group (ST_Length for lines, ST_Area for polygons) in the drawn
    union; counts and measures still cover ALL members, so feature conservation and
-   density encoding stay exact.
+   density encoding stay exact. Above the base level a member is a whole multi-part union
+   of the level below, so each member is ALSO trimmed to its N largest parts there:
+   ranking members alone kept every part all the way up (Overture roads: 5.9M parts at
+   z4, 10 MB tiles taking 3-4s each; trimmed, ~1 MB in 0.2s).
 5. `scan_columns`: per-column stats (min/max, ≤500 distinct values, histograms,
     quantiles, default filter types) + geometry-type counts.
 6. `_export_parquet` → `_drop_tables`: every in-memory table is dropped; renders read
@@ -356,6 +365,12 @@ zoom-in, since the shrinking viewport never leaves the buffered bounds either.
 lazy DuckDB relations (`get_data_in_bounds()`, `get_data_in_polygon(s)`,
 `get_data_in_selected_polygons()`, `get_clicked_data()`, ...); materialize with
 `.pl()`/`.df()`. In marimo, cells calling these re-run on every map interaction.
+`get_data_in_bounds()` is the render relation (one row per screen bin, dimensions
+collapsed to the bin's dominant value - fine to draw, wrong to group by), while
+`get_data_in_bounds(full_resolution=True)` streams every raw feature in view
+(`get_full_resolution_data`, bbox-pruned, no feature budget): use it for any per-category
+breakdown. It must not go through `get_data`, whose render budget silently stepped a dense
+viewport to a coarse tile (4.6M road segments came back as 4k bins).
 `get_clicked_data()` (selected_by="click") resolves the LAST map click to the data row(s)
 at the cursor: the maplibre `clicked` event only carries the lng/lat (the rendered feature
 itself isn't exposed by the widget), so the feature is identified with a spatial pick on
@@ -418,7 +433,14 @@ GeoJSON machinery (render cache, world cache, pushed payloads) pin `Map(render="
   feature, half-open tile bounds so each lands in exactly one tile) for circle / heatmap /
   text layers (`layer.use_centroid`). ST_AsMVT only encodes VARCHAR/FLOAT/DOUBLE/INTEGER/
   BIGINT/BOOLEAN properties: the rest are cast (timestamps to ISO text). An empty tile is a
-  valid empty MVT.
+  valid empty MVT. `ST_AsMVTGeom` is wrapped in `TRY` with a `ST_MakeValid` retry:
+  snapping a valid polygon to the tile grid can make GEOS throw (TopologyException), and
+  one such feature used to fail the whole tile (an empty square on the map) - most coarse
+  tiles of Overture land use.
+  Every `ST_AsMVTGeom` call goes through `_as_mvt_geom`, a `CASE WHEN geom IS NOT NULL`
+  guard: DuckDB spatial 1.5.6 misreads a NULL geometry sharing a vector with real ones
+  ("Unsupported geometry type <random n>"), and a zero-length line's NULL centroid did
+  exactly that to one AIS tile off San Diego.
 - **Transport: no HTTP server.** A tiled source is ONE shared vector source on the widget,
   id `{name}_tiles`, tiles `mapso://{name}_tiles/{z}/{x}/{y}?v={version}`
   (`mapso.widget.tile_url`). The JS registers a MapLibre protocol for `mapso://`; MapLibre's
@@ -514,7 +536,18 @@ So the controls are built like `MapWidget`:
   time-bucket widening/weighting, `exclude=` on the filter-SQL builders) and pushes them
   as its `current` trait. Exact for dimensions and at full resolution; a measure on an
   aggregated tile is binned by its per-bin mean (the render's estimate). The JS matches
-  current bins to the scanned histogram by bin INDEX, not x (float rounding).
+  current bins to the scanned histogram by bin INDEX, not x (float rounding). A time
+  dimension read from a TILE holds bucket starts: each bucket's count is spread over the
+  bins it overlaps (`RangeBinding._bucket_spread_sql`), or every count piled into the
+  bucket's first bin - a comb under the brush.
+- **Per-value bars**: a numeric/timestamp column with at most `HISTOGRAM_BINS` (100)
+  distinct values is scanned as one bar per value (`histogram_per_value`, stats.py), like
+  a partition column; 24 hourly values in 101 even bins drew a comb too. The control then
+  groups the crossfilter by value, and the JS counts a bar inside the brush only when its
+  VALUE is (`bins.per_value`), as the filter does.
+- **Histogram time zone**: timestamp bins are built with `make_timestamp(epoch_us)`, not
+  `to_timestamp()` (a TIMESTAMPTZ, which a cast back to TIMESTAMP moved into the session's
+  zone - bins hours away from the column's min/max).
 - **marimo binds a widget's comm, and the virtual file serving its ESM, to the cell that
   CREATED the widget** (`CommLifecycleItem`, `VirtualFileLifecycleItem`) and disposes
   both when that cell re-runs: a ModelClose to every view, the JS unserved. A control is
@@ -610,7 +643,7 @@ So the controls are built like `MapWidget`:
 - **Prefer handing add_data a path or query over a dataframe** - the examples do. A
   dataframe is a second in-memory copy that DuckDB's memory_limit doesn't see. CSV paths
   get `max_line_size=config.CSV_MAX_LINE_SIZE` (16 MB) and `buffer_size` (32 MB) by
-  default: WKT geometry lines exceed DuckDB's 2 MB default (pipelines.csv has a 7.8 MB
+  default: WKT geometry lines exceed DuckDB's 2 MB default (a pipelines CSV had a 7.8 MB
   line), and without an explicit buffer_size DuckDB allocates 16x max_line_size PER READ.
   A raw `read_csv(...)` inside a query string is read as written, so pass both there too.
   Time buckets: `date_trunc` turns a DATE into a TIMESTAMP, so the cascade casts DATE

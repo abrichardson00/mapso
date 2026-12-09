@@ -18,18 +18,11 @@ def imports():
     import duckdb
     import marimo as mo
     import polars as pl
-    from pathlib import Path
 
+    from example_data import dataset
     from mapso.ui.marimo import MarimoMap, synced_select
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-    return DATA, MarimoMap, duckdb, mo, pl, synced_select
+    return MarimoMap, dataset, duckdb, mo, pl, synced_select
 
 
 @app.cell
@@ -37,7 +30,8 @@ def intro(mo):
     mo.md("""
     # California earthquakes — styling + filtering + selection
 
-    ~55k earthquakes as a cube (aggregates when zoomed out). Circles are **sized by
+    ~64k magnitude 2.5+ events since 1990 from the USGS catalogue, as a cube (aggregates
+    when zoomed out). Circles are **sized by
     magnitude** and **coloured by depth**. Drag the time histogram to filter by year,
     draw a polygon (top-right control) or click a quake to pull the matching rows out
     as a dataframe; the summary and charts below follow the selection.
@@ -51,12 +45,12 @@ def intro(mo):
 
 
 @app.cell
-def build_map(DATA, MarimoMap, duckdb):
-    # the map reads the CSV straight from disk (DuckDB parses DateTime as a timestamp)
-    source = DATA / "california_earthquakes.csv"
+def build_map(MarimoMap, dataset, duckdb):
+    # the map reads the parquet file straight from disk (committed with the repo)
+    source = dataset("earthquakes")
     # the dashboard compares the selection with the WHOLE catalogue, so it also wants that
-    # as a (small, 55k-row) frame - read by DuckDB too, which also gives the opening extent
-    quakes = duckdb.sql(f"SELECT * FROM read_csv('{source}')").pl()
+    # as a (small, 64k-row) frame - read by DuckDB too, which also gives the opening extent
+    quakes = duckdb.sql(f"SELECT * FROM read_parquet('{source}')").pl()
     extent = (  # (min_lon, min_lat, max_lon, max_lat): open on the catalogue, not the globe
         quakes["Longitude"].min(),
         quakes["Latitude"].min(),
@@ -163,7 +157,7 @@ def summary(m, mo, pl, quakes, selected_quakes, selection_scope, time_filtered):
             "when": strongest["DateTime"].isoformat(),
             "lat": float(strongest["Latitude"]),
             "lon": float(strongest["Longitude"]),
-            "event_id": int(strongest["EventID"]),
+            "event_id": strongest["EventID"],
         },
     }
     mo.md(

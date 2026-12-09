@@ -10,11 +10,11 @@ def _click(m, lng, lat):
     m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
 
 
-def test_polygon_selection_centroid_is_a_point(fields_df):
+def test_polygon_selection_centroid_is_a_point(country_polygons_df):
     from mapso.map import Map
 
     m = Map()
-    m.add_data("fields", fields_df, selected_by=["polygon"])
+    m.add_data("fields", country_polygons_df, selected_by=["polygon"])
     m.add_layer("fields", "fill")
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT
@@ -30,11 +30,11 @@ def test_polygon_selection_centroid_is_a_point(fields_df):
     assert str(sel["centroid"][0]).upper().startswith("POINT")
 
 
-def test_delete_polygon_cleans_up(fields_df):
+def test_delete_polygon_cleans_up(country_polygons_df):
     from mapso.map import Map
 
     m = Map()
-    m.add_data("fields", fields_df, selected_by=["polygon"])
+    m.add_data("fields", country_polygons_df, selected_by=["polygon"])
     m.add_layer("fields", "fill")
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT
@@ -425,3 +425,20 @@ def test_get_selected_polygon_and_selection_polygons(countries_df):
     assert m.get_selected_polygon()[0].upper().startswith("POLYGON")
     assert sorted(m.get_selected_polygon() + m.get_not_selected_polygons()) \
         == sorted(m.get_selection_polygons())
+
+
+def test_full_resolution_bounds_selection_is_never_budgeted():
+    # get_data_in_bounds(full_resolution=True) is a data query: a viewport denser than the
+    # render's feature budget must still return every feature, not the coarser tile a
+    # render would step to (4.6M road segments came back as 4k aggregated bins)
+    from mapso import synthetic
+    from mapso.map import Map
+
+    df = synthetic.uniform_points(n=3000, bbox=(-10, 35, 30, 65))
+    m = Map()
+    m.add_data("pts", df, selected_by=["bounds"], simplification=AGG_POLICY)
+    m.add_layer("pts", "circle")
+    m.sources["pts"].RENDER_FEATURE_BUDGET = 100
+    m.handle_update({"type": "change", "name": "view_state", "new": {
+        "zoom": 4, "bounds": {"_sw": {"lng": -30, "lat": 30}, "_ne": {"lng": 40, "lat": 70}}}})
+    assert len(m.get_data_in_bounds("pts", full_resolution=True).pl()) == 3000

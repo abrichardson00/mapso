@@ -70,19 +70,20 @@ dashboard needs no linking code. See docs/user_guide/controls.md.
 **Jupyter / anywhere anywidget runs** (framework-neutral core):
 
 ```python
-import polars as pl
 from mapso.map import Map          # or mapso.ui.jupyter.JupyterMap
 
 m = Map()
-m.add_data("ports", pl.read_csv("ports.csv"), selected_by=["polygon"])
-m.add_fill_layer("ports", color_by="COUNTRY")
+m.add_data("ports", "data/ports.parquet", selected_by=["polygon"])
+m.add_circle_layer("ports", color_by="continent")
 display(m.show())
 # draw a polygon on the map, then:
 df = m.get_data_in_selected_polygons("ports").pl()
 ```
 
-Run the walkthroughs: `uv run marimo edit examples/04_points.py` (03–10 cover points,
-lines, polygons, heatmaps, earthquakes with filters, multi-layer, benchmarking).
+Run the walkthroughs: `uv run marimo edit examples/04_points.py`. They cover points,
+lines, polygons, heatmaps and multi-layer maps over public data, from 12k ports up to
+4.2M Overture road segments, 8.8M AIS positions and 13M population cells, each with a
+filter and a viewport / polygon / click query. See `examples/README.md`.
 
 ## Repository layout
 
@@ -102,10 +103,10 @@ src/mapso/
   ui/marimo/          MarimoMap + synced filter controls / layer_options UI
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
-examples/             marimo notebooks (03–10)
+examples/             marimo notebooks (01–15) + example_data.py (their datasets)
 tests/                pytest suite (run: uv run pytest)
 docs/                 mkdocs site (overview, user guide, API reference)
-test_data/            CSVs used by examples/tests
+data/                 example datasets (small ones committed; data/large/ fetched)
 TODO                  working backlog
 ```
 

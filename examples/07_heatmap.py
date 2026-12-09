@@ -7,70 +7,77 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from pathlib import Path
 
+    from example_data import dataset
     from mapso.ui.marimo import MarimoMap
 
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    DATA = data_dir()
-
-    def load(name, n=None):
-        # hand add_data the file itself (or a query over it), not a dataframe: DuckDB reads
-        # it straight from disk, so nothing is held in Python memory. With n, a LIMIT
-        # query reads only the first n rows.
-        if n is None:
-            return DATA / name
-        # (max_line_size: WKT geometry lines can exceed DuckDB's 2 MB CSV default; mapso
-        # raises it itself when handed a path, but this query is read as written)
-        return f"SELECT * FROM read_csv('{DATA / name}', max_line_size=16000000, buffer_size=32000000) LIMIT {n}"
-
-    return MarimoMap, load, mo
+    return MarimoMap, dataset, mo
 
 
 @app.cell
 def _(mo):
     mo.md("""
-    # Heatmap layer — earthquake density
+    # Heatmap layer — California seismicity
 
-    ~55k California earthquakes, weighted by magnitude.
+    ~64k events of magnitude 2.5+ since 1990 from the
+    [USGS catalogue](https://earthquake.usgs.gov/fdsnws/event/1/), weighted by magnitude.
+    The catalogue also records quarry blasts and explosions: untick `earthquake` in the
+    `EventType` control to see where they cluster.
+    `data/california_earthquakes.parquet` is committed with the repo.
     """)
     return
 
 
 @app.cell
-def _(MarimoMap, load, mo):
-    m = MarimoMap()
-    m.add_data("quakes", load("california_earthquakes.csv"), selected_by=["bounds", "polygon"])
+def _(MarimoMap, dataset):
+    CALIFORNIA = (-125.0, 32.0, -114.0, 42.1)
+    m = MarimoMap(height=560, bounds=CALIFORNIA)
+    m.add_data("quakes", dataset("earthquakes"), selected_by=["bounds", "polygon"])
     m.add_heatmap_layer("quakes", colormap="Sunset2", weight_by="Magnitude", size=20)
-    mo.vstack([mo.md("### Earthquake density (weighted by magnitude)"), m])
-    return (m,)
+    m.add_filter("quakes", "EventType", filter_type="multiselect")
+    m.add_filter("quakes", "Magnitude", filter_type="range")
+    filters_changed = m.filters_changed
+    return filters_changed, m
 
 
 @app.cell
-def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) quakes in the current
-    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m.get_data_in_bounds("quakes").limit(10).pl()
+def _(m, mo):
+    mo.hstack([mo.vstack(list(m.controls().values())), m], widths=[1, 3])
+    return
+
+
+@app.cell
+def _(filters_changed, m, mo):
+    # events in view by type (exact, honouring the filters); re-runs on pan/zoom/filter
+    filters_changed()
+    _by_type = (
+        m.get_data_in_bounds("quakes", full_resolution=True)
+        .aggregate("EventType, count(*) AS events, round(max(Magnitude), 1) AS max_magnitude",
+                   "EventType")
+        .order("events DESC")
+        .pl()
+    )
+    mo.vstack([mo.md(f"**{_by_type['events'].sum():,} events in view**"), _by_type])
+    return
+
+
+@app.cell
+def _(m, mo):
+    # draw a polygon: the strongest events inside it
+    _selected = m.get_data_in_polygons("quakes")
+    mo.vstack([
+        mo.md(f"**{_selected.count('*').fetchone()[0]:,} events in the drawn polygon(s)** — strongest first"
+              if len(m.drawn_polygons) else
+              "_Draw a polygon on the map to list the events inside it._"),
+        _selected.project("DateTime, Magnitude, Depth, EventType, Place")
+        .order("Magnitude DESC").limit(20).pl(),
+    ])
     return
 
 
 @app.cell
 def _(m):
-    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
-    # (top-right control) to pull the underlying quakes inside it, first 10 rows.
-    m.get_data_in_selected_polygons("quakes").limit(10).pl()
-    return
-
-
-@app.cell
-def _(m):
-    # render-cache debug: per-source regime, what the last view update did and why,
-    # the buffered bounds, and world-cache freshness.
+    # render debug: what the last view update did, per source
     m.debug_summary()
     return
 

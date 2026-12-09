@@ -212,15 +212,33 @@ class DuckDBBackend(SimplificationBackend):
             # members (ST_Length for lines, ST_Area for polygons) join the DRAWN union.
             # Counts and measures still aggregate over every member (no FILTER on them), so
             # feature conservation, exact filtering and density encoding stay exact.
+            #
+            # Above the base level a member is a whole group of the level below - one
+            # multi-part union - so ranking members alone bounds nothing: every part of every
+            # kept union would be redrawn, and a dense line network kept millions of sub-pixel
+            # parts all the way up (Overture roads: z4 had 5.9M parts, 12M vertices, 10 MB
+            # tiles). There each member is also trimmed to its N largest PARTS, so a drawn
+            # group holds at most N x N parts at any level.
             top_n = plan.max_features_per_bin
             if top_n:
-                size = "CASE WHEN geom_family = 'POLYGON' THEN ST_Area(geom) ELSE ST_Length(geom) END"
+                def size(g):
+                    return f"CASE WHEN geom_family = 'POLYGON' THEN ST_Area({g}) ELSE ST_Length({g}) END"
+                if from_base:
+                    trimmed = "geom"
+                else:
+                    largest_parts = (
+                        f"list_slice(list_sort(list_transform(ST_Dump(geom), "
+                        f"d -> {{'k': -{size('d.geom')}, 'g': d.geom}})), 1, {top_n})"
+                    )
+                    trimmed = (f"CASE WHEN ST_NumGeometries(geom) > {top_n} "
+                               f"THEN ST_Collect(list_transform({largest_parts}, s -> s.g)) "
+                               f"ELSE geom END")
                 ranked_cte = f"""
                     ranked AS (
-                        SELECT *,
+                        SELECT * REPLACE ({trimmed} AS geom),
                                ROW_NUMBER() OVER (
                                    PARTITION BY {group_keys}
-                                   ORDER BY {size} DESC
+                                   ORDER BY {size('geom')} DESC
                                ) AS _rank
                         FROM binned
                         WHERE geom_family <> 'POINT'

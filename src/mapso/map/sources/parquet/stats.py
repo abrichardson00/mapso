@@ -54,7 +54,9 @@ def scan_column_stats(
         col, dtype = row["column_name"], row["data_type"]
         if col in skip_columns:
             continue
-        columns[col] = {}
+        # every column carries its type, even one no branch below scans (BOOLEAN, ...):
+        # layer styling reads it for any color_by column
+        columns[col] = {"data_type": dtype}
         if dtype == "VARCHAR":
             _scan_varchar(con, base_src, col, columns[col])
         if dtype in DUCKDB_NUMERIC_TYPES or dtype in DUCKDB_TIMESTAMP_TYPES:
@@ -112,6 +114,15 @@ def _scan_partition_column(con, base_src, col, dtype, values, info):
         ).fetchone()[0]
 
 
+def _few_values(con, base_src, q, not_null, limit) -> bool:
+    """At most `limit` distinct non-null values. approx_count_distinct (HyperLogLog) rules
+    out a high-cardinality column cheaply; only a near-limit one pays for the exact count."""
+    approx = con.sql(f"SELECT approx_count_distinct({q}) FROM {base_src} WHERE {not_null}").fetchone()[0]
+    if approx is None or approx > 2 * limit:
+        return False
+    return con.sql(f"SELECT COUNT(DISTINCT {q}) FROM {base_src} WHERE {not_null}").fetchone()[0] <= limit
+
+
 def _scan_numeric(con, base_src, tile_src, col, dtype, info):
     is_timestamp = dtype in DUCKDB_TIMESTAMP_TYPES
     info["data_type"] = dtype
@@ -129,7 +140,17 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
     if max_value is None or min_value is None or max_value == min_value:
         return
     bins = HISTOGRAM_BINS
-    if is_timestamp:
+    if col != "n_geoms_aggregated" and _few_values(con, base_src, q, not_null, bins):
+        # one bar per value: binned into HISTOGRAM_BINS even steps, a column holding a
+        # few values (hours, years, a 1-4 score) drew a comb of bars with gaps between
+        info["histogram"] = con.sql(
+            f"SELECT {q}, COUNT(*) AS count FROM {base_src} WHERE {not_null} GROUP BY {q} ORDER BY {q}"
+        ).pl()
+        info["histogram_per_value"] = True
+        if is_timestamp:
+            info["default_filter_type"] = "range"
+            return
+    elif is_timestamp:
         info["histogram"] = con.sql(f"""--sql
             WITH bounds AS (
                 SELECT epoch(MIN({q})) AS mn, epoch(MAX({q})) AS mx
@@ -138,7 +159,11 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
             with_bins AS (
                 SELECT
                     FLOOR({bins} * (epoch({q}) - mn) / (mx - mn)) AS bin,
-                    CAST(to_timestamp(((FLOOR({bins} * (epoch({q}) - mn) / (mx - mn)) / {bins}) * (mx - mn)) + mn) AS TIMESTAMP) AS {q}
+                    -- make_timestamp(microseconds) is a naive timestamp, like epoch()'s
+                    -- input: to_timestamp() is a TIMESTAMPTZ, which a cast to TIMESTAMP
+                    -- moved into the SESSION's time zone (bins two hours past the data
+                    -- on a CEST machine)
+                    make_timestamp(CAST((((FLOOR({bins} * (epoch({q}) - mn) / (mx - mn)) / {bins}) * (mx - mn)) + mn) * 1e6 AS BIGINT)) AS {q}
                 FROM {base_src}, bounds WHERE {q} IS NOT NULL
             )
             SELECT FIRST({q}) AS {q}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {q}
@@ -149,7 +174,9 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
     dist = max_value - min_value
     if dist <= 0.00000001:
         return
-    if col == "n_geoms_aggregated":
+    if info.get("histogram_per_value"):
+        pass
+    elif col == "n_geoms_aggregated":
         info["histogram"] = pl.from_dict(
             {col: [i + min_value for i in range(dist)], "count": [1 for _ in range(dist)]}
         )
@@ -159,7 +186,8 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
                 SELECT
                     FLOOR({bins} * ({q} - {min_value}) / ({dist})) AS bin,
                     ((FLOOR({bins} * ({q} - {min_value}) / ({dist})) / {bins}) * {dist}) + {min_value} AS {q}
-                FROM {base_src}
+                -- a NULL would make a NULL bin, which a range control can't place
+                FROM {base_src} WHERE {not_null}
             )
             SELECT FIRST({q}) AS {q}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {q}
         """).pl()

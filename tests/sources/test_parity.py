@@ -8,7 +8,7 @@ from testutil import EUROPE_POLY, EUROPE_VIEW, EUROPE_WKT, SEA_POLY, SEA_WKT
 
 
 def _exercise(df, layer="circle"):
-    m = Map()
+    m = Map(render="geojson")  # counts the pushed GeoJSON features
     m.add_data("src", df, selected_by=["polygon", "bounds"])
     m.add_layer("src", layer)
     m.show()
@@ -30,10 +30,10 @@ def test_renders_and_selects(ports_df):
     assert _select(m, EUROPE_WKT, EUROPE_POLY) > 0
 
 
-def test_polygon_geometry_roundtrip(fields_df):
+def test_polygon_geometry_roundtrip(country_polygons_df):
     # polygons must survive the GeoJSON-text -> geometry reconstruction on the selection path
     m = Map()
-    m.add_data("src", fields_df, selected_by=["polygon"])
+    m.add_data("src", country_polygons_df, selected_by=["polygon"])
     m.add_layer("src", "fill")
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT

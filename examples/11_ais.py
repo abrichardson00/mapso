@@ -1,100 +1,122 @@
 import marimo
 
 __generated_with = "0.25.2"
-app = marimo.App(width="medium", sql_output="polars")
+app = marimo.App(width="medium")
 
 
 @app.cell
 def _():
-    import duckdb
     import marimo as mo
-    from mapso.ui.marimo import MarimoMap, filter_options, layer_options
-    from mapso.logs import configure_logging
-    from mapso.simplification.policies import NoSimplification
 
-    from pathlib import Path
+    from example_data import AIS_DAY, dataset
+    from mapso.ui.marimo import MarimoMap
 
-    configure_logging('INFO')
-
-    def data_dir():
-        for p in [Path.cwd(), *Path.cwd().parents]:
-            if (p / "test_data").is_dir():
-                return p / "test_data"
-        raise FileNotFoundError("test_data/ not found - run from the repo")
-
-    AIS_CSV = data_dir() / "ais_data.csv"
-    return AIS_CSV, MarimoMap, duckdb, filter_options, mo
+    US_WATERS = (-128.0, 17.0, -64.0, 50.0)  # lower 48, Gulf of Mexico, Caribbean
+    return AIS_DAY, MarimoMap, US_WATERS, dataset, mo
 
 
 @app.cell
-def _(AIS_CSV, duckdb):
-    # a peek at the raw rows: DuckDB streams the 1 GB CSV instead of loading it into a frame
-    duckdb.sql(f"SELECT * FROM read_csv('{AIS_CSV}') LIMIT 100").pl()
+def _(AIS_DAY, mo):
+    mo.md(f"""
+    # Vessel traffic — a day of AIS in US waters
+
+    Every AIS position broadcast in US waters on {AIS_DAY}, from the public
+    [Marine Cadastre](https://coast.noaa.gov/htdata/CMSP/AISDataHandler/) archive
+    (NOAA / BOEM): **8.8 million positions from ~20,000 vessels**, joined into tracks and
+    cut into hourly pieces (**344k lines**, 9M vertices). The first run downloads that day
+    (~340 MB zip) to `data/large/` and builds the tracks.
+
+    - **Brush the time histogram** to see where vessels were in a window (the morning
+      ferries, a night at anchor), and pick vessel types in the list. Both filters are
+      exact at every zoom: they are dimensions of the tile aggregation.
+    - **Click a track** to identify the vessel, or **draw a polygon** (a port entrance, a
+      strait) to list the vessels that crossed it.
+    """)
     return
 
 
 @app.cell
-def _(AIS_CSV, MarimoMap, filter_options):
-    m = MarimoMap(globe=False)
-    m.add_data(
-        "ais",
-        f"SELECT * FROM read_csv('{AIS_CSV}')  LIMIT 160000",
-        geometry="event_linestring",
-        # simplification=NoSimplification(),
-        partitions=['event_date_end'],
-        selected_by=["bounds", "polygon", "click"], 
-        persist_parquet_files=True, 
-        override_big_data_warning=True
+def _(MarimoMap, US_WATERS, dataset):
+    tracks = MarimoMap(height=560, bounds=US_WATERS)
+    tracks.add_data(
+        "tracks",
+        dataset("ais_tracks"),
+        selected_by=["bounds", "polygon", "click"],
+        override_big_data_warning=True,  # 8.8M track vertices; tiles send only the view
+        persist_parquet_files=True,
     )
-    m.add_line_layer("ais", colormap="Nizami", color_by="vessel_type_detail_level_2", width=1, opacity=0.6)
-    m.add_filter('ais', 'event_date_end', filter_type='range')
-
-    filters, filters_changed = filter_options(m)
-    return filters, m
+    tracks.add_line_layer("tracks", colormap="Bold", color_by="vessel_group", width=1, opacity=0.7,
+                          tooltip=["vessel_name", "vessel_group", "distance_km", "mean_speed_knots"])
+    tracks.add_filter("tracks", "time", filter_type="range")
+    tracks.add_filter("tracks", "vessel_group", filter_type="multiselect")
+    tracks_filters_changed = tracks.filters_changed
+    return tracks, tracks_filters_changed
 
 
 @app.cell
-def _(filters):
-    filters
+def _(mo, tracks):
+    _controls = tracks.controls()
+    mo.hstack([
+        mo.vstack([_controls[("tracks", "vessel_group")], _controls[("tracks", "time")]]),
+        tracks,
+    ], widths=[1, 2])
     return
 
 
 @app.cell
-def _(m, mo):
-    mo.vstack([mo.md("### AIS — coloured by vessel type"), m])
+def _(mo, tracks, tracks_filters_changed):
+    # vessels in view by type - exact, under the filters (so km sailed in the brushed
+    # hours); re-runs on pan/zoom/filter
+    tracks_filters_changed()
+    _by_group = (
+        tracks.get_data_in_bounds("tracks", full_resolution=True)
+        .aggregate(
+            "vessel_group, count(DISTINCT mmsi) AS vessels, round(sum(distance_km)) AS km_sailed",
+            "vessel_group",
+        )
+        .order("vessels DESC")
+        .pl()
+    )
+    mo.vstack([mo.md(f"**{_by_group['vessels'].sum():,} vessels** in view"), _by_group])
     return
 
 
 @app.cell
-def _(m):
-    m.debug_summary()
+def _(mo, tracks):
+    # click a track: the vessel(s) under the cursor, nearest first
+    _clicked = tracks.get_clicked_data("tracks").project(
+        "vessel_name, mmsi, vessel_group, length_m, start_time, end_time, "
+        "n_positions, distance_km, mean_speed_knots, max_speed_knots"
+    ).limit(5).pl()
+    _clicked if len(_clicked) else mo.md("_Click a track to identify the vessel._")
     return
 
 
 @app.cell
-def _(m):
-    m.get_data_in_selected_polygons('ais').limit(5)
+def _(mo, tracks):
+    # draw a polygon (a port entrance, a strait): every vessel whose track crosses it
+    _passing = (
+        tracks.get_data_in_polygons("tracks")
+        .aggregate(
+            "vessel_name, mmsi, any_value(vessel_group) AS vessel_group, "
+            "min(start_time) AS first_seen, max(end_time) AS last_seen",
+            "vessel_name, mmsi",
+        )
+        .order("first_seen")
+        .pl()
+    )
+    mo.vstack([
+        mo.md(f"**{len(_passing):,} vessels crossed the drawn polygon(s)**" if len(tracks.drawn_polygons)
+              else "_Draw a polygon to list the vessels that crossed it._"),
+        _passing,
+    ])
     return
 
 
 @app.cell
-def _(m):
-    m.get_data_in_bounds('ais').limit(5)
-    return
-
-
-@app.cell
-def _(m):
-    m.get_data_in_polygons('ais').limit(5)
-    return
-
-
-@app.cell
-def _(m):
-    # re-runs on every map click: the data at the cursor, nearest first
-    # if m.new_click is None:
-    #     return mo.md("Click anywhere on the map to fetch the data row(s) at the cursor.")
-    m.get_clicked_data('ais').limit(5)
+def _(tracks):
+    # render debug
+    tracks.debug_summary()
     return
 
 

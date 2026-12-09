@@ -18,11 +18,12 @@ def _(mo):
     mo.md("""
     # Vector tiles (`render="mvt"`)
 
-    The same data drawn two ways. **GeoJSON** (the default) pushes the viewport's
-    features to the browser after each move. **Vector tiles** let the browser ask for
-    each map tile it needs; DuckDB encodes the tile (`ST_AsMVT`) and sends it back over
+    The same data drawn two ways. **Vector tiles** (the default, `render="mvt"`) let
+    the browser ask for each map tile it needs; DuckDB encodes the tile (`ST_AsMVT`) and sends it back over
     the widget, with no tile server involved. MapLibre caches the tiles, so panning
-    over ground you've already seen costs nothing.
+    over ground you've already seen costs nothing. **GeoJSON** (`render="geojson"`, the
+    default where DuckDB's spatial extension is missing, e.g. in WebAssembly) pushes the
+    viewport's features to the browser after each move instead.
 
     Use the category control to filter: the tiled map refetches its tiles under the
     new filter.
@@ -42,12 +43,13 @@ def _(MarimoMap, data):
     tiled.add_data("pts", data, selected_by="bounds")
     _ = tiled.add_layer("pts", "circle")
     _ = tiled.add_filter("pts", "category", filter_type="multiselect")
-    return (tiled,)
+    filters_changed = tiled.filters_changed
+    return filters_changed, tiled
 
 
 @app.cell
 def _(MarimoMap, data):
-    geojson = MarimoMap()  # render="geojson", the default
+    geojson = MarimoMap(render="geojson")
     geojson.add_data("pts", data, selected_by="bounds")
     _ = geojson.add_layer("pts", "circle")
     return (geojson,)
@@ -56,6 +58,17 @@ def _(MarimoMap, data):
 @app.cell
 def _(mo, tiled):
     mo.vstack([mo.md("### Vector tiles"), *tiled.controls().values(), tiled])
+    return
+
+
+@app.cell
+def _(filters_changed, tiled):
+    # the points in view by category - re-runs on every pan/zoom and filter change. The
+    # viewport selection works the same on a tiled map: it is a query, not a render.
+    filters_changed()
+    tiled.get_data_in_bounds("pts", full_resolution=True).aggregate(
+        "category, count(*) AS points", "category"
+    ).order("category").pl()
     return
 
 

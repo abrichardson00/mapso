@@ -83,6 +83,7 @@ function renderRange({ model, el: root }) {
   const barsG = svg("g", { class: "bars" }, plot);
   const brushG = svg("g", { class: "brush" }, plot);
   const overlay = svg("rect", { class: "overlay" }, plot);
+  svg("title", {}, overlay).textContent = "Click and drag to filter";
   const axisG = svg("g", { class: "axis" }, plot);
 
   const fmt = () => formatter(model.get("kind"));
@@ -112,11 +113,18 @@ function renderRange({ model, el: root }) {
     };
   };
 
+  // no brush: nothing in the header; a hint sits in the axis row instead (drawHint)
+  const HINT = "click and drag to filter";
   const selectionText = (sel) => {
-    const [lo, hi] = domain();
     const f = fmt();
-    if (sel === null) return `${f(lo, hi - lo)} – ${f(hi, hi - lo)}`;
-    return `${f(sel[0], sel[1] - sel[0])} – ${f(sel[1], sel[1] - sel[0])}`;
+    if (sel === null) return "";
+    const a = f(sel[0], sel[1] - sel[0]);
+    let b = f(sel[1], sel[1] - sel[0]);
+    // the same day at both ends: print the date once ("2023-06-01 06:09 – 09:09")
+    const [da, ta] = a.split(" ");
+    const [db, tb] = b.split(" ");
+    if (model.get("kind") === "time" && ta && tb && da === db) b = tb;
+    return `${a} – ${b}`;
   };
 
   const drawBars = (g, s) => {
@@ -140,7 +148,10 @@ function renderRange({ model, el: root }) {
       const px = s.x(x);
       const w = Math.max(1, s.x(x + width) - px - 0.5);
       const h = (Number(counts[i]) / max) * g.plotH;
-      const out = sel !== null && (x + width < sel[0] || x > sel[1]);
+      // a per-value bar (one value, drawn `width` wide) is in the brush when its VALUE is,
+      // as the filter decides; a bin spans its width, so touching the brush is enough
+      const out = sel !== null && (bins.per_value ? x < sel[0] || x > sel[1]
+                                                  : x + width < sel[0] || x > sel[1]);
       svg("rect", {
         class: `bar base${out ? " out" : ""}`,
         x: px, y: g.plotH - h, width: w, height: h,
@@ -160,13 +171,33 @@ function renderRange({ model, el: root }) {
     brushG.replaceChildren();
     const sel = live ?? shown;
     valueEl.textContent = selectionText(sel);
+    valueEl.title = valueEl.textContent; // the whole text, when the strip truncates it
     container.classList.toggle("has-selection", sel !== null);
+    drawHint(g, sel === null);
     if (sel === null) return;
     const x0 = s.x(sel[0]);
     const x1 = s.x(sel[1]);
     svg("rect", { class: "body", x: x0, y: 0, width: Math.max(1, x1 - x0), height: g.plotH }, brushG);
     svg("line", { class: "edge", x1: x0, x2: x0, y1: 0, y2: g.plotH }, brushG);
     svg("line", { class: "edge", x1: x1, x2: x1, y1: 0, y2: g.plotH }, brushG);
+  };
+
+  // the hint goes between the axis's end labels, so it never competes with the label for
+  // the header's width; dropped where the control is too narrow to fit it between them
+  let hintEl = null;
+  const drawHint = (g, show) => {
+    hintEl?.remove();
+    hintEl = null;
+    if (!show) return;
+    hintEl = svg("text", { class: "hint", x: (g.left + g.right) / 2, y: g.height - 3,
+                           "text-anchor": "middle" }, plot);
+    hintEl.textContent = HINT;
+    const ends = [...axisG.querySelectorAll("text")].map((t) => t.getComputedTextLength());
+    const room = g.right - g.left - 2 * Math.max(0, ...ends) - 16;
+    if (hintEl.getComputedTextLength() > room) {
+      hintEl.remove();
+      hintEl = null;
+    }
   };
 
   const drawAxis = (g) => {
@@ -192,8 +223,8 @@ function renderRange({ model, el: root }) {
     overlay.setAttribute("height", g.plotH);
     labelEl.textContent = model.get("label") ?? "";
     drawBars(g, s);
+    drawAxis(g); // before the brush: the hint is placed between the axis labels
     drawBrush(g, s);
-    drawAxis(g);
   };
 
   // ---- brushing ----

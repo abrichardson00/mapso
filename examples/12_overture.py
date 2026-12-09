@@ -28,9 +28,9 @@ def intro(mo):
     mo.md("""
     # Overture Maps — no data files
 
-    Every other example reads a CSV from `test_data/`. This one reads nothing: it
-    points straight at [Overture Maps](https://overturemaps.org), whose global
-    GeoParquet lives on public S3.
+    The other examples build a local file first (notebooks 05 and 06 even extract theirs
+    from Overture). This one reads nothing up front: it points straight at
+    [Overture Maps](https://overturemaps.org), whose global GeoParquet lives on public S3.
 
     `add_overture` splits the work by resolution:
 

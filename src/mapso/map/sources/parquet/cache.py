@@ -27,7 +27,9 @@ from mapso.map.sources.parquet.layout import MANIFEST_VERSION, SourceLayout
 # columns, their types, the cascade's SQL): the signature below otherwise sees only inputs
 # and options, so an old persisted cache would keep being reused. 2: DATE time buckets keep
 # their DATE type in tiles (they were TIMESTAMP), and point groups skip ST_Union_Agg.
-BUILD_FORMAT_VERSION = 2
+# 3: the per-group detail budget also trims each member to its largest parts above the
+# base level (coarse line/polygon tiles were carrying every part of the level below).
+BUILD_FORMAT_VERSION = 3
 
 
 class BuildCacheMixin:
