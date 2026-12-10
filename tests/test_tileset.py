@@ -5,6 +5,7 @@ import functools
 import http.server
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -116,10 +117,61 @@ def test_a_tile_set_can_still_be_vector_tiles_where_spatial_exists(tmp_path):
     assert len(m._serve_tile("pts_tiles", 0, 0, 0)) > 0
 
 
+QUAKES = Path(__file__).resolve().parents[1] / "data" / "california_earthquakes.parquet"
+LA = "POLYGON ((-119 33.5, -117 33.5, -117 34.6, -119 34.6, -119 33.5))"
+
+
+def _draw(m, wkt):
+    import shapely
+
+    geometry = json.loads(shapely.to_geojson(shapely.from_wkt(wkt)))
+    m.handle_update({"type": "change", "name": "draw_features_created",
+                     "new": [{"id": "p1", "geometry": geometry}]})
+
+
+def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path):
+    # the same selections on the built source (spatial's ST_*) and on its tile set
+    # (shapely, spatial never loaded) - what gives a WASM map polygon and click selections
+    builder, out = _export(tmp_path, str(QUAKES), name="quakes",
+                           selected_by=["bounds", "polygon", "click"], render="geojson")
+    tiles = Map()
+    tiles.add_tiles("quakes", out, selected_by=["bounds", "polygon", "click"], render="geojson")
+    first = tiles.duckdb_con.sql(f"SELECT Longitude, Latitude FROM read_parquet('{QUAKES}') "
+                                 "ORDER BY Magnitude DESC LIMIT 1").fetchone()
+    for m in (builder, tiles):
+        m.add_layer("quakes", "circle")
+        m.show()
+        m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 7, "bounds": {
+            "_sw": {"lng": -125, "lat": 32}, "_ne": {"lng": -114, "lat": 42}}}})
+        _draw(m, LA)
+
+    def ids(rel):
+        return sorted(rel.pl()["EventID"].to_list())
+
+    exact = builder.get_data_in_polygon("quakes", "p1")
+    assert len(ids(exact)) > 100
+    assert ids(tiles.get_data_in_polygon("quakes", "p1")) == ids(exact)
+    tile_sel = tiles.get_data_in_polygon("quakes", "p1").pl()
+    assert set(tile_sel.columns) == set(exact.pl().columns)
+    assert str(tile_sel["geom"][0]).startswith("POINT") and str(tile_sel["centroid"][0]).startswith("POINT")
+    # the current-zoom approximation reads the same stored tile on both
+    assert (_n(tiles.get_data_in_polygon("quakes", "p1", full_resolution=False))
+            == _n(builder.get_data_in_polygon("quakes", "p1", full_resolution=False)))
+
+    for m in (builder, tiles):
+        _click(m, *first)
+    native_click = builder.get_clicked_data("quakes").pl()
+    tile_click = tiles.get_clicked_data("quakes").pl()
+    assert len(native_click) >= 1
+    assert tile_click["EventID"].to_list() == native_click["EventID"].to_list()  # nearest first
+    assert not spatial_loaded(tiles)
+
+
+def _click(m, lng, lat):
+    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
+
+
 def test_what_a_tile_set_cannot_do(tmp_path):
-    _, out = _export(tmp_path, clustered_points(1_000))
-    with pytest.raises(ValueError, match="bounds"):
-        Map().add_tiles("pts", out, selected_by="polygon")
     with pytest.raises(ValueError, match="not a mapso tile set"):
         (tmp_path / "bad").mkdir()
         (tmp_path / "bad" / "tileset.json").write_text("{}")

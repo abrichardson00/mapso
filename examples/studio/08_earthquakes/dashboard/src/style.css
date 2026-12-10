@@ -1,0 +1,377 @@
+/* Colours and fonts come from tokens.css, a copy of docs/stylesheets/tokens.css (the
+   docs build refreshes it; tests/test_docs_assets.py checks it), so this view and the
+   docs site look like one site. Light/dark follows the docs: see lib/theme.ts. */
+@import "./tokens.css";
+
+/* marimo's own tokens, so native cell output (markdown, tables, the select) follows the
+   site too. html:root outranks the `.marimo, :root` rule marimo's runtime CSS sets them in. */
+html:root {
+  --background: var(--brand-bg);
+  --foreground: var(--brand-fg);
+  --card: var(--brand-bg);
+  --card-foreground: var(--brand-fg);
+  --muted: var(--brand-bg-subtle);
+  --muted-foreground: var(--brand-fg-muted);
+  --border: var(--brand-border);
+  --primary: var(--brand-accent);
+  --text-font: var(--brand-font-text);
+  --heading-font: var(--brand-font-text);
+  --monospace-font: var(--brand-font-code);
+}
+
+/* the scrollbar's space is always reserved, so a page that grows past the window (or
+   shrinks back) doesn't shift everything sideways */
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0;
+  background: var(--brand-bg);
+  color: var(--brand-fg);
+  font-family: var(--brand-font-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  width: min(100% - 2.5rem, 96rem);
+  margin-inline: auto;
+  padding-block: 1.5rem 3rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+/* ---- header ---------------------------------------------------------------------------- */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--brand-accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.lede {
+  margin: 0.5rem 0 0;
+  max-width: 46rem;
+  color: var(--brand-fg-muted);
+  line-height: 1.55;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+  background: var(--brand-bg);
+  color: var(--brand-fg);
+  font: 500 0.875rem var(--brand-font-text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.button:hover,
+.button:focus-visible {
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
+}
+
+/* ---- KPI tiles ------------------------------------------------------------------------- */
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.kpi {
+  display: grid;
+  gap: 0.2rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+}
+
+.kpi.lead {
+  border-color: var(--brand-accent);
+  background: var(--brand-accent-light);
+}
+
+.kpi-label {
+  color: var(--brand-fg-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.kpi strong {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi strong small {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--brand-fg-muted);
+}
+
+.kpi-note {
+  color: var(--brand-fg-faint);
+  font-size: 0.78rem;
+}
+
+/* ---- cards ----------------------------------------------------------------------------- */
+
+.card {
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+  background: var(--brand-bg);
+}
+
+.card h2 {
+  margin: 0 0 0.75rem;
+  color: var(--brand-fg-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hint,
+.empty {
+  margin: 0.6rem 0 0;
+  color: var(--brand-fg-faint);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+/* ---- map + side panel ------------------------------------------------------------------ */
+
+.explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: 1rem;
+  align-items: start;
+}
+
+.map-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.map-host {
+  display: block;
+  min-height: 560px;
+}
+
+.side {
+  display: grid;
+  gap: 1rem;
+}
+
+/* ---- charts ---------------------------------------------------------------------------- */
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.bars {
+  position: relative;
+  margin: 0;
+}
+
+/* a chart's empty state takes the chart's height, so nothing below it moves */
+.charts .legend {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--brand-fg-faint);
+  font-size: 0.8rem;
+}
+
+.charts .legend .key {
+  display: inline-block;
+  width: 0.8rem;
+  margin: 0 0.3rem 0 0.9rem;
+  vertical-align: middle;
+}
+
+.charts .legend .key:first-child {
+  margin-left: 0;
+}
+
+.charts .legend .key.selected {
+  height: 0.6rem;
+  background: var(--brand-accent);
+}
+
+.charts .legend .key.all {
+  height: 0.6rem;
+  background: var(--brand-fg-faint);
+  opacity: 0.25;
+}
+
+.charts .empty {
+  display: grid;
+  place-items: center;
+  height: calc(9rem + 1.5rem);
+  margin: 0;
+}
+
+.bars svg {
+  display: block;
+  width: 100%;
+  height: 9rem;
+}
+
+/* the count axis' top: the largest bin of the whole catalogue */
+.bars .axis-peak {
+  position: absolute;
+  top: -0.2rem;
+  right: 0;
+  font-size: 0.7rem;
+  color: var(--brand-fg-faint);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* the whole catalogue: a fixed grey backdrop the selection fills */
+.bars rect.all {
+  fill: var(--brand-fg-faint);
+  opacity: 0.25;
+}
+
+.bars rect.selected {
+  fill: var(--brand-accent);
+}
+
+.bars figcaption {
+  position: relative;
+  height: 1.2rem;
+  margin-top: 0.3rem;
+  color: var(--brand-fg-faint);
+  font: 0.7rem var(--brand-font-code);
+}
+
+.bars figcaption span {
+  position: absolute;
+  white-space: nowrap;
+}
+
+/* ---- table ----------------------------------------------------------------------------- */
+
+/* room for the full 12 rows whatever the selection holds, so the page keeps its
+   height (a page that shrinks under the reader cuts a scroll short) */
+.top-quakes {
+  min-height: 34rem;
+  box-sizing: border-box;
+}
+
+.top-quakes .empty {
+  margin-top: 1rem;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+th {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--brand-border);
+  color: var(--brand-fg-muted);
+  font-weight: 600;
+  text-align: left;
+}
+
+td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--brand-border);
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: var(--brand-bg-subtle);
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.strong {
+  font-weight: 600;
+}
+
+td small {
+  color: var(--brand-fg-faint);
+}
+
+.mono {
+  font-family: var(--brand-font-code);
+  font-size: 0.8rem;
+  color: var(--brand-fg-muted);
+}
+
+/* ---- narrow screens -------------------------------------------------------------------- */
+
+@media (max-width: 70rem) {
+  .explorer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .charts,
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .side,
+  .charts,
+  .kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

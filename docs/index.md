@@ -1,4 +1,21 @@
-# Overview
+---
+hide:
+  - navigation
+  - toc
+---
+
+<div class="mapso-hero" markdown>
+
+# mapso
+
+Large geospatial datasets on a map in your notebook - fast at every zoom - and back out
+as dataframes for whatever you select.
+
+[Try the demo](demos/index.md){ .md-button .md-button--primary }
+[User guide](user_guide/index.md){ .md-button }
+
+</div>
+
 
 A map widget for rendering larger-than-memory(?) datasets in a few lines
 

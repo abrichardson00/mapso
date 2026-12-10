@@ -22,3 +22,8 @@ tiles
 data/large/
 # tile sets built by examples/15_wasm_tiles.py when run natively
 examples/public/
+
+# the docs site build, and the WASM demos + Studio views scripts/build_docs.py exports into it
+site/
+docs/demos/*/
+docs/studio/

@@ -7,7 +7,7 @@ from duckdb import DuckDBPyRelation
 
 from mapso.config import CLICK_TOLERANCE_PX
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, ensure_spatial, meters_per_pixel
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
 from mapso.map.sources import ParquetSource
 
 # metres per degree at the equator; used to convert a click pick radius (metres) into the
@@ -17,20 +17,20 @@ _METRES_PER_DEGREE = 111_320.0
 
 class SelectionMixin:
 
-    def _selection_query(self, source_name: str, selection_geom_sql: str, full_resolution: bool) -> DuckDBPyRelation:
+    def _selection_query(self, source_name: str, shape_wkt: str, full_resolution: bool) -> DuckDBPyRelation:
         """
-        A lazy relation of a source's data intersecting `selection_geom_sql` (a SQL
-        geometry expression), clipped to it, with the source's filters applied. Reads the
-        full-resolution base table when full_resolution, else the current-zoom
-        approximation. Geometry is returned as WKT text (this is the selection shape).
+        A lazy relation of a source's data intersecting `shape_wkt` (a WKT geometry),
+        clipped to it, with the source's filters applied. Reads the full-resolution base
+        table when full_resolution, else the current-zoom approximation. Geometry is
+        returned as WKT text (this is the selection shape). The geometry SQL comes from the
+        source's dialect (selection_sql.py): spatial's ST_* for a built source, shapely for
+        a tile set (no spatial extension, e.g. in Pyodide).
         """
-        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
-        source = self.sources[source_name]
-        if not isinstance(source, ParquetSource):
-            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
-
+        source = self._selection_source(source_name)
+        geo = source.selection_sql()
+        geo.prepare(self.duckdb_con)
         zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
-        table = source.table_to_fetch(zoom)
+        table = source.table_to_fetch(zoom, geo.envelope(shape_wkt))
 
         # a selection honours EVERY active filter (client-side ones too - see
         # _build_source_filter_sql), since it's a data query, not a render
@@ -41,24 +41,30 @@ class SelectionMixin:
         return self.duckdb_con.sql(f"""
             SELECT
                 * EXCLUDE (geom, centroid),
-                ST_AsText(ST_Intersection(geom, {selection_geom_sql})) AS geom,
-                ST_AsText(ST_Centroid(ST_Intersection(geom, {selection_geom_sql}))) AS centroid
+                {geo.intersection_wkt("geom", shape_wkt)} AS geom,
+                {geo.intersection_centroid_wkt("geom", shape_wkt)} AS centroid
             FROM {table}
-            WHERE ST_Intersects(geom, {selection_geom_sql})
+            WHERE {geo.intersects("geom", shape_wkt)}
             {sql_filter_string}
         """)
+
+
+    def _selection_source(self, source_name: str) -> ParquetSource:
+        source = self.sources[source_name]
+        if not isinstance(source, ParquetSource):
+            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
+        return source
 
 
     def _build_polygon_selection(self, source_name: str, polygon_id: str, full_resolution: bool) -> DuckDBPyRelation:
         """Selection for one drawn polygon. Intersects the polygon only (NOT the viewport
         bounds), so the result is stable as the map is panned/zoomed."""
-        poly = f"ST_GeomFromText('{self.drawn_polygons[polygon_id]}')"
-        return self._selection_query(source_name, poly, full_resolution)
+        return self._selection_query(source_name, self.drawn_polygons[polygon_id], full_resolution)
 
 
-    def _click_point_sql(self) -> str:
+    def _click_point_wkt(self) -> str:
         lng, lat = (float(v) for v in self.new_click)
-        return f"ST_GeomFromText('POINT ({lng} {lat})')"
+        return f"POINT ({lng} {lat})"
 
 
     def _click_tolerance_degrees(self, within_meters: float | None = None) -> float:
@@ -86,30 +92,28 @@ class SelectionMixin:
         nearest to the click first. A click is a data query like the polygon selections, so
         it honours EVERY active filter (client-side ones too - see _build_source_filter_sql).
         """
-        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
-        source = self.sources[source_name]
-        if not isinstance(source, ParquetSource):
-            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
-
+        source = self._selection_source(source_name)
+        geo = source.selection_sql()
+        geo.prepare(self.duckdb_con)
         zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
-        table = source.table_to_fetch(zoom)
-        point_sql = self._click_point_sql()
+        point = self._click_point_wkt()
         tolerance = self._click_tolerance_degrees(within_meters)
+        table = source.table_to_fetch(zoom, geo.envelope(point, pad=tolerance))
         sql_filter_string = self._build_source_filter_sql(source_name, zoom, include_client_side=True)
 
-        # ST_DWithin/ST_Distance on lon/lat are planar (degrees - the spheroid variants
-        # only accept points, not lines/polygons); the gate and the ORDER BY share that
-        # metric, so the nearest feature to the cursor is first (0 for a click inside a
-        # polygon, distance to the line for linestrings)
+        # the distances are planar (degrees - spatial's spheroid variants only accept
+        # points, not lines/polygons); the gate and the ORDER BY share that metric, so the
+        # nearest feature to the cursor is first (0 for a click inside a polygon, distance
+        # to the line for linestrings)
         return self.duckdb_con.sql(f"""
             SELECT
                 * EXCLUDE (geom, centroid),
-                ST_AsText(geom) AS geom,
-                ST_AsText(ST_Centroid(geom)) AS centroid
+                {geo.as_wkt("geom")} AS geom,
+                {geo.centroid_wkt("geom")} AS centroid
             FROM {table}
-            WHERE ST_DWithin(geom, {point_sql}, {tolerance})
+            WHERE {geo.within("geom", point, tolerance)}
             {sql_filter_string}
-            ORDER BY ST_Distance(geom, {point_sql})
+            ORDER BY {geo.distance("geom", point)}
         """)
 
 
@@ -164,17 +168,16 @@ class SelectionMixin:
         intersection clip; only the column names/types matter (they differ between the
         full-resolution base table and a zoom approximation, so match the resolution).
         """
-        ensure_spatial(self.duckdb_con)  # selections clip/pick with ST_* functions
-        source = self.sources[source_name]
-        if not isinstance(source, ParquetSource):
-            raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
+        source = self._selection_source(source_name)
+        geo = source.selection_sql()
+        geo.prepare(self.duckdb_con)
         zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
         table = source.table_to_fetch(zoom)
         return self.duckdb_con.sql(f"""
             SELECT
                 * EXCLUDE (geom, centroid),
-                ST_AsText(geom) AS geom,
-                ST_AsText(ST_Centroid(geom)) AS centroid
+                {geo.as_wkt("geom")} AS geom,
+                {geo.centroid_wkt("geom")} AS centroid
             FROM {table}
             WHERE 1=0
         """)

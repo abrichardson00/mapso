@@ -1,148 +1,105 @@
-/* Font imports (add at the very top) */
-@import url('https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@400;500;600;700&family=Source+Code+Pro:wght@400;500&display=swap');
+/* The docs site: Zensical's default theme, with mapso's accent (tokens.css, shared with
+   the marimo-studio views) in place of its indigo. Keep this file small - anything the
+   views must match belongs in tokens.css. */
 
-/* Root font configuration */
-:root {
-  --md-text-font: "Source Sans Pro";
-  --md-code-font: "Source Code Pro";
-}
-
-/* Apply fonts */
-body {
-  font-family: var(--md-text-font), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-code, kbd, pre {
-  font-family: var(--md-code-font), "Courier New", monospace;
-}
-
-
-[data-md-color-scheme="default"] {
-  /* Core color palette */
-  --theme-primary: #ffffff;
-  --theme-primary-dark: #323232;
-  --theme-accent: #ff5722;
-  --theme-text: #000000;
-  --theme-text-secondary: #2b2b2b;
-  --theme-text-tertiary: #717070;
-  --theme-text-muted: #999898;
-  --theme-bg: #ffffff;
-  --theme-bg-light: #f5f5f5;
-  --theme-bg-lighter: #fafafa;
-  --theme-bg-lightest: #fcfcfc;
-  --theme-border: #e0e0e0;
-  --theme-code-bg: #f5f5f5;
-  --theme-code-fg: #333333;
-  
-  /* MkDocs Material variables */
-  --md-primary-fg-color: var(--theme-primary);
-  --md-primary-fg-color--light: var(--theme-primary);
-  --md-primary-fg-color--dark: var(--theme-primary-dark);
-  --md-accent-fg-color: var(--theme-accent);
-  --md-typeset-a-color: var(--theme-accent);
-  --md-default-fg-color: var(--theme-text);
-  --md-default-fg-color--light: var(--theme-text-secondary);
-  --md-default-fg-color--lighter: var(--theme-text-tertiary);
-  --md-default-fg-color--lightest: var(--theme-text-muted);
-  --md-default-bg-color: var(--theme-bg);
-  --md-default-bg-color--light: var(--theme-bg-light);
-  --md-default-bg-color--lighter: var(--theme-bg-lighter);
-  --md-default-bg-color--lightest: var(--theme-bg-lightest);
-  --md-code-bg-color: var(--theme-code-bg);
-  --md-code-fg-color: var(--theme-code-fg);
-}
-
+:root,
+[data-md-color-scheme="default"],
 [data-md-color-scheme="slate"] {
-  /* Core color palette */
-  --theme-primary: #181c1a;
-  --theme-primary-light: #e3e3e3;
-  --theme-accent: #ff6e40;
-  --theme-text: #ffffff;
-  --theme-text-secondary: #cccccc;
-  --theme-text-tertiary: #999999;
-  --theme-text-muted: #666666;
-  --theme-bg: #181c1a;
-  --theme-bg-light: #181c1a;
-  --theme-bg-lighter: #2e2e2e;
-  --theme-bg-lightest: #383838;
-  --theme-border: #404040;
-  --theme-code-bg: #2d2d2d;
-  --theme-code-fg: #e0e0e0;
-  --theme-dropdown-bg: #1a1a1a;
-  
-  /* MkDocs Material variables */
-  --md-primary-fg-color: var(--theme-primary);
-  --md-primary-fg-color--light: var(--theme-primary-light);
-  --md-primary-fg-color--dark: var(--theme-primary);
-  --md-accent-fg-color: var(--theme-accent);
-  --md-typeset-a-color: var(--theme-accent);
-  --md-default-fg-color: var(--theme-text);
-  --md-default-fg-color--light: var(--theme-text-secondary);
-  --md-default-fg-color--lighter: var(--theme-text-tertiary);
-  --md-default-fg-color--lightest: var(--theme-text-muted);
-  --md-default-bg-color: var(--theme-bg);
-  --md-default-bg-color--light: var(--theme-bg-light);
-  --md-default-bg-color--lighter: var(--theme-bg-lighter);
-  --md-default-bg-color--lightest: var(--theme-bg-lightest);
-  --md-code-bg-color: var(--theme-code-bg);
-  --md-code-fg-color: var(--theme-code-fg);
+  --md-primary-fg-color: var(--brand-accent);
+  --md-primary-fg-color--light: var(--brand-accent);
+  --md-primary-fg-color--dark: var(--brand-accent);
+  --md-primary-bg-color: var(--brand-on-accent);
+  --md-accent-fg-color: var(--brand-accent);
+  --md-accent-fg-color--transparent: var(--brand-accent-light);
 }
 
-/* Custom heading styles */
-h1 {
+/* ---- home page hero ------------------------------------------------------------------ */
+
+.mapso-hero {
+  margin: 0 0 2rem;
+  padding: 2rem 2rem 1.6rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  background:
+    radial-gradient(120% 140% at 100% 0%, var(--brand-accent-light) 0%, transparent 60%),
+    var(--md-default-bg-color);
+}
+
+.md-typeset .mapso-hero h1 {
+  margin: 0 0 0.4rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+  color: var(--md-default-fg-color);
 }
 
-/* Remove shadow */
-.md-header {
+.md-typeset .mapso-hero p {
+  max-width: 38rem;
+  font-size: 0.95rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .mapso-hero .md-button {
+  margin: 0.4rem 0.4rem 0 0;
+}
+
+/* Zensical's primary button takes --md-primary-fg-color/--md-primary-bg-color, which
+   is the accent and its text colour above; the plain one keeps the default ink */
+.md-typeset .md-button {
+  border-radius: var(--brand-radius);
+}
+
+/* ---- feature cards ------------------------------------------------------------------ */
+
+.md-typeset .grid.cards > ul > li {
+  border-radius: var(--brand-radius);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--brand-accent);
   box-shadow: none;
 }
 
-/* Code block styling */
-.highlight {
-  border-radius: 8px;
+/* ---- full-screen demo (docs/demos/index.md) -----------------------------------------
+   The Studio dashboard fills the window below the sticky header and tabs, which stay:
+   the page drops its title, sidebars, footer and content padding, and the iframe takes
+   the rest of the viewport. The header and tabs are each 2.4rem; under 76.25em the tabs
+   are hidden and the header is all there is. */
+
+.md-main__inner:has(.mapso-fullscreen) {
+  max-width: none;
+  margin: 0;
 }
 
-/* Header elements */
-.md-header__button,
-.md-logo,
-.md-header__title,
-.md-header__title .md-header__ellipsis,
-.md-header__topic,
-.md-tabs__link,
-.md-nav__link {
-  color: var(--theme-text) !important;
+.md-content__inner:has(.mapso-fullscreen) {
+  margin: 0;
+  padding: 0;
 }
 
-/* Active/hover states */
-.md-tabs__link--active,
-.md-nav__link--active {
-  color: var(--theme-accent) !important;
+.md-content__inner:has(.mapso-fullscreen)::before,
+.md-content__inner:has(.mapso-fullscreen) > h1,
+.md-content__inner:has(.mapso-fullscreen) > .md-content__button {
+  display: none;
 }
 
-/* Search bar */
-.md-search__input {
-  background-color: var(--theme-code-bg) !important;
-  color: var(--theme-text) !important;
-  border: 1px solid var(--theme-border) !important;
+/* the iframe is an inline element: no baseline gap under it */
+.md-typeset .mapso-fullscreen {
+  vertical-align: top;
 }
 
-.md-search__input::placeholder {
-  color: var(--theme-text-tertiary) !important;
+body:has(.mapso-fullscreen) .md-footer {
+  display: none;
 }
 
-.md-search__icon {
-  color: var(--theme-text-secondary) !important;
+.mapso-fullscreen {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 2.4rem);
+  border: 0;
 }
 
-/* Search results dropdown - needs scheme-specific handling */
-[data-md-color-scheme="default"] .md-search__output {
-  background-color: var(--theme-bg) !important;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1) !important;
-}
-
-[data-md-color-scheme="slate"] .md-search__output {
-  background-color: var(--theme-dropdown-bg) !important;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.5) !important;
+@media screen and (min-width: 76.25em) {
+  .mapso-fullscreen {
+    height: calc(100dvh - 4.8rem);
+  }
 }

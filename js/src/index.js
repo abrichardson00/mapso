@@ -323,11 +323,37 @@ function render({ model, el }) {
     });
   };
 
+  // The browser can drop a page's WebGL context - the display sleeping, the GPU process
+  // restarting, a backgrounded tab under memory pressure - and give it back later.
+  // MapLibre 5.3 then builds a new painter but keeps its loaded tiles, image atlas and
+  // projection meshes, all of which belonged to the old context: the map stays blank
+  // (basemap and data), i.e. "the data disappeared after a while". Dropping them makes
+  // the next frame load everything again: the basemap from the network, a GeoJSON source
+  // from the data its worker still holds, mapso:// vector tiles from Python.
+  // sourceCaches / clearTiles / _setProjectionInternal / _update are internals, so each
+  // is checked; re-check this after a MapLibre upgrade.
+  const reloadAfterContextLoss = () => {
+    const style = map?.style;
+    if (!style) return;
+    log("webgl context restored: reloading tiles");
+    for (const cache of Object.values(style.sourceCaches ?? {})) cache.clearTiles?.();
+    if (style.imageManager) style.imageManager.atlasTexture = null;
+    // the projection caches tile meshes on the GPU too (the globe's above all): without a
+    // fresh one, every layer drawn through those meshes - the whole basemap - stays blank
+    const projection = style.projection?.name;
+    if (projection && typeof style._setProjectionInternal === "function") {
+      style._setProjectionInternal(projection);
+    }
+    if (typeof map._update === "function") map._update(true);
+    else map.triggerRepaint();
+  };
+
   const createMap = () => {
     const options = { ...model.get("map_options"), container };
     map = new maplibregl.Map(options);
     wireInteractions();
     map.on("error", (e) => console.error("[mapso] maplibre error", e.error?.message ?? e));
+    map.on("webglcontextrestored", reloadAfterContextLoss);
     map.once("load", () => {
       log("map loaded");
       map.resize();

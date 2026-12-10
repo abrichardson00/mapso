@@ -27,6 +27,7 @@ class WidgetMixin:
         if getattr(self, "bounds", None) is not None:
             options["bounds"] = list(self.bounds)
             options["fitBoundsOptions"] = {"padding": 24}
+        options.update(getattr(self, "map_options", None) or {})
         # the widget keeps the map's state on the Python side and every view asks for it
         # once mounted (mapso/widget), so sources/layers can be added at any time - before
         # or after the map is displayed, and however many times it is displayed.

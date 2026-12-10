@@ -9,23 +9,53 @@
 
 import marimo
 
-__generated_with = "0.25.0"
+__generated_with = "0.25.2"
 app = marimo.App(width="full", app_title="California earthquakes")
 
 
 @app.cell
-def imports():
-    import duckdb
+async def imports():
+    import sys
+
     import marimo as mo
+
+    # In the browser (Pyodide: the docs site's demo, scripts/build_docs.py) this notebook
+    # reads a tile set built ahead of time instead of building one (see build_map).
+    WASM = sys.platform == "emscripten"
+    # Where this notebook's public/ folder (the mapso wheel, the tile set, the raw
+    # catalogue) is served from in the browser. A plain WASM export
+    # (`marimo export html-wasm`) serves it next to the page, and notebook_location() is
+    # the page's URL. A marimo-studio WASM view runs the notebook in a worker started from
+    # a data: URL, so notebook_location() is that data: URL: scripts/export_wasm_demo.py
+    # writes the absolute URL here when it exports the Studio view.
+    PUBLIC_URL = None
+    public = PUBLIC_URL or str(mo.notebook_location() / "public")
+    if WASM:
+        if public.startswith("data:"):
+            raise RuntimeError(
+                "this notebook can't find its public/ folder: set PUBLIC_URL to the URL it "
+                "is served at (scripts/export_wasm_demo.py does, for the Studio view)"
+            )
+        # mapso is not on PyPI: its wheel is served from public/. Installed without its
+        # dependency list (marimo-studio[deno] and friends have no Pyodide build), so the
+        # runtime dependencies are listed here.
+        import micropip
+
+        await micropip.install([
+            "duckdb", "polars", "pyarrow", "shapely", "numpy", "pandas", "matplotlib",
+            "geopandas", "traitlets", "anywidget==0.9.19", "maplibre==0.3.5", "pypalettes",
+        ])
+        await micropip.install(f"{public}/duckdb_tile_server-0.1.0-py3-none-any.whl", deps=False)
+
+    import duckdb
     import polars as pl
 
-    from example_data import dataset
     from mapso.ui.marimo import MarimoMap, synced_select
 
-    return MarimoMap, dataset, duckdb, mo, pl, synced_select
+    return MarimoMap, WASM, duckdb, mo, pl, public, synced_select
 
 
-@app.cell
+@app.cell(hide_code=True)
 def intro(mo):
     mo.md("""
     # California earthquakes — styling + filtering + selection
@@ -45,9 +75,19 @@ def intro(mo):
 
 
 @app.cell
-def build_map(MarimoMap, dataset, duckdb):
-    # the map reads the parquet file straight from disk (committed with the repo)
-    source = dataset("earthquakes")
+async def build_map(MarimoMap, WASM, duckdb, public):
+    if WASM:
+        # the raw catalogue, fetched into Pyodide's filesystem (its DuckDB has no httpfs)
+        from pyodide.http import pyfetch
+
+        source = "/tmp/earthquakes.parquet"
+        with open(source, "wb") as _f:
+            _f.write(await (await pyfetch(f"{public}/earthquakes.parquet")).bytes())
+    else:
+        # the map reads the parquet file straight from disk (committed with the repo)
+        from example_data import dataset
+
+        source = dataset("earthquakes")
     # the dashboard compares the selection with the WHOLE catalogue, so it also wants that
     # as a (small, 64k-row) frame - read by DuckDB too, which also gives the opening extent
     quakes = duckdb.sql(f"SELECT * FROM read_parquet('{source}')").pl()
@@ -57,12 +97,20 @@ def build_map(MarimoMap, dataset, duckdb):
         quakes["Longitude"].max(),
         quakes["Latitude"].max(),
     )
-    m = MarimoMap(height=560, bounds=extent)
-    m.add_data(
-        "quakes",
-        source,
-        selected_by=["bounds", "polygon", "click"],
-    )
+    # the map sits in a scrolling page (the notebook, the Studio dashboard): a plain
+    # scroll scrolls the page, Ctrl/Cmd + scroll or a trackpad pinch zooms the map
+    m = MarimoMap(height=560, bounds=extent, map_options={"cooperativeGestures": True})
+    if WASM:
+        # no spatial extension in Pyodide to build a pyramid with: read the one
+        # scripts/export_wasm_demo.py built from the same file (Map.export_tiles).
+        # Polygon and click selections run on shapely there, so every mode below works.
+        m.add_tiles("quakes", f"{public}/tiles/quakes", selected_by=["bounds", "polygon", "click"])
+    else:
+        m.add_data(
+            "quakes",
+            source,
+            selected_by=["bounds", "polygon", "click"],
+        )
     m.add_circle_layer("quakes", colormap="Sunset2", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
     m.add_filter("quakes", "DateTime")  # range filter on the (bucketed) timestamp
     return m, quakes
@@ -91,12 +139,12 @@ def selection_mode(synced_select):
     # the chosen mode lives in the kernel and shows the same in every view
     mode = synced_select(
         {
-            "Auto (polygons › click › viewport)": "auto",
             "Viewport": "viewport",
             "Drawn polygons": "polygons",
             "Clicked point": "click",
+            "Auto (polygons › click › viewport)": "auto",
         },
-        value="auto",
+        value="viewport",
         label="Selection",
     )
     mode
@@ -128,7 +176,7 @@ def selection(m, mode, time_filter_chart):
 
 
 @app.cell
-def summary(m, mo, pl, quakes, selected_quakes, selection_scope, time_filtered):
+def summary(m, mo, quakes, selected_quakes, selection_scope, time_filtered):
     # JSON-friendly headline numbers for the selection (projected into the Studio view)
     time_filter_range = next(iter(m.filters["quakes"].values()))
     n = len(selected_quakes)
@@ -164,7 +212,7 @@ def summary(m, mo, pl, quakes, selected_quakes, selection_scope, time_filtered):
         f"**{n:,}** of {len(quakes):,} quakes in the **{selection_scope}** selection"
         + (f" · max magnitude **{selection_summary['max_magnitude']:.1f}**" if n else "")
     )
-    return (selection_summary,)
+    return
 
 
 @app.cell
@@ -200,7 +248,7 @@ def distributions(pl, quakes, selected_quakes):
         .sort("year")
     )
     magnitude_histogram
-    return depth_histogram, magnitude_histogram, quakes_per_year
+    return
 
 
 @app.cell
@@ -215,7 +263,7 @@ def selected_rows(selected_quakes):
         else selected_quakes.sample(n=4000, seed=0)
     ).sort("DateTime")
     top_quakes
-    return selected_sample, top_quakes
+    return
 
 
 @app.cell

@@ -1,0 +1,122 @@
+# The docs site: `uv run python scripts/build_docs.py [--serve]` (exports the WASM demo
+# maps into docs/demos/ first), or `uv run zensical serve` for the pages alone.
+# Reference: https://zensical.org/docs/setup/basics/
+
+[project]
+site_name = "mapso"
+site_description = "A map widget for large geospatial datasets in notebooks"
+# where GitHub Pages serves the site (.github/workflows/docs.yml); the Studio views'
+# absolute URLs are built from the URL the build is told about (scripts/build_docs.py)
+site_url = "https://abrichardson00.github.io/mapso/"
+repo_url = "https://github.com/abrichardson00/mapso"
+repo_name = "abrichardson00/mapso"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+site_dir = "site"
+# tokens.css: the accent + fonts, shared with the marimo-studio views
+extra_css = ["stylesheets/tokens.css", "stylesheets/extra.css"]
+nav = [
+  { "Overview" = "index.md" },
+  { "User guide" = [
+    "user_guide/index.md",
+    "user_guide/controls.md",
+    "user_guide/overture.md",
+  ] },
+  # one full-screen page: the Studio dashboard under the header and tabs
+  { "Demo" = "demos/index.md" },
+  { "Reference" = [
+    "reference/map.md",
+    "reference/ui.md",
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.view",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  # the tabs stay on screen, so the full-screen demo page can size itself below them
+  # (docs/stylesheets/extra.css: .mapso-fullscreen)
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+# the same pair tokens.css names for the Studio views (which load them with a <link>)
+[project.theme.font]
+text = "Inter"
+code = "JetBrains Mono"
+
+[project.theme.icon]
+logo = "lucide/map"
+repo = "lucide/git-branch"
+
+# Two schemes, picked by the system preference until the reader toggles. The order
+# matters: a Studio view writes the chosen index back (src/lib/theme.ts), 0 light, 1 dark.
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.caret = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.snippets = {}
+# ```mermaid fences render as diagrams
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "sphinx"
+show_source = true
+show_root_heading = true
+show_signature_annotations = true
+# Map's public API lives on its mixins (map/mixins/)
+inherited_members = true

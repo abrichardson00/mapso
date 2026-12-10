@@ -14,7 +14,7 @@ def _():
     return BENELUX, MarimoMap, dataset, mo
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(mo):
     mo.md("""
     # Line layer — every road in the Benelux

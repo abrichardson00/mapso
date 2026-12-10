@@ -359,7 +359,7 @@ class DataSourcesMixin:
         name: str,
         location,
         *,
-        selected_by: Literal["bounds"] | list[Literal["bounds"]] | None = None,
+        selected_by: Literal["bounds", "polygon", "click"] | list[Literal["bounds", "polygon", "click"]] | None = None,
         render: Literal["geojson", "mvt"] | None = None,
     ):
         """
@@ -367,25 +367,22 @@ class DataSourcesMixin:
         original data and no DuckDB spatial extension, so it works in Pyodide (WASM),
         where add_data cannot run yet.
 
-        Layers, filters, synced controls and bounds selections work as for add_data;
-        polygon and click selections don't. Each zoom shows the stored tile rows as they
-        are (no render-time re-aggregation).
+        Layers, filters, synced controls and bounds / polygon / click selections work as
+        for add_data (polygon and click selections run on shapely there, not the spatial
+        extension). Each zoom shows the stored tile rows as they are (no render-time
+        re-aggregation).
 
         :param name: a name for the source.
         :param location: the tile set's directory, or its URL (http/https - e.g.
             ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). Files
             are downloaded on first use.
-        :param selected_by: 'bounds' (or None).
+        :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list.
         :param render: as for :meth:`add_data`; 'mvt' needs the spatial extension, so
             without it (Pyodide) the tile set renders as GeoJSON.
         """
         from mapso.map.helpers import spatial_available
         from mapso.map.sources.tileset import TileSetSource
 
-        modes = _normalise_selected_by(selected_by)
-        if set(modes) - {"bounds"}:
-            raise ValueError("a tile set supports selected_by='bounds' only: polygon and "
-                             "click selections need the spatial extension and the original data")
         render = self._check_render_mode(render)
         if render == "mvt" and not spatial_available():
             render = "geojson"

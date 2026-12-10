@@ -1,0 +1,60 @@
+/*
+ * mapso's design tokens: the ONE place the docs site and the marimo-studio views take
+ * their colours and fonts from.
+ *
+ *   docs (Zensical)    the values ARE Zensical's default palette (light "default", dark
+ *                      "slate"), so the docs need no overrides beyond the accent:
+ *                      docs/stylesheets/extra.css maps --brand-accent onto --md-primary-*
+ *   Studio views       examples/studio/<notebook>/<view>/src/style.css maps them onto
+ *                      marimo's tokens (--background, --primary, ...); each view keeps a
+ *                      copy of this file as src/tokens.css, which scripts/build_docs.py
+ *                      refreshes and tests/test_docs_assets.py checks
+ *   mapso controls     --mapso-control-accent (js/src/controls.css), set below
+ *
+ * Variables only: fonts are loaded by each consumer (Zensical's theme.font in
+ * zensical.toml, the view's index.html <link>), because Studio's bundler can't follow a
+ * remote @import.
+ *
+ * Light is the default. Dark applies under Zensical's "slate" scheme and under marimo's
+ * `.dark` class, which a Studio view sets from the scheme the reader chose on the docs
+ * site (src/lib/theme.ts).
+ */
+:root,
+[data-md-color-scheme="default"] {
+  --brand-font-text: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --brand-font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --brand-radius: 0.5rem;
+  --brand-hue: 225deg;
+
+  --brand-bg: #ffffff;
+  --brand-bg-subtle: #f5f5f5;
+  --brand-fg: #000000de;
+  --brand-fg-muted: #0000008c;
+  --brand-fg-faint: #00000052;
+  --brand-border: #00000017;
+  --brand-code-bg: #f5f5f5;
+  --brand-code-fg: #36464e;
+
+  /* teal: water, and clear of every default colormap's ends (see map/config.py) */
+  --brand-accent: #00796b;
+  --brand-accent-light: #e0f2f1;
+  --brand-on-accent: #ffffff;
+
+  --mapso-control-accent: var(--brand-accent);
+}
+
+[data-md-color-scheme="slate"],
+:root.dark {
+  --brand-bg: hsl(var(--brand-hue) 15% 5%);
+  --brand-bg-subtle: hsl(var(--brand-hue) 20% 10%);
+  --brand-fg: hsla(var(--brand-hue), 15%, 90%, 0.82);
+  --brand-fg-muted: hsla(var(--brand-hue), 15%, 90%, 0.56);
+  --brand-fg-faint: hsla(var(--brand-hue), 15%, 90%, 0.32);
+  --brand-border: hsla(var(--brand-hue), 15%, 90%, 0.12);
+  --brand-code-bg: hsl(var(--brand-hue) 20% 10%);
+  --brand-code-fg: hsl(var(--brand-hue) 20% 80%);
+
+  --brand-accent: #4db6ac;
+  --brand-accent-light: #4db6ac24;
+  --brand-on-accent: hsl(var(--brand-hue) 15% 5%);
+}

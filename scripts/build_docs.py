@@ -1,0 +1,105 @@
+"""
+Build the docs site (Zensical) with the WASM demos: notebooks embedded in pages, and
+marimo-studio views as pages of their own.
+
+    uv run python scripts/build_docs.py              # build site/ for site_url (GitHub Pages)
+    uv run python scripts/build_docs.py --serve      # build for localhost and serve it
+    uv run python scripts/build_docs.py --no-demos   # pages only (keeps exported demos)
+    uv run zensical serve                            # edit pages with live reload
+
+What goes where (scripts/export_wasm_demo.py: DEMOS):
+
+- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, embedded by
+  docs/demos/index.md with an iframe;
+- each Studio view, `marimo-studio view export --runtime wasm`ed into docs/studio/{name}/,
+  linked from that page (and linking back).
+
+Both are gitignored and copied through by Zensical as plain static files, so the site is
+self-contained: a reader's browser runs Python (Pyodide), DuckDB and mapso itself.
+
+A Studio view has the absolute URL of its public/ folder baked in (see
+export_wasm_demo.py), so the build must know where the site is served: --base-url, by
+default zensical.toml's site_url; --serve builds for http://127.0.0.1:{port}/ instead.
+That is also why the site is served by scripts/serve_site.py, not `zensical serve`: a
+Studio view needs CORS headers (as GitHub Pages sends), and range reads need Range.
+
+The brand tokens (docs/stylesheets/tokens.css) are copied into every Studio view as
+src/tokens.css before exporting, so the docs and the views share one theme.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from export_wasm_demo import DEMOS, EXAMPLES, ROOT, export_demos  # noqa: E402
+from serve_site import free_port, serve_forever  # noqa: E402
+
+DOCS = ROOT / "docs"
+SITE = ROOT / "site"
+DEMOS_DIR = DOCS / "demos"
+STUDIO_DIR = DOCS / "studio"
+TOKENS = DOCS / "stylesheets" / "tokens.css"
+
+
+def site_url() -> str:
+    return tomllib.loads((ROOT / "zensical.toml").read_text())["project"]["site_url"]
+
+
+def view_token_copies() -> list[Path]:
+    """Every Studio view's copy of the brand tokens (src/tokens.css)."""
+    return sorted((EXAMPLES / "studio").glob("*/*/src/tokens.css"))
+
+
+def sync_tokens() -> None:
+    """Refresh each Studio view's copy of docs/stylesheets/tokens.css."""
+    tokens = TOKENS.read_bytes()
+    for copy in view_token_copies():
+        if copy.read_bytes() != tokens:
+            shutil.copyfile(TOKENS, copy)
+            print(f"updated {copy.relative_to(ROOT)} from {TOKENS.relative_to(ROOT)}", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    parser.add_argument("--serve", action="store_true",
+                        help="build for localhost, then serve (no live reload: see the docstring)")
+    parser.add_argument("--port", type=int, default=8000,
+                        help="port for --serve (default 8000, or a free one if that is taken)")
+    parser.add_argument("--base-url", default=None,
+                        help="the URL the site will be served at (default: zensical.toml's site_url)")
+    parser.add_argument("--no-demos", action="store_true", help="skip exporting the WASM demos")
+    parser.add_argument("--demo", action="append", choices=sorted(DEMOS),
+                        help="export only this demo (repeatable; default: all)")
+    args = parser.parse_args()
+
+    port = free_port(args.port) if args.serve else None
+    if port is not None and port != args.port:
+        print(f"port {args.port} is in use: serving on {port}", flush=True)
+    base = args.base_url or (f"http://127.0.0.1:{port}/" if args.serve else site_url())
+    base = base if base.endswith("/") else base + "/"
+
+    sync_tokens()
+    if not args.no_demos:
+        print(f"exporting the demos for {base}", flush=True)
+        export_demos(DEMOS_DIR, STUDIO_DIR, f"{base}studio/", args.demo)
+    missing = [name for name in DEMOS if not (DEMOS_DIR / name / "index.html").exists()]
+    missing += [f"studio/{name}" for name, demo in DEMOS.items()
+                if demo.studio_view and not (STUDIO_DIR / name / "index.html").exists()]
+    if missing:
+        print(f"warning: demos not exported yet (their pages will be empty): {missing}", flush=True)
+
+    built = subprocess.run(["zensical", "build"], cwd=ROOT).returncode
+    if built or not args.serve:
+        return built
+    serve_forever(SITE, port)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

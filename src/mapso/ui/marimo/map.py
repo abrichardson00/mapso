@@ -52,7 +52,8 @@ class MarimoMap(Map, mo.ui.anywidget):
                  zoom_hysteresis: float = 1.0,
                  bounds: tuple[float, float, float, float] | None = None,
                  memory_limit: str | float | None = None,
-                 render: Literal["geojson", "mvt"] | None = None):
+                 render: Literal["geojson", "mvt"] | None = None,
+                 map_options: dict | None = None):
         if theme is None:
             # follow the notebook theme; app_meta() can be absent outside a running
             # marimo app, so fall back to dark rather than failing.
@@ -64,7 +65,7 @@ class MarimoMap(Map, mo.ui.anywidget):
         Map.__init__(self, globe=globe, theme=theme, height=height,
                      render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis, bounds=bounds,
-                     memory_limit=memory_limit, render=render)
+                     memory_limit=memory_limit, render=render, map_options=map_options)
         # the cell this map is built in: its synced controls' comms are bound to it (they
         # are created later, from whichever cell first asks for them - see
         # filter_options.bind_widget_to_cell)

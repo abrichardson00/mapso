@@ -1,0 +1,14 @@
+---
+title: Demo
+hide:
+  - navigation
+  - toc
+  - footer
+---
+
+<!-- The marimo-studio dashboard of examples/08_earthquakes.py, exported by
+     scripts/build_docs.py into docs/studio/08_earthquakes/, filling the window below the
+     header and tabs (docs/stylesheets/extra.css: .mapso-fullscreen). -->
+<iframe class="mapso-fullscreen" src="../studio/08_earthquakes/"
+  title="California earthquakes: a mapso dashboard running in WebAssembly"
+  allow="clipboard-write; fullscreen"></iframe>

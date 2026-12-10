@@ -105,7 +105,7 @@ src/mapso/
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks (01–15) + example_data.py (their datasets)
 tests/                pytest suite (run: uv run pytest)
-docs/                 mkdocs site (overview, user guide, API reference)
+docs/                 Zensical site (overview, user guide, WASM demos, API reference)
 data/                 example datasets (small ones committed; data/large/ fetched)
 TODO                  working backlog
 ```

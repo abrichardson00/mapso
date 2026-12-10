@@ -124,3 +124,13 @@ def test_layer_data_is_shipped_once():
     sent = _capture(w)
     # only the layer's own source: no unused named copies of the same GeoJSON
     assert list(_snapshot(w, sent)["sources"]) == ["pts_circle_layer"]
+
+
+def test_map_options_reach_maplibre_over_mapsos_own():
+    from mapso.map import Map
+
+    m = Map(bounds=(-125, 32, -114, 42), map_options={"cooperativeGestures": True, "maxZoom": 14})
+    m.show()
+    opts = m.m.map_options
+    assert opts["cooperativeGestures"] is True and opts["maxZoom"] == 14
+    assert opts["bounds"] == [-125, 32, -114, 42] and "style" in opts

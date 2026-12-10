@@ -19,7 +19,8 @@ What a tile set does NOT do, compared with the source it was exported from:
   are drawn as they are, rather than collapsed to one per bin. Counts and measures stay
   exact; there are just more, overlapping features where a bin holds several
   dimension combinations.
-- no polygon or click selections (they clip and pick with ST_* functions): bounds only.
+- polygon and click selections run on shapely instead of ST_* functions
+  (selection_sql.py: ShapelySelectionSQL - same planar results, geometry as WKT).
 - render="mvt" still needs spatial (ST_AsMVT), so it is used only where spatial is
   available; in Pyodide a tile set renders as GeoJSON.
 
@@ -238,8 +239,22 @@ class TileSetSource(ParquetSource):
             )
         """)
 
-    def table_to_fetch(self, zoom, bbox=None) -> str:
-        raise NotImplementedError(
-            f"{self.name!r} is a tile set: polygon and click selections need DuckDB's spatial "
-            "extension and the original source; bounds selections work"
-        )
+    # ---- polygon / click selections without spatial ---------------------------------
+
+    def selection_sql(self):
+        """Selections run on shapely (selection_sql.py), not the spatial extension."""
+        from mapso.map.selection_sql import ShapelySelectionSQL
+
+        return ShapelySelectionSQL()
+
+    def table_to_fetch(self, zoom, bbox: Bbox | None = None) -> str:
+        """The selection read: the zoom's stored rows with `geom` as core GEOMETRY (the
+        dialect reads it as WKB) and a placeholder `centroid` (the selection recomputes
+        it), narrowed to `bbox` - a numeric prefilter, so shapely only tests candidates."""
+        if self._encoding.name != "geoparquet":
+            raise NotImplementedError(
+                f"{self.name!r}: polygon and click selections on a tile set need WKB geometry "
+                f"(storage='geoparquet'), not {self._encoding.name!r}")
+        where = f" WHERE {bbox}" if bbox else ""
+        return (f"(SELECT * EXCLUDE (xmin, xmax, ymin, ymax, centroid_lng, centroid_lat), "
+                f"NULL::VARCHAR AS centroid FROM {self._read_sql(self._parquet_for_zoom(zoom))}{where})")

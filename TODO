@@ -70,7 +70,34 @@ TODOS:
 - the zoom_hysteresis parameter to the map - how does this work?
 - warning if map object placed at end of marimo cell where it is defined / add_data is called?
 - add a LICENSE file in root of project?
-- Need to flesh out the docs. Some diagrams would be good here (how can diagrams be added to mkdocs pages best?)
+- Need to flesh out the docs. Some diagrams would be good here. (Docs are on Zensical now: ```mermaid fences
+  render as diagrams, already enabled in zensical.toml. docs/index.md's "map" tabs are still placeholders -
+  an iframe of a docs/demos/ export would fit there.)
+
+- Large WASM demos (docs on GitHub Pages, data built by CI). Step 1 is done: range reads work
+  in Pyodide (scripts/check_pyodide_range_reads.py has the numbers). Left to do:
+  1. TileSetSource: read a URL tile set through the XHR range filesystem instead of
+     downloading whole files (natively, httpfs already range-reads).
+  2. Write tiles Hilbert-ordered (ST_Hilbert on the bbox centre) instead of
+     ORDER BY ST_Y, ST_X: lat bands span the whole width, so a city viewport on Benelux
+     roads z12 reads 26 MB; Hilbert, 11 MB. Bump BUILD_FORMAT_VERSION. Helps native reads
+     too.
+  3. An export_tiles "web" profile: drop or cap full.parquet, cap max zoom, keep every
+     file under GitHub Pages' limits (~1 GB site; roads is 2.4 GB, land use 1.6 GB, pop
+     980 MB, tracks 315 MB, places 47 MB).
+  4. The Pages workflow exists (.github/workflows/docs.yml); a large demo adds
+     example_data.py + its build to it (watch the runner's 14 GB disk and the run time).
+- Report upstream to marimo-studio: in a `--runtime wasm` export, mo.notebook_location() is
+  the worker's data: URL, not the page's (AGENTS.md -> "Studio's WASM runtime breaks
+  mo.notebook_location()"). When fixed, drop PUBLIC_URL from examples/08 and 15 and
+  with_public_url from scripts/export_wasm_demo.py, and the build no longer needs
+  --base-url.
+- WASM GeoJSON payloads: in Pyodide (render="geojson") zooming 08's dashboard pushed one
+  13 MB message (~200 B per quake: every column rides along as a property). Ship only
+  the properties the layers / tooltips / client-side filters use - main-thread JSON
+  parsing of that size is a visible stutter mid-zoom.
+- Studio views: the basemap doesn't follow the light/dark theme (chosen in Python). Could
+  pass the docs' scheme in (a tiny anywidget reporting it) and set positron/dark-matter.
 
 Future roadmap:
 - Add backend support for PMTiles/MVT? It should be possible to map PMTiles to the parquet format we have (or mapbox-vector-tile library). Could be cool actually to make a custom overture-maps backend - they provide PMTiles and geoparquet for the full res data. We could just fetch (and then store our own) zoom aggregations from the PMTiles up to a certain zoom, but then make the full res data query directly from something like: read_parquet('s3://overturemaps-us-west-2/release/2026-08-19.0/theme=buildings/type=building/*', filename=true, hive_partitioning=1).
@@ -93,10 +120,10 @@ Future roadmap:
   path needs no change for WASM (tiles go over the comm, in-process in Pyodide) - rerun
   check_pyodide.py, whose last stage builds a map and a tile.
   UPDATE 2026-12-09: the read-only viewer exists - Map.export_tiles / Map.add_tiles
-  (sources/tileset.py) - and runs in WASM (examples/15_wasm_tiles.py,
+  (sources/tileset.py) - and runs in WASM (examples/08_earthquakes.py on the docs site,
   scripts/export_wasm_demo.py). Vector tiles are now the default render outside Pyodide,
   and spatial loads lazily (helpers.ensure_spatial). Follow-ups: partitioned and Overture
-  tile set export; polygon/click selection on a tile set via shapely; render-time
+  tile set export; render-time
   re-aggregation in Python for tile sets with many dimension combinations per bin; publish
   mapso to PyPI so a WASM notebook can just `import mapso`.
   State as of 2026-11-03 (tested in headless Chromium on Pyodide 314.0.7):

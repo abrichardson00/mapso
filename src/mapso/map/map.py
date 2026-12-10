@@ -60,6 +60,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         bounds: tuple[float, float, float, float] | None = None,
         memory_limit: str | float | None = None,
         render: Literal["geojson", "mvt"] | None = None,
+        map_options: dict | None = None,
     ):
         """
         :param memory_limit: how much memory DuckDB may use before it spills to disk - a
@@ -71,6 +72,11 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
             mixins/tiles.py) or 'geojson' (the viewport's features pushed as GeoJSON).
             Default: 'mvt', or 'geojson' where DuckDB's spatial extension is unavailable
             (Pyodide), since the tiles are encoded by it.
+        :param map_options: extra MapLibre map options, passed to the browser's
+            ``new maplibregl.Map(...)`` as they are (camelCase), over mapso's own (style,
+            bounds). E.g. ``{"cooperativeGestures": True}`` for a map on a scrolling page:
+            a plain scroll then scrolls the page, and the map zooms on Ctrl/Cmd + scroll or
+            a trackpad pinch.
         """
 
         self.globe = globe
@@ -81,6 +87,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         # "dark"/"light" values are accepted as aliases for the matching no-labels style.
         self.theme = normalize_theme(theme)
         self.height = height
+        self.map_options = dict(map_options or {})
 
         # dynamic-regime render hysteresis: each viewport fetch reads a BUFFERED superset
         # of the bounds (this fraction of the viewport size, per side), and a refetch

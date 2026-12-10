@@ -19,13 +19,15 @@ a tile set and shown by a map with no spatial extension at all - including in WA
 ```bash
 uv sync                 # install (uv.lock is checked in; package installed editable)
 uv run pytest           # test suite
-uv run mkdocs serve     # docs site (mkdocs-material; sources live in docs/)
+uv run python scripts/build_docs.py --serve    # docs site + WASM demos, served like GitHub Pages
+uv run zensical serve   # edit the pages with live reload (Studio views won't load: no CORS)
 uv run marimo edit examples/08_earthquakes.py   # walkthrough notebooks
 (cd js && npm install && npm run build)          # rebuild the map widget's JS/CSS bundle
 scripts/check_wasm_extensions.sh                # can mapso run in Pyodide yet? (TODO -> WASM export)
 uv run --with playwright python scripts/check_pyodide.py   # run mapso in Pyodide (headless Chromium)
 uv run python scripts/check_pyodide.py --serve             # the same, as a page in your browser
-uv run python scripts/export_wasm_demo.py                  # examples/15 as a WASM page, served
+uv run python scripts/export_wasm_demo.py                  # examples/08 as WASM page + Studio view
+uv run --with playwright python scripts/check_pyodide_range_reads.py temp/roads/z12.parquet  # range reads in Pyodide
 ```
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
@@ -75,7 +77,11 @@ src/mapso/
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks
 tests/                pytest suite
-docs/                 mkdocs site
+docs/                 Zensical site (zensical.toml; deployed by .github/workflows/docs.yml);
+                      docs/demos/{name}/ and docs/studio/{name}/ are exported WASM demos
+                      (gitignored, scripts/build_docs.py); stylesheets/tokens.css is the
+                      brand theme shared with the Studio views
+examples/studio/      marimo-studio views of example notebooks ({notebook}/{view}/)
 data/                 example datasets: small committed GeoParquet (also used by tests);
                       data/large/ is built by examples/example_data.py (gitignored)
 TODO                  working backlog
@@ -406,6 +412,17 @@ marimo-studio views do both of those things.
   its blob workers report `null`, so the style never loads: a blank map with NO error.
   The build rewrites those checks to `self.origin`, and fails loudly if a MapLibre upgrade
   changes the number of occurrences.
+- **A lost WebGL context** (display sleep, GPU process restart, a backgrounded tab) is
+  restored by MapLibre 5.3 with its old tiles still "uploaded" to the dead context: a
+  blank map - basemap and data - after the page sat idle. `reloadAfterContextLoss`
+  (js/src/index.js) clears every source's tiles (and the image atlas) on
+  `webglcontextrestored` so they load again. It uses MapLibre internals
+  (`style.sourceCaches`, `clearTiles`, `_update`): re-check after an upgrade by losing
+  the context with `WEBGL_lose_context` in a page.
+- `Map(map_options={...})` passes extra MapLibre options straight to `new
+  maplibregl.Map` (camelCase, over mapso's style/bounds). A map in a scrolling page
+  (a notebook, a Studio dashboard) wants `{"cooperativeGestures": True}`, or the page's
+  scroll stops dead when the map reaches the cursor (08 sets it).
 - mapbox-gl-draw is pinned to 1.4.3: 1.5's styles use a data expression in
   `line-dasharray` that MapLibre 5.3 rejects.
 - Tooltips are `{{ column }}` templates (values HTML-escaped). There is no mustache.
@@ -483,19 +500,71 @@ with RELATIVE file names). `Map.add_tiles(name, dir_or_url)` reads it back as a
 `TileSetSource` (sources/tileset.py): no original data, no build, no spatial. Why it works
 without spatial: core DuckDB 1.5 reads GeoParquet's GEOMETRY and has `ST_AsWKB`; the
 viewport prune is numeric; GeoJSON comes from shapely, registered as the DuckDB function
-`mapso_wkb_to_geojson` (arrow UDF); stats are rescanned from the parquet (no ST_*). What it
+`mapso_wkb_to_geojson` (arrow UDF); stats are rescanned from the parquet (no ST_*);
+polygon and click selections run on shapely too: a selection composes its geometry SQL
+from the source's dialect (`selection_sql()` -> `map/selection_sql.py`: `SpatialSelectionSQL`
+for a built source, `ShapelySelectionSQL` - arrow UDFs behind a numeric bbox prefilter -
+for a tile set), and tests/test_tileset.py checks both return the same rows. What it
 gives up: no render-time re-aggregation (stored bin x dimension rows are drawn as they are -
-counts stay exact), bounds selection only, and `render="mvt"` only where spatial exists
+counts stay exact), and `render="mvt"` only where spatial exists
 (it falls back to geojson in Pyodide). A URL tile set (Pyodide has no httpfs) downloads each
 file on first read into a temp dir - natively via urllib, in Pyodide via a synchronous
 XMLHttpRequest (`pyodide.code.run_js`, binary-safe text read).
 
 WASM status (scripts/check_pyodide.py): `import mapso` and tile sets work in Pyodide
-314.0.8; building does not (no `wasm_eh_pyodide` spatial). examples/15_wasm_tiles.py is
-the demo, exported by scripts/export_wasm_demo.py: it micropip-installs mapso's wheel from
+314.0.8; building does not (no `wasm_eh_pyodide` spatial). examples/08_earthquakes.py is
+the demo (examples/15_wasm_tiles.py is a smaller one), exported by
+scripts/export_wasm_demo.py: under `WASM` it micropip-installs mapso's wheel from
 `public/` with `deps=False` (marimo-studio[deno] etc. have no Pyodide build) plus the
-runtime deps by name. Verified in headless Chromium: map, zoom, synced controls,
-crossfilter, and a viewport query cell all run in the page.
+runtime deps by name, and `add_tiles` the tile set the export built instead of
+`add_data`. Verified in headless Chromium: map, zoom, synced controls, crossfilter, and
+viewport and click selections all run in the page.
+
+**The docs site carries the demos** (scripts/build_docs.py, deployed to GitHub Pages by
+.github/workflows/docs.yml). `export_wasm_demo.py: DEMOS` registers each demo: a notebook,
+a `prepare(public_dir)` that builds its tile sets, and optionally a marimo-studio view.
+Each is exported twice into gitignored folders Zensical copies through as static files:
+- `marimo export html-wasm` -> `docs/demos/{name}/`: the notebook on a page of its own,
+  linked from the dashboard ("Open as a notebook"). The export's `CLAUDE.md` (marimo's
+  assistant prompt) is deleted.
+- `marimo-studio view export --runtime wasm` -> `docs/studio/{name}/`, shown FULL SCREEN
+  by `docs/demos/index.md`: an iframe filling the window under the docs' sticky header and
+  tabs (`navigation.tabs.sticky`; extra.css `.mapso-fullscreen` hides the page's title,
+  sidebars, footer and padding, and sizes it `100dvh - 4.8rem`, `- 2.4rem` below 76.25em
+  where the tabs hide). Links out of a view need `target="_top"` (or Studio's link router
+  takes them); the view hides its "back to docs" link when framed. Each iframe boots its
+  own Pyodide, so one demo per page.
+
+**Studio's WASM runtime breaks `mo.notebook_location()`** (marimo-studio 0.4.1): the notebook
+runs in a worker started from a `data:` URL, so notebook_location() IS that data: URL and
+public/ can't be reached relative to it (micropip: "Cannot download from a non-remote
+location"). Studio does copy public/ into the export. Workaround: the notebook has a
+`PUBLIC_URL = None` line, which `export_studio_view` rewrites to the absolute URL the view
+is served at - so the build must know it: `--base-url`, default zensical.toml's
+`site_url`; `--serve` builds for localhost. The worker's origin is opaque, so even that
+same-site fetch is cross-origin: the host must send `Access-Control-Allow-Origin` -
+GitHub Pages sends `*`, `scripts/serve_site.py` does too, `zensical serve` and
+`python -m http.server` do NOT (a blank-ish view whose cells say "Ancestor raised").
+
+**One theme** (`docs/stylesheets/tokens.css`, `--brand-*` variables, light + dark). Its
+values ARE Zensical's default palette (default/slate) plus a teal accent, so the docs
+only map the accent onto `--md-primary-*`/`--md-accent-*` (extra.css) and keep the
+default theme; fonts are Inter + JetBrains Mono (zensical.toml `theme.font`). A Studio view keeps a copy as `src/tokens.css`
+(build_docs refreshes it, tests/test_docs_assets.py checks it - Studio's bundler can't
+import outside the view, nor follow a remote `@import`, so fonts are a `<link>` in the
+view's index.html) and maps it onto marimo's tokens (`html:root { --background ... }`,
+to outrank marimo's `:root`); the html-wasm export gets it inlined into its `<head>`
+(`apply_theme`); mapso's controls take `--mapso-control-accent`. Light/dark: Zensical
+stores the choice in localStorage under `{site root path}.__palette` as `{index, color:
+{scheme}}` - same origin, so a view (src/lib/theme.ts) and an embedded demo read it, set
+marimo's `.dark` class + `color-scheme`, and follow the `storage` event; a view's toggle
+writes it back (index 0 light, 1 dark: keep zensical.toml's palette order). The basemap
+does not follow (it's chosen in Python).
+
+**Range reads work in Pyodide** (scripts/check_pyodide_range_reads.py): an fsspec
+filesystem doing synchronous-XHR range requests, `con.register_filesystem`ed, lets
+`read_parquet` fetch only the footer and the needed row groups. Not wired into
+`TileSetSource` yet (it still downloads whole files) - see TODO -> "Large WASM demos".
 
 ## Architecture: synced controls
 

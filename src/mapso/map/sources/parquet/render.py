@@ -79,6 +79,13 @@ class RenderMixin:
         path = self._parquet_for_zoom(zoom)
         return f"(SELECT {self._encoding.selection_projection} FROM {self._read_sql(path, bbox)})"
 
+    def selection_sql(self):
+        """The geometry SQL dialect this source's polygon/click selections run in
+        (mapso/map/selection_sql.py): DuckDB's spatial extension."""
+        from mapso.map.selection_sql import SpatialSelectionSQL
+
+        return SpatialSelectionSQL()
+
     # ---- render plan ------------------------------------------------------------------
 
     def _budgeted_source(self, zoom, bbox: str, tile_filter: str, raw_filter: str,
