@@ -5,7 +5,7 @@ from typing import Literal
 from duckdb import DuckDBPyConnection
 
 from mapso.map.filters import Filter
-from mapso.map.helpers import normalize_theme, spatial_duckdb_connect
+from mapso.map.helpers import resolve_theme, spatial_duckdb_connect
 from mapso.map.layers.layer import Layer
 from mapso.map.mixins import (
     ControlsMixin,
@@ -19,6 +19,7 @@ from mapso.map.mixins import (
 )
 from mapso.map.mixins.tiles import default_render
 from mapso.map.sources import Source
+from mapso.widget.widget import tooltip_css
 
 
 class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, SelectionMixin, InteractionMixin,
@@ -53,7 +54,8 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
             "positron", "positron-nolabels",
             "voyager", "voyager-nolabels",
             "liberty", "bright",
-        ] = "dark-matter-nolabels",
+            "auto",
+        ] | tuple[str, str] = "dark-matter-nolabels",
         height: int = 500,
         render_buffer_fraction: float = 0.2,
         zoom_hysteresis: float = 1.0,
@@ -61,8 +63,13 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         memory_limit: str | float | None = None,
         render: Literal["geojson", "mvt"] | None = None,
         map_options: dict | None = None,
+        tooltip_style: dict | str | None = None,
     ):
         """
+        :param theme: the basemap: a style name (fixed); ``"auto"`` to follow the host
+            page's light/dark scheme live (voyager-nolabels / dark-matter-nolabels - a
+            marimo notebook's theme, a docs site's toggle); or a ``(light, dark)`` pair of
+            style names to follow it with.
         :param memory_limit: how much memory DuckDB may use before it spills to disk - a
             fraction of the memory available when the map is created (default
             config.DUCKDB_MEMORY_LIMIT, 0.4) or a size such as "24GB". Raise it on a big
@@ -77,6 +84,13 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
             bounds). E.g. ``{"cooperativeGestures": True}`` for a map on a scrolling page:
             a plain scroll then scrolls the page, and the map zooms on Ctrl/Cmd + scroll or
             a trackpad pinch.
+        :param tooltip_style: how the hover tooltips look. A dict of theme values -
+            ``background``, ``color``, ``muted`` (column names), ``accent`` (a stripe on
+            top), ``border``, ``radius``, ``shadow``, ``padding``, ``font_family``,
+            ``font_size``, ``max_width`` - each any CSS value, so
+            ``"var(--brand-bg, #fff)"`` follows the host page's theme; or a string of raw
+            CSS for the ``.mapso-tooltip`` popup. See ``mapso.widget.widget.tooltip_css``.
+            A host page can also set the ``--mapso-tooltip-*`` variables itself.
         """
 
         self.globe = globe
@@ -85,9 +99,12 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         self.bounds = tuple(bounds) if bounds is not None else None
         # a basemap style string (a value of maplibre's Carto/OpenFreeMap enums); the legacy
         # "dark"/"light" values are accepted as aliases for the matching no-labels style.
-        self.theme = normalize_theme(theme)
+        # the basemap to open with, and the (light, dark) pair when it follows the page
+        self.theme, self.theme_pair = resolve_theme(theme)
         self.height = height
         self.map_options = dict(map_options or {})
+        tooltip_css(tooltip_style)  # a wrong key fails here, not when the map is shown
+        self.tooltip_style = tooltip_style
 
         # dynamic-regime render hysteresis: each viewport fetch reads a BUFFERED superset
         # of the bounds (this fraction of the viewport size, per side), and a refetch
@@ -118,6 +135,11 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         # built on demand by controls(); listeners run after any filter change; with
         # crossfilter the controls re-count their bins from the current map state
         self._control_bindings = {}
+        # the layer control (LayerApiMixin.layer_control), built on first use
+        self._layer_control = None
+        # per layer name, the layer object of each type it has been (set_layer_type), so
+        # switching back restores that type's style
+        self._layer_variants: dict[str, dict[str, Layer]] = {}
         self._filter_listeners = []
         self.crossfilter = True
 

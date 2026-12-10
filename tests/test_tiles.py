@@ -254,3 +254,64 @@ def test_tiles_are_cached_per_version():
     m._invalidate_tiles("pts")
     _tile_request(m, 1, 0, 0)
     assert len(calls) == 2
+
+
+# ---- time buckets are shown as buckets ---------------------------------------------------
+
+QUAKES = "data/california_earthquakes.parquet"  # 1990-2026: DateTime bucketed by year
+
+
+def _quakes(render):
+    from pathlib import Path
+
+    m = Map(render=render)
+    m.add_data("q", str(Path(__file__).resolve().parents[1] / QUAKES))
+    assert m.sources["q"].layout.time_bucket == {"DateTime": "year"}
+    return m
+
+
+def test_geojson_shows_a_time_bucket_as_its_label():
+    # an aggregated bin holds the bucket's START: as a timestamp ("2026-01-01 00:00:00") a
+    # tooltip showed a precise time no quake in the bin has. It is shown as the bucket.
+    m = _quakes("geojson")
+    years = {f["properties"]["DateTime"] for f in m.sources["q"].data_geojson["features"]}
+    assert years and all(len(y) == 4 and y.isdigit() for y in years)
+    # full resolution keeps real timestamps
+    raw = m.sources["q"].get_data(10 ** 9, "POLYGON ((-125 32, -114 32, -114 42, -125 42, -125 32))",
+                                  labels=True).limit(1).pl()
+    assert raw["DateTime"].dtype.is_temporal()
+
+
+def test_selections_keep_real_timestamps():
+    # the render relation behind get_data_in_bounds reads the same aggregated tile, but it
+    # is data: its timestamps stay timestamps (the label is for display only)
+    from pathlib import Path
+
+    m = Map(render="geojson")
+    m.add_data("q", str(Path(__file__).resolve().parents[1] / QUAKES), selected_by=["bounds"])
+    m.add_circle_layer("q")
+    m.show()
+    m.handle_update({"type": "change", "name": "view_state", "new": {
+        "zoom": 2, "center": {"lng": -119, "lat": 37},
+        "bounds": {"_sw": {"lng": -130, "lat": 30}, "_ne": {"lng": -110, "lat": 44}}}})
+    shown = {f["properties"]["DateTime"] for f in m.m._sources["q_circle_layer"]["data"]["features"]}
+    assert shown and all(len(y) == 4 for y in shown)  # what the browser draws: labels
+    assert m.get_data_in_bounds("q").limit(1).pl()["DateTime"].dtype.is_temporal()
+
+
+def test_tiles_show_a_time_bucket_as_its_label(gdal, tmp_path):
+    m = _quakes("mvt")
+    features = decode(gdal, m.sources["q"].tile_mvt(0, 0, 0), FEATURES_LAYER, 0, 0, 0, tmp_path)
+    assert features and all(len(f["DateTime"]) == 4 for f in features)
+
+
+def test_a_tile_set_shows_a_time_bucket_as_its_label(tmp_path):
+    from pathlib import Path
+
+    builder = Map(render="geojson")
+    builder.add_data("q", str(Path(__file__).resolve().parents[1] / QUAKES))
+    out = builder.export_tiles("q", tmp_path / "q")
+    m = Map(render="geojson")
+    m.add_tiles("q", str(out))
+    years = {f["properties"]["DateTime"] for f in m.sources["q"].data_geojson["features"]}
+    assert years and all(len(y) == 4 for y in years)

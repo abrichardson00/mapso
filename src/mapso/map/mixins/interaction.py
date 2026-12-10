@@ -80,6 +80,7 @@ class InteractionMixin:
                                 filter_sql,
                                 weight_sql,
                                 raw_filter_sql,
+                                labels=True,
                             )
                             self.update_layer_data(source_name, data)
                             self.refresh_world_cache(source_name)
@@ -140,7 +141,8 @@ class InteractionMixin:
                             fetch_bounds_wkt, buf = bounds_numbers_to_wkt(*buffered), buffered
                         bbox = source.bbox_sql(fetch_bounds_wkt)
                         plan = source.plan_render(self.current_zoom, bbox, filter_sql, raw_filter_sql)
-                        data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql)
+                        data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql,
+                                                     labels=True)
                         self.update_layer_data(source_name, data)
                         self.world_layer_active[source_name] = False
                         self.render_state[source_name] = {"zoom": self.current_zoom, "buf": buf, "plan": plan}

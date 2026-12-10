@@ -50,9 +50,9 @@ async def imports():
     import duckdb
     import polars as pl
 
-    from mapso.ui.marimo import MarimoMap, synced_select
+    from mapso.ui.marimo import MarimoMap
 
-    return MarimoMap, WASM, duckdb, mo, pl, public, synced_select
+    return MarimoMap, WASM, duckdb, mo, pl, public
 
 
 @app.cell(hide_code=True)
@@ -63,13 +63,18 @@ def intro(mo):
     ~64k magnitude 2.5+ events since 1990 from the USGS catalogue, as a cube (aggregates
     when zoomed out). Circles are **sized by
     magnitude** and **coloured by depth**. Drag the time histogram to filter by year,
-    draw a polygon (top-right control) or click a quake to pull the matching rows out
-    as a dataframe; the summary and charts below follow the selection.
+    draw a polygon (top-left control) or click a quake to select the matching rows; the
+    summary and charts below follow the selection.
 
-    The histogram and the selection-mode control are mapso's **synced controls**: their
-    state lives in the kernel (the map's filter), so a brush dragged here moves the brush
-    in every other view of this notebook (another tab, the Studio dashboard) and the
-    histogram re-counts itself for the current viewport.
+    Restyle the map in the **layer control**: draw the quakes as circles, a density
+    heatmap or labels, colour them by another column or pick one colour, change the
+    palette or resize them. The basemap follows the page's light/dark theme.
+
+    The histogram, the layer control and the selection-mode control are mapso's
+    **synced controls**: their state lives in the kernel (the map's filter, the layers'
+    style), so a brush dragged or a colour picked here shows in every other view of this
+    notebook (another tab, the Studio dashboard), and the histogram re-counts itself for
+    the current viewport.
     """)
     return
 
@@ -97,9 +102,10 @@ async def build_map(MarimoMap, WASM, duckdb, public):
         quakes["Longitude"].max(),
         quakes["Latitude"].max(),
     )
-    # the map sits in a scrolling page (the notebook, the Studio dashboard): a plain
-    # scroll scrolls the page, Ctrl/Cmd + scroll or a trackpad pinch zooms the map
-    m = MarimoMap(height=560, bounds=extent, map_options={"cooperativeGestures": True})
+    # the basemap, hover tooltips and controls follow the page's theme on their own:
+    # light/dark, and the colours and font of the notebook or of a Studio view
+    # (the Studio view sets the map's height in its own CSS: --mapso-map-height)
+    m = MarimoMap(height=560, bounds=extent)
     if WASM:
         # no spatial extension in Pyodide to build a pyramid with: read the one
         # scripts/export_wasm_demo.py built from the same file (Map.export_tiles).
@@ -111,7 +117,10 @@ async def build_map(MarimoMap, WASM, duckdb, public):
             source,
             selected_by=["bounds", "polygon", "click"],
         )
-    m.add_circle_layer("quakes", colormap="Sunset2", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7)
+    m.add_circle_layer(
+        "quakes", colormap="Sunset2", color_by="Depth", size=3, size_by="Magnitude", opacity=0.7,
+        tooltip=["Place", "DateTime", "Magnitude", "Depth", "MagType", "n_geoms_aggregated"],
+    )
     m.add_filter("quakes", "DateTime")  # range filter on the (bucketed) timestamp
     return m, quakes
 
@@ -119,6 +128,19 @@ async def build_map(MarimoMap, WASM, duckdb, public):
 @app.cell
 def map_view(m):
     m
+    return
+
+
+@app.cell(hide_code=True)
+def controls_intro(mo):
+    mo.md("""
+    ## Controls
+
+    Each control below is a widget whose state lives **in the kernel**, on the map: the
+    time histogram's brush IS the map's `DateTime` filter, the layer control IS the
+    layers' style. So a change made anywhere (here, another tab, the Studio dashboard)
+    shows everywhere, and any cell that references a control re-runs when it changes.
+    """)
     return
 
 
@@ -134,50 +156,72 @@ def time_filter(m):
 
 
 @app.cell
-def selection_mode(synced_select):
-    # a synced select (not mo.ui.dropdown, whose value stays in the browser that set it):
-    # the chosen mode lives in the kernel and shows the same in every view
-    mode = synced_select(
-        {
-            "Viewport": "viewport",
-            "Drawn polygons": "polygons",
-            "Clicked point": "click",
-            "Auto (polygons › click › viewport)": "auto",
-        },
-        value="viewport",
-        label="Selection",
-    )
+def layer_style(m):
+    # the layer's style as a synced control: its type (circles, heatmap, labels -
+    # m.set_layer_type, swapped in place without rebuilding the map), colour (a column +
+    # palette, or one colour), size, opacity and visibility. Like the filters, its state
+    # lives in the kernel, so a change in any view restyles the map - and moves the
+    # control - in every view.
+    layer_editor = m.layer_control()
+    layer_editor
+    return
+
+
+@app.cell
+def selection_mode(m):
+    # how the reader picks quakes: the modes the source's selected_by allows, plus "auto"
+    # (a drawn polygon, else a click, else the viewport). A synced control, so the chosen
+    # mode lives in the kernel and shows the same in every view.
+    mode = m.selection_mode_control("quakes", value="viewport")
     mode
     return (mode,)
 
 
+@app.cell(hide_code=True)
+def selection_intro(mo):
+    mo.md("""
+    ## From the map to a dataframe
+
+    This is where the interactivity is scripted. The `selection` cell asks the map for
+    the quakes the reader picked out - in view, inside drawn polygons, or at the last
+    click - as a polars dataframe. marimo re-runs it whenever anything it references
+    changes:
+
+    | the reader...                         | re-runs `selection` because it references |
+    | ------------------------------------- | ----------------------------------------- |
+    | pans, zooms, draws, clicks the map    | `m` (the map is a reactive marimo element) |
+    | brushes the time histogram            | `time_filter_chart`                        |
+    | picks another selection mode          | `mode`                                     |
+
+    Every cell after it uses `selected_quakes`, so the summary and the chart inputs
+    follow along. They are plain Python: nothing in them knows about the map.
+    """)
+    return
+
+
 @app.cell
 def selection(m, mode, time_filter_chart):
-    # re-runs on pan/zoom/draw/click (references m), on the time brush (references the
-    # control) and on the mode control. Every getter honours the active time filter.
-    time_filtered = time_filter_chart.value is not None  # a brush is applied
-    has_polygons = len(m.drawn_polygons) > 0
-    has_click = m.new_click is not None
-    selection_scope = mode.value
-    if selection_scope == "auto":
-        selection_scope = "polygons" if has_polygons else ("click" if has_click else "viewport")
+    # The mode to use now: the control's value, with "auto" resolved to the most specific
+    # thing the reader has done (a drawn polygon, else a click, else the viewport).
+    selection_scope = m.selection_scope("quakes", mode.value)
 
-    if selection_scope == "polygons":
-        rel = m.get_data_in_polygons("quakes")  # exact quakes inside the drawn polygon(s)
-    elif selection_scope == "click":
-        rel = m.get_clicked_data("quakes")  # quakes within the pick radius of the last click
-    else:
-        rel = m.get_data_in_bounds("quakes", full_resolution=True)  # exact quakes in view
+    # The quakes in that selection, as a LAZY DuckDB relation: nothing is read until
+    # .pl() below. Every raw quake, not the map's aggregated bins (right for drawing,
+    # wrong for a per-magnitude breakdown), with the map's filters applied - so the time
+    # brush narrows every selection.
+    rel = m.get_selection("quakes", selection_scope)
 
     selected_quakes = rel.project(
         "DateTime, Latitude, Longitude, Depth, Magnitude, MagType, NbStations, EventID"
     ).pl()
+    time_filtered = time_filter_chart.value is not None  # is a time brush applied?
     return selected_quakes, selection_scope, time_filtered
 
 
 @app.cell
 def summary(m, mo, quakes, selected_quakes, selection_scope, time_filtered):
-    # JSON-friendly headline numbers for the selection (projected into the Studio view)
+    # The headline numbers for the selection. `selection_summary` is a plain dict, so the
+    # Studio view can read it as JSON (its KPI cards); here it shows as one line.
     time_filter_range = next(iter(m.filters["quakes"].values()))
     n = len(selected_quakes)
     strongest = (
@@ -215,54 +259,76 @@ def summary(m, mo, quakes, selected_quakes, selection_scope, time_filtered):
     return
 
 
-@app.cell
-def distributions(pl, quakes, selected_quakes):
-    # chart inputs: binned counts for the selection next to the whole dataset, so the
-    # view can draw "selected vs all" distributions without touching raw rows.
-    def _binned(df: pl.DataFrame, col: str, width: float, name: str) -> pl.DataFrame:
-        return (
-            df.select(((pl.col(col) / width).floor() * width).round(3).alias(name))
-            .group_by(name)
-            .len(name="count")
-        )
+@app.cell(hide_code=True)
+def charts_intro(mo):
+    mo.md("""
+    ## Inputs for the dashboard's charts
 
-    def _selected_vs_all(col: str, width: float, name: str) -> pl.DataFrame:
-        every = _binned(quakes, col, width, name).rename({"count": "all"})
-        sel = _binned(selected_quakes, col, width, name).rename({"count": "selected"})
+    The Studio dashboard draws three "selected vs all" bar charts. The notebook does all
+    the data work: each cell below produces the exact table one chart draws, one row per
+    bar, with an `all` count (the whole catalogue, the grey bar) and a `selected` count
+    (the current selection, the coloured bar). The dashboard only draws the bars
+    (`examples/studio/08_earthquakes/dashboard/src/components/Charts.tsx`) - so to change
+    what a chart shows (a bin width, another column), change it here.
+    """)
+    return
+
+
+@app.cell
+def selected_vs_all(pl):
+    def selected_vs_all(
+        every: pl.DataFrame, selected: pl.DataFrame, key: pl.Expr, name: str
+    ) -> pl.DataFrame:
+        """One row per value of `key` (a bin): how many quakes of the whole catalogue
+        (`all`) and of the selection (`selected`) fall in it. Bins the selection does not
+        reach keep a 0, so every chart has the same bars whatever is selected."""
+
+        def _count(df: pl.DataFrame, column: str) -> pl.DataFrame:
+            return df.group_by(key.alias(name)).len(name=column)
+
         return (
-            every.join(sel, on=name, how="left")
+            _count(every, "all")
+            .join(_count(selected, "selected"), on=name, how="left")
             .with_columns(pl.col("selected").fill_null(0))
             .sort(name)
         )
 
-    magnitude_histogram = _selected_vs_all("Magnitude", 0.2, "magnitude")
-    depth_histogram = _selected_vs_all("Depth", 5.0, "depth_km")
+    return (selected_vs_all,)
 
-    _years_all = quakes.group_by(pl.col("DateTime").dt.year().alias("year")).len(name="all")
-    _years_sel = selected_quakes.group_by(pl.col("DateTime").dt.year().alias("year")).len(
-        name="selected"
-    )
-    quakes_per_year = (
-        _years_all.join(_years_sel, on="year", how="left")
-        .with_columns(pl.col("selected").fill_null(0))
-        .sort("year")
+
+@app.cell
+def magnitude_chart(pl, quakes, selected_quakes, selected_vs_all):
+    # "Magnitude" chart: bins 0.2 wide (2.4, 2.6, ...)
+    magnitude_histogram = selected_vs_all(
+        quakes, selected_quakes,
+        key=((pl.col("Magnitude") / 0.2).floor() * 0.2).round(1),
+        name="magnitude",
     )
     magnitude_histogram
     return
 
 
 @app.cell
-def selected_rows(selected_quakes):
-    # the strongest quakes in the selection (a table for the view) and a bounded sample of
-    # the selected rows for scatter plots - a polygon or click selection is usually small
-    # enough to be shown whole, a viewport selection is capped.
-    top_quakes = selected_quakes.sort("Magnitude", descending=True).head(12)
-    selected_sample = (
-        selected_quakes
-        if len(selected_quakes) <= 4000
-        else selected_quakes.sample(n=4000, seed=0)
-    ).sort("DateTime")
-    top_quakes
+def depth_chart(pl, quakes, selected_quakes, selected_vs_all):
+    # "Depth (km)" chart: bins 5 km deep
+    depth_histogram = selected_vs_all(
+        quakes, selected_quakes,
+        key=(pl.col("Depth") / 5).floor() * 5,
+        name="depth_km",
+    )
+    depth_histogram
+    return
+
+
+@app.cell
+def year_chart(pl, quakes, selected_quakes, selected_vs_all):
+    # "Per year" chart: one bar per calendar year
+    quakes_per_year = selected_vs_all(
+        quakes, selected_quakes,
+        key=pl.col("DateTime").dt.year(),
+        name="year",
+    )
+    quakes_per_year
     return
 
 

@@ -47,25 +47,25 @@ class MarimoMap(Map, mo.ui.anywidget):
                      "positron", "positron-nolabels",
                      "voyager", "voyager-nolabels",
                      "liberty", "bright",
-                 ] | None = None,
+                     "auto",
+                 ] | tuple[str, str] | None = "auto",
                  height: int = 500, render_buffer_fraction: float = 0.2,
                  zoom_hysteresis: float = 1.0,
                  bounds: tuple[float, float, float, float] | None = None,
                  memory_limit: str | float | None = None,
                  render: Literal["geojson", "mvt"] | None = None,
-                 map_options: dict | None = None):
+                 map_options: dict | None = None,
+                 tooltip_style: dict | str | None = None):
         if theme is None:
-            # follow the notebook theme; app_meta() can be absent outside a running
-            # marimo app, so fall back to dark rather than failing.
-            try:
-                theme = mo.app_meta().theme or "dark"
-            except Exception:
-                theme = "dark"
+            # "auto" follows the page's scheme LIVE in every view (the notebook's theme, a
+            # Studio view's toggle); this was app_meta().theme, fixed when the map was made
+            theme = "auto"
 
         Map.__init__(self, globe=globe, theme=theme, height=height,
                      render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis, bounds=bounds,
-                     memory_limit=memory_limit, render=render, map_options=map_options)
+                     memory_limit=memory_limit, render=render, map_options=map_options,
+                     tooltip_style=tooltip_style)
         # the cell this map is built in: its synced controls' comms are bound to it (they
         # are created later, from whichever cell first asks for them - see
         # filter_options.bind_widget_to_cell)
@@ -101,6 +101,20 @@ class MarimoMap(Map, mo.ui.anywidget):
         """
         return {key: synced_element(self, key, widget)
                 for key, widget in Map.controls(self, source_name).items()}
+
+    def layer_control(self) -> SyncedElement:
+        """The map's layer control (``Map.layer_control``) as a reactive marimo element:
+        restyle the layers from any view, and every view of the map and of the control
+        follows. ``.value`` is the layers' current style."""
+        return synced_element(self, "__layers__", Map.layer_control(self))
+
+    def selection_mode_control(self, source_name: str, value: str = "auto",
+                               label: str = "Selection") -> SyncedElement:
+        """``Map.selection_mode_control`` as a reactive marimo element: a cell that
+        references it re-runs when the mode changes in any view, and its ``.value`` goes
+        straight to ``m.get_selection(source_name, mode.value)``."""
+        return synced_element(self, ("__selection_mode__", source_name),
+                              Map.selection_mode_control(self, source_name, value, label))
 
     @property
     def filters_changed(self):

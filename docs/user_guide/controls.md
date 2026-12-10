@@ -7,7 +7,7 @@ every view of it: the notebook, a second browser tab, a marimo-studio view.
 ## The recipe
 
 ```python
-from mapso.ui.marimo import MarimoMap, synced_select
+from mapso.ui.marimo import MarimoMap
 
 m = MarimoMap()
 m.add_data("quakes", "quakes.csv", selected_by=["bounds", "polygon", "click"])
@@ -17,14 +17,21 @@ m.add_filter("quakes", "MagType")                  # a multi-select on a categor
 
 controls = m.controls()                            # one synced widget per filter
 time_control = controls[("quakes", "DateTime")]    # display it anywhere
+mode = m.selection_mode_control("quakes")          # viewport / polygons / click / auto
 ```
 
 Then, in any other cell, plain Python or SQL over the map:
 
 ```python
 time_control                                       # reference it: re-run on every brush
-m.get_data_in_bounds("quakes").pl()                # -> any chart or KPI
+m.get_selection("quakes", mode.value).pl()         # -> any chart or KPI
 ```
+
+`get_selection` returns the raw features in the chosen selection, with the map's
+filters applied: the ones in view, inside the drawn polygons, or at the last click.
+`"auto"` picks the most specific thing the reader has done (a polygon, else a click,
+else the viewport), and `m.selection_scope("quakes", mode.value)` says which one that
+was. The mode control offers only the modes the source's `selected_by` allows.
 
 There is no linking code to write: a brush filters the map, the map's selection getters
 honour the filter, and the cell re-runs because it references the control.
@@ -36,8 +43,10 @@ honour the filter, and the cell re-runs because it references the control.
   *clear* to remove. The range shows above the chart.
 - **A category list** for every multi-select filter: click a value to toggle it, *all* /
   *none*, alt-click to keep only that value.
-- `synced_select(options, value, label)` for a one-of-many choice that is not a map
-  filter (a selection mode, a metric) but must still look the same in every view.
+- **A selection-mode select** (`m.selection_mode_control(source)`), whose value goes
+  straight to `m.get_selection(source, mode)`.
+- `synced_select(options, value, label)` (from `mapso.ui.marimo`) for any other
+  one-of-many choice (a metric, a grouping) that must look the same in every view.
 
 The controls are plain anywidgets (`mapso.widget.controls`), so `Map.controls()` works in
 Jupyter too. `MarimoMap.controls()` wraps them as reactive marimo elements.
@@ -88,3 +97,102 @@ filters_changed = m.filters_changed
 filters_changed()
 m.get_data_in_polygons("quakes").pl()
 ```
+
+## Restyling layers
+
+`m.layer_control()` is a synced control for the map's layers. For each layer it shows
+visibility, colour (a column plus a palette, or a single colour), opacity and the sizes
+that layer type has: circle size, line width, text size, extrusion height, and heatmap
+radius and weight. Each size can be scaled by a column. Sliders restyle the map while you
+drag. As with the filters, the state is the kernel's: a change in any view shows in every
+view of the map and of the control.
+
+```python
+m.layer_control()                                  # display it anywhere
+```
+
+The same change from code, which also moves the control:
+
+```python
+m.update_layer("quakes_circle_layer", color_by="MagType", colormap="Bold", size=5)
+m.update_layer("quakes_circle_layer", color="#d81b60")      # one colour
+m.update_layer("quakes_circle_layer", size_by=None)         # fixed size again
+m.update_layer("quakes_heatmap_layer", visible=False)
+```
+
+`update_layer` takes the arguments of the `add_*_layer` call that made the layer, plus
+`visible`. An argument that layer type does not have raises an error (a line has `width`,
+not `size`).
+
+Each layer card also has a type picker. It offers the types that suit the source's
+geometry: points can be circles, a heatmap or labels; polygons can also be a fill, 3D
+extrusions or outlines. Switching swaps the layer on the map in place, with no reload.
+The map keeps one layer object per type under the layer's name, so switching back to a
+type restores the style it had. From code:
+
+```python
+m.set_layer_type("quakes_circle_layer", "heatmap")   # same name, now drawn as a heatmap
+```
+
+## Light and dark basemaps
+
+`MarimoMap()` defaults to `theme="auto"`, and so does `Map(theme="auto")`: every view
+shows a light basemap (voyager) or a dark one (dark-matter) to match its page, and swaps
+it when the page's scheme changes. The page is a marimo notebook's theme, or a docs
+site's toggle. Pass a `(light, dark)` pair of style names to choose the two, or one style
+name for a fixed basemap.
+
+## Tooltip style
+
+Hover tooltips are themed with CSS variables. With none set they follow the host's
+theme: a marimo notebook's colours and font, JupyterLab's, or a Studio view's (see
+[In a marimo-studio view](#in-a-marimo-studio-view)). To set them from Python:
+
+```python
+m = MarimoMap(tooltip_style={
+    "background": "var(--brand-bg, #fff)",        # any CSS value; var() follows the page
+    "color": "var(--brand-fg, #222)",
+    "muted": "var(--brand-fg-muted, #666)",        # the column names
+    "accent": "var(--brand-accent, #00796b)",      # a stripe along the top
+    "font_family": "Inter, sans-serif",
+})
+m.set_tooltip_style({...})                         # change it later, in every view
+```
+
+The other keys are `border`, `radius`, `shadow`, `padding`, `font_size` and
+`max_width`, plus any `--custom-property`. A string instead of a dict is raw CSS for the
+`.mapso-tooltip` popup, for example `".mapso-tooltip th { text-transform: uppercase }"`.
+The default template is a `table.mapso-tt` of column/value rows. The CSS is scoped to its
+own map. A host page can also set the `--mapso-tooltip-*` variables itself (and
+`--mapso-control-accent` / `--mapso-control-font` for the controls).
+
+## In a marimo-studio view
+
+A view places the map and the controls with `<marimo-cell name="..." />`. Everything
+else - state in every view, the brush, the layer control, light/dark - is mapso's.
+What the view decides, it decides in its own CSS:
+
+```css
+/* the map's height, for this layout (overrides the notebook's Map(height=...)), and the
+   same value reserves the space while Python loads */
+.map-host {
+  --mapso-map-height: 560px;
+  display: block;
+  min-height: var(--mapso-map-height);
+}
+
+/* the view's palette for every cell: marimo's own output, mapso's controls and tooltips */
+:root {
+  --marimo-cell-font: "Inter", sans-serif;
+  --marimo-cell-foreground: #1f2328;
+  --marimo-cell-surface: #ffffff;          /* tooltips and other floating surfaces */
+  --marimo-cell-muted-foreground: #59636e;
+  --marimo-cell-border-color: #0000001a;
+  --marimo-cell-accent: #00796b;           /* the controls' accent, the tooltip's stripe */
+  --marimo-cell-radius: 8px;
+}
+```
+
+Set marimo-studio's `--marimo-cell-*` variables, not marimo's own (`--background`,
+`--primary`, ...): Studio re-declares those on every cell, so values set on the page
+never reach one. With nothing set, a view gets the browser's light or dark defaults.

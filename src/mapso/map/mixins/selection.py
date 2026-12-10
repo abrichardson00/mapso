@@ -15,7 +15,94 @@ from mapso.map.sources import ParquetSource
 _METRES_PER_DEGREE = 111_320.0
 
 
+# selection modes as a reader picks them -> the add_data(selected_by=...) mode they need
+SELECTION_MODES = {"viewport": "bounds", "polygons": "polygon", "click": "click"}
+SELECTION_MODE_LABELS = {
+    "viewport": "Viewport",
+    "polygons": "Drawn polygons",
+    "click": "Clicked point",
+    "auto": "Auto (polygons › click › viewport)",
+}
+
+
 class SelectionMixin:
+
+    def selection_modes(self, source_name: str) -> list[str]:
+        """The selection modes a source supports ('viewport', 'polygons', 'click'), from
+        its add_data(selected_by=...)."""
+        if source_name not in self.sources:
+            raise KeyError(f"no source named {source_name!r}")
+        enabled = {"bounds": self.bound_selectable_sources,
+                   "polygon": self.polygon_selectable_sources,
+                   "click": self.click_selectable_sources}
+        return [mode for mode, need in SELECTION_MODES.items() if source_name in enabled[need]]
+
+    def selection_scope(self, source_name: str, mode: str = "auto") -> str:
+        """
+        Resolve a selection mode to the one to use now: 'viewport', 'polygons' or
+        'click'. A concrete mode is checked against the source's selected_by and returned;
+        'auto' picks the most specific thing the reader has done - a drawn polygon, else
+        a click, else the viewport - among the modes the source supports.
+        """
+        allowed = self.selection_modes(source_name)
+        if not allowed:
+            raise ValueError(f"{source_name!r} is not selectable: add it with "
+                             "add_data(..., selected_by=['bounds', 'polygon', 'click'])")
+        if mode != "auto":
+            if mode not in SELECTION_MODES:
+                raise ValueError(f"unknown selection mode {mode!r}; expected 'auto' or one of "
+                                 f"{list(SELECTION_MODES)}")
+            if mode not in allowed:
+                raise ValueError(f"{source_name!r} can't be selected by {mode!r}: add "
+                                 f"{SELECTION_MODES[mode]!r} to its add_data(selected_by=...)")
+            return mode
+        if "polygons" in allowed and self.drawn_polygons:
+            return "polygons"
+        if "click" in allowed and self.new_click is not None:
+            return "click"
+        return "viewport" if "viewport" in allowed else allowed[0]
+
+    def get_selection(self, source_name: str, mode: str = "auto",
+                      full_resolution: bool = True) -> DuckDBPyRelation:
+        """
+        The features the reader has selected, as a lazy DuckDBPyRelation (materialize with
+        .pl()/.df()): in view, inside the drawn polygons, or at the last click, with every
+        filter of the map applied. ``mode`` is 'viewport', 'polygons', 'click' or 'auto'
+        (see selection_scope) - e.g. the value of selection_mode_control().
+
+        ``full_resolution`` (default True) returns the source's raw features in every
+        mode - right for any count or per-category breakdown. False returns the
+        current-zoom aggregation (one row per drawn bin) instead.
+        """
+        scope = self.selection_scope(source_name, mode)
+        if scope == "polygons":
+            return self.get_data_in_polygons(source_name, full_resolution=full_resolution)
+        if scope == "click":
+            return self.get_clicked_data(source_name, full_resolution=full_resolution)
+        return self.get_data_in_bounds(source_name, full_resolution=full_resolution)
+
+    def selection_mode_control(self, source_name: str, value: str = "auto", label: str = "Selection"):
+        """
+        A synced select of the selection modes ``source_name`` supports (plus 'auto' when
+        there is more than one) - its ``.value`` is a mode for get_selection. Like the
+        other controls its value lives in the kernel and shows the same in every view.
+        Created once per source: calling it again returns the same control.
+        """
+        from mapso.widget.controls import SelectControl
+
+        controls = self.__dict__.setdefault("_selection_mode_controls", {})
+        control = controls.get(source_name)
+        if control is None:
+            modes = self.selection_modes(source_name)
+            if not modes:
+                self.selection_scope(source_name)  # raises the "not selectable" error
+            if len(modes) > 1:
+                modes = [*modes, "auto"]
+            if value not in modes:
+                value = modes[0]
+            control = controls[source_name] = SelectControl(
+                {SELECTION_MODE_LABELS[m]: m for m in modes}, value=value, label=label)
+        return control
 
     def _selection_query(self, source_name: str, shape_wkt: str, full_resolution: bool) -> DuckDBPyRelation:
         """

@@ -216,11 +216,12 @@ class TileSetSource(ParquetSource):
         return (f"* EXCLUDE (geom, xmin, xmax, ymin, ymax), "
                 f"{WKB_TO_GEOJSON}(ST_AsWKB(geom)) AS geometry")
 
-    def build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
-                       weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
-                       geometry: str = "geojson") -> DuckDBPyRelation:
+    def _build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
+                        weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
+                        geometry: str = "geojson") -> DuckDBPyRelation:
         """The stored rows of the chosen file in the viewport, filtered - no render-time
-        re-aggregation (that is ST_Union_Agg / ST_Collect; see the module docstring)."""
+        re-aggregation (that is ST_Union_Agg / ST_Collect; see the module docstring).
+        ParquetSource.build_relation wraps it (the display labels)."""
         if geometry not in ("geojson", "geom"):
             raise ValueError(f"geometry must be 'geojson' or 'geom', not {geometry!r}")
         if full_res_filter_sql is None:

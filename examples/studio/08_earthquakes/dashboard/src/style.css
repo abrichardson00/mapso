@@ -3,20 +3,21 @@
    docs site look like one site. Light/dark follows the docs: see lib/theme.ts. */
 @import "./tokens.css";
 
-/* marimo's own tokens, so native cell output (markdown, tables, the select) follows the
-   site too. html:root outranks the `.marimo, :root` rule marimo's runtime CSS sets them in. */
-html:root {
-  --background: var(--brand-bg);
-  --foreground: var(--brand-fg);
-  --card: var(--brand-bg);
-  --card-foreground: var(--brand-fg);
-  --muted: var(--brand-bg-subtle);
-  --muted-foreground: var(--brand-fg-muted);
-  --border: var(--brand-border);
-  --primary: var(--brand-accent);
-  --text-font: var(--brand-font-text);
-  --heading-font: var(--brand-font-text);
-  --monospace-font: var(--brand-font-code);
+/* marimo-studio's cell theme: inside every <marimo-cell> marimo's own tokens are set
+   from these, so native output (markdown, the select) AND mapso's widgets - controls,
+   hover tooltips, which read marimo's tokens - follow the site. (marimo's tokens set
+   here directly would not reach a cell: Studio re-declares them on each cell's root.) */
+:root {
+  --marimo-cell-font: var(--brand-font-text);
+  --marimo-cell-heading-font: var(--brand-font-text);
+  --marimo-cell-monospace-font: var(--brand-font-code);
+  --marimo-cell-foreground: var(--brand-fg);
+  --marimo-cell-surface: var(--brand-bg);
+  --marimo-cell-muted: var(--brand-bg-subtle);
+  --marimo-cell-muted-foreground: var(--brand-fg-muted);
+  --marimo-cell-border-color: var(--brand-border);
+  --marimo-cell-accent: var(--brand-accent);
+  --marimo-cell-radius: var(--brand-radius);
 }
 
 /* the scrollbar's space is always reserved, so a page that grows past the window (or
@@ -188,9 +189,12 @@ body {
   overflow: hidden;
 }
 
+/* the map's height is set HERE, for this layout: --mapso-map-height overrides the
+   notebook's Map(height=...). The same value reserves the space while Python loads. */
 .map-host {
+  --mapso-map-height: 560px;
   display: block;
-  min-height: 560px;
+  min-height: var(--mapso-map-height);
 }
 
 .side {
@@ -286,69 +290,6 @@ body {
 .bars figcaption span {
   position: absolute;
   white-space: nowrap;
-}
-
-/* ---- table ----------------------------------------------------------------------------- */
-
-/* room for the full 12 rows whatever the selection holds, so the page keeps its
-   height (a page that shrinks under the reader cuts a scroll short) */
-.top-quakes {
-  min-height: 34rem;
-  box-sizing: border-box;
-}
-
-.top-quakes .empty {
-  margin-top: 1rem;
-}
-
-.table-scroll {
-  overflow-x: auto;
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-}
-
-th {
-  padding: 0.45rem 0.6rem;
-  border-bottom: 1px solid var(--brand-border);
-  color: var(--brand-fg-muted);
-  font-weight: 600;
-  text-align: left;
-}
-
-td {
-  padding: 0.45rem 0.6rem;
-  border-bottom: 1px solid var(--brand-border);
-}
-
-tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-tbody tr:hover {
-  background: var(--brand-bg-subtle);
-}
-
-.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.strong {
-  font-weight: 600;
-}
-
-td small {
-  color: var(--brand-fg-faint);
-}
-
-.mono {
-  font-family: var(--brand-font-code);
-  font-size: 0.8rem;
-  color: var(--brand-fg-muted);
 }
 
 /* ---- narrow screens -------------------------------------------------------------------- */

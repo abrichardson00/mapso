@@ -5,6 +5,7 @@ import time
 
 from mapso.logs import LOGGER
 from mapso.map.helpers import basemap_style_url
+from mapso.map.layers.layer import KEEP
 from mapso.widget import MapWidget
 
 
@@ -31,7 +32,13 @@ class WidgetMixin:
         # the widget keeps the map's state on the Python side and every view asks for it
         # once mounted (mapso/widget), so sources/layers can be added at any time - before
         # or after the map is displayed, and however many times it is displayed.
-        self.m: MapWidget = MapWidget(options, height=self.height)
+        # theme="auto" / (light, dark): every view picks the basemap for its page's scheme
+        # and swaps it when the scheme changes (js/src/index.js)
+        pair = getattr(self, "theme_pair", None)
+        basemaps = ({"light": basemap_style_url(pair[0]), "dark": basemap_style_url(pair[1])}
+                    if pair else {})
+        self.m: MapWidget = MapWidget(options, height=self.height, basemaps=basemaps,
+                                      tooltip_style=getattr(self, "tooltip_style", None))
         self.m.tile_handler = self._serve_tile  # vector tiles (render="mvt"), see TilesMixin
 
         # "globe" is MapLibre's preset: the sphere ("vertical-perspective") zoomed out,
@@ -57,27 +64,37 @@ class WidgetMixin:
                 self._apply_layer_tooltip(layer)
                 LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
 
-    def _update_layer_property(self, source_name, layer_name, property, value=None, by=None):
-        """
-        Update the properties of a layer, also updating the maplibre map itself
-        via 'set_paint_property' or 'set_layout_property' to actually change colors etc
+    def set_tooltip_style(self, style: dict | str | None) -> None:
+        """Restyle the hover tooltips, in every view (see ``Map(tooltip_style=...)``)."""
+        from mapso.widget.widget import tooltip_css
 
-        :param self: Description
-        :param source_name: Description
-        :param layer_name: Description
-        :param property: Description
-        :param value: Description
-        :param by: Description
+        tooltip_css(style)  # validate
+        self.tooltip_style = style
+        if getattr(self, "m", None) is not None:
+            self.m.set_tooltip_style(style)
+
+    def _update_layer_property(self, source_name, layer_name, property, value=KEEP, by=KEEP):
+        """
+        Set one property of a layer and push the resulting paint/layout value to the map
+        widget (set_paint_property / set_layout_property), so every view restyles.
+
+        :param property: the layer property ('color', 'opacity', 'radius', 'width', ...)
+        :param value: its new value; omitted (KEEP) keeps the current one. None also
+            keeps it, as it always has (a None value is never valid).
+        :param by: the column the property is graded by; omitted (KEEP) keeps the current
+            one, None CLEARS it (a fixed value).
         """
 
         layer = self.layers[source_name][layer_name]
 
-        if value is None:
+        if value is KEEP or value is None:
             value = layer.properties[property]["value"]
-        if by is None:
+        if by is KEEP:
             by = layer.properties[property]["by"]
 
         layer.update_property(property, value, by)
+        if getattr(self, "m", None) is None:  # no widget yet: show() renders the new state
+            return
 
         if "is_layout_property" in layer.properties[property] and layer.properties[property]["is_layout_property"]:
             self.m.set_layout_property(

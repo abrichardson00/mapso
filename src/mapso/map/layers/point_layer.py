@@ -46,11 +46,13 @@ class PointLayer(Layer, ABC):
         elif max_value - min_value < 0.00000001:
             return self._add_zoom_scaling_to_radius_property(radius)
 
-        # radius grows with the aggregated count, but never below the base radius, so
-        # single (count=1) features at full resolution stay visible instead of vanishing
+        # radius grows with the column (x1 at its min, x3 at its max), but never below the
+        # base radius, so single (count=1) features at full resolution stay visible. Ten
+        # stops whatever the column's values: a stop count taken from the max (as this
+        # once did) left a column whose max is below 1 with none - an invalid expression.
         paired_list = [
             [float(val), float(radius * (1.0 + 2.0 * (val - min_value) / (max_value - min_value)))]
-            for val in np.linspace(min_value, max_value, int(min(max_value, 10)), endpoint=False)
+            for val in np.linspace(min_value, max_value, 10)
         ]
 
         data_driven_radius = ["interpolate", ["linear"], ["get", radius_by_col]] + [

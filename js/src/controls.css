@@ -1,6 +1,9 @@
 /* mapso control widgets (range histogram, category list, select) */
 .mapso-control {
-  --mapso-accent: var(--mapso-control-accent, #2f7ed8);
+  /* unset, the accent and font follow the host's theme: marimo's tokens (in a
+     marimo-studio view, its --marimo-cell-accent / --marimo-cell-font), then
+     JupyterLab's, then a default */
+  --mapso-accent: var(--mapso-control-accent, var(--primary, var(--jp-brand-color1, #2f7ed8)));
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -8,7 +11,8 @@
      (mo.hstack) sizes a column from its content's natural width, so the brush's value
      text, longer while dragging, widened the column and shifted the map beside it */
   contain: inline-size;
-  font: 12px/1.4 system-ui, sans-serif;
+  font: 12px/1.4 var(--mapso-control-font,
+    var(--text-font, var(--jp-ui-font-family, system-ui, sans-serif)));
   color: inherit;
   user-select: none;
   -webkit-user-select: none;
@@ -186,4 +190,163 @@
 }
 .mapso-select select option {
   color: initial;
+}
+
+/* layers */
+.mapso-layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mapso-layers-empty {
+  margin: 0;
+  opacity: 0.6;
+}
+.mapso-layer {
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 6px;
+  padding: 6px 8px 8px;
+}
+.mapso-layer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mapso-layer-title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.mapso-layer-head .mapso-layer-type {
+  flex: 0 0 auto;
+  width: auto;
+}
+.mapso-layer-head input {
+  margin: 0;
+  accent-color: var(--mapso-accent);
+}
+.mapso-layer-swatch {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 10px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.mapso-layer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mapso-layer-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mapso-layer.off .mapso-layer-body {
+  opacity: 0.45;
+}
+.mapso-layer-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.mapso-layer-row-label {
+  opacity: 0.7;
+  line-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mapso-layer-row-body {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.mapso-layer-select {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 4px;
+  padding: 2px 4px;
+  min-width: 0;
+  width: 100%;
+}
+.mapso-layer-select option {
+  color: initial;
+}
+.mapso-ramps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.mapso-ramps[hidden],
+.mapso-solid[hidden],
+.mapso-control-head[hidden] {
+  display: none;
+}
+.mapso-ramp {
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  outline: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  outline-offset: 0;
+}
+.mapso-ramp:hover {
+  outline-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+.mapso-ramp.on {
+  outline: 2px solid var(--mapso-accent);
+  outline-offset: 1px;
+}
+.mapso-solid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.mapso-solid input {
+  width: 32px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.mapso-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.5ch;
+  align-items: center;
+  gap: 6px;
+}
+.mapso-slider input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--mapso-accent);
+}
+.mapso-slider output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.mapso-layer-by {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.mapso-layer-by > span {
+  opacity: 0.6;
+  white-space: nowrap;
 }

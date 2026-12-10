@@ -46,9 +46,67 @@ const escapeHtml = (value) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
+/** A tooltip value: a fractional number (a per-bin mean, a float column) is trimmed to 6
+ * significant digits rather than shown as 2.7333333333333334; anything else as it is. */
+const formatValue = (value) =>
+  typeof value === "number" && Number.isFinite(value) && !Number.isInteger(value)
+    ? String(Number(value.toPrecision(6)))
+    : value;
+
 /** Render a `{{ column }}` template against a feature's properties (values escaped). */
 const renderTemplate = (template, properties) =>
-  template.replace(/{{\s*([^{}]+?)\s*}}/g, (_, key) => escapeHtml(properties?.[key]));
+  template.replace(/{{\s*([^{}]+?)\s*}}/g, (_, key) => escapeHtml(formatValue(properties?.[key])));
+
+// ---- light / dark ----------------------------------------------------------------
+//
+// Map(theme="auto") gives the widget a {"light", "dark"} pair of basemaps: each view shows
+// the one for ITS page's scheme and swaps it when the page's scheme changes (a marimo
+// notebook's theme, a docs site's toggle). The scheme is read from what hosts set: a
+// `dark`/`light` class (marimo, a Studio view), Zensical's data-md-color-scheme,
+// JupyterLab's data-jp-theme-light, a data-theme attribute, then the root's color-scheme,
+// then the OS preference.
+
+const schemeOf = (node) => {
+  if (!node) return null;
+  const cls = node.classList;
+  if (cls.contains("dark") || cls.contains("dark-theme")) return "dark";
+  if (cls.contains("light") || cls.contains("light-theme")) return "light";
+  const md = node.getAttribute("data-md-color-scheme");
+  if (md) return md === "slate" ? "dark" : "light";
+  const jp = node.getAttribute("data-jp-theme-light");
+  if (jp) return jp === "false" ? "dark" : "light";
+  const theme = node.getAttribute("data-theme");
+  if (theme === "dark" || theme === "light") return theme;
+  return null;
+};
+
+const pageScheme = () => {
+  // the ROOT decides: its class/attributes, then its color-scheme. Only then the body -
+  // marimo leaves a `dark` class on <body> from load (the OS scheme) while a Studio view
+  // toggles <html>, so reading the body first pinned a dark page start to dark.
+  const html = document.documentElement;
+  const marked = schemeOf(html);
+  if (marked) return marked;
+  const declared = getComputedStyle(html).colorScheme;
+  if (declared === "dark" || declared === "light") return declared;
+  const body = schemeOf(document.body);
+  if (body) return body;
+  return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+};
+
+/** Call `onChange` whenever the page's scheme may have changed; returns a stop function. */
+const watchScheme = (onChange) => {
+  const observer = new MutationObserver(onChange);
+  const attributeFilter = ["class", "style", "data-md-color-scheme", "data-jp-theme-light", "data-theme"];
+  observer.observe(document.documentElement, { attributes: true, attributeFilter });
+  if (document.body) observer.observe(document.body, { attributes: true, attributeFilter });
+  const media = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+  media?.addEventListener("change", onChange);
+  return () => {
+    observer.disconnect();
+    media?.removeEventListener("change", onChange);
+  };
+};
 
 const newViewId = () =>
   globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
@@ -98,16 +156,39 @@ function render({ model, el }) {
   const container = document.createElement("div");
   container.className = "mapso-map";
   container.style.width = "100%";
-  container.style.height = model.get("height");
+  // the map's height is Python's (Map(height=...)) unless the HOST page sets
+  // --mapso-map-height: a Studio view sizes its map in its own CSS, where the layout is
+  // (custom properties inherit into the widget's shadow root)
+  const mapHeight = () => `var(--mapso-map-height, ${model.get("height")})`;
+  container.style.height = mapHeight();
+  // the hook the tooltip CSS is scoped to: Map(tooltip_style=...) restyles THIS map only
+  container.dataset.mapsoView = viewId;
   el.appendChild(container);
+  // Map(tooltip_style=...) as CSS (mapso.widget.widget.tooltip_css), nested under this
+  // view's container. A <style> next to the map: in a shadow root (marimo) it stays there.
+  const tooltipStyle = document.createElement("style");
+  el.appendChild(tooltipStyle);
+  const applyTooltipCss = () => {
+    const css = model.get("tooltip_css") ?? "";
+    tooltipStyle.textContent = css ? `.mapso-map[data-mapso-view="${viewId}"] {\n${css}\n}` : "";
+  };
+  applyTooltipCss();
+  model.on("change:tooltip_css", applyTooltipCss);
 
   let map = null;
   let draw = null;
+  let projectionType = null; // re-applied after a basemap swap
+  let basemapStyle = null; // the style URL showing, when the basemap follows the page
+  let basemapIds = null; // the current basemap's own {sources, layers}: what a swap replaces
+  let stopWatchingScheme = null;
   let synced = false;
   let readyTimer = null;
   const controlsAdded = new Set();
   const tooltips = new Map(); // layer id -> template
-  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+  // width is the stylesheet's (--mapso-tooltip-max-width), not MapLibre's inline 240px
+  const popup = new maplibregl.Popup({
+    closeButton: false, closeOnClick: false, className: "mapso-tooltip", maxWidth: "none",
+  });
 
   const log = (...args) => console.debug("[mapso]", ...args);
 
@@ -167,17 +248,21 @@ function render({ model, el }) {
     map.setFilter(layer.id, layer.filter ?? null);
   };
 
+  // handlers are bound once per layer id and read the CURRENT template, so a layer that is
+  // replaced under the same id (a type switch) or loses its tooltip needs no rebinding
+  const tooltipBound = new Set();
   const setTooltip = (layerId, template) => {
-    const known = tooltips.has(layerId);
     tooltips.set(layerId, template);
-    if (known) return; // handlers already read the current template
+    if (tooltipBound.has(layerId)) return;
+    tooltipBound.add(layerId);
     map.on("mousemove", layerId, (e) => {
       const feature = e.features?.[0];
-      if (feature === undefined) return;
+      const template = tooltips.get(layerId);
+      if (feature === undefined || template === undefined) return;
       map.getCanvas().style.cursor = "pointer";
       popup
         .setLngLat(e.lngLat)
-        .setHTML(renderTemplate(tooltips.get(layerId), feature.properties))
+        .setHTML(renderTemplate(template, feature.properties))
         .addTo(map);
     });
     map.on("mouseleave", layerId, () => {
@@ -200,7 +285,10 @@ function render({ model, el }) {
   };
 
   const OPS = {
-    setProjection: (type) => map.setProjection({ type }),
+    setProjection: (type) => {
+      projectionType = type;
+      map.setProjection({ type });
+    },
     addSource: (id, spec) => upsertSource(id, spec),
     addLayer: (layer, beforeId) => upsertLayer(layer, beforeId),
     setData: (id, data) => map.getSource(id)?.setData(data),
@@ -209,11 +297,24 @@ function render({ model, el }) {
     setLayoutProperty: (id, prop, value) => map.setLayoutProperty(id, prop, value),
     setFilter: (id, filter) => map.setFilter(id, filter ?? null),
     setTooltip: (id, template) => setTooltip(id, template),
+    removeTooltip: (id) => {
+      tooltips.delete(id);
+      popup.remove();
+    },
+    removeLayer: (id) => {
+      if (map.getLayer(id) !== undefined) map.removeLayer(id);
+    },
     addControl: (control) => addControl(control),
     addDraw: (spec) => addDraw(spec),
   };
 
+  let swapping = false; // a basemap swap is loading its style: ops wait for it
+  const heldOps = [];
   const applyOp = (op, args) => {
+    if (swapping) {
+      heldOps.push([op, args]);
+      return;
+    }
     try {
       OPS[op]?.(...args);
     } catch (err) {
@@ -348,14 +449,63 @@ function render({ model, el }) {
     else map.triggerRepaint();
   };
 
+  // ---- basemap that follows the page's scheme ----------------------------------------
+
+  const basemapFor = (scheme) => {
+    const pair = model.get("basemaps") ?? {};
+    return pair.light && pair.dark ? pair[scheme] : null;
+  };
+
+  const rememberBasemap = (style) => {
+    basemapIds = {
+      sources: new Set(Object.keys(style?.sources ?? {})),
+      layers: new Set((style?.layers ?? []).map((l) => l.id)),
+    };
+  };
+
+  // Swap the basemap in place. setStyle replaces the WHOLE style, so everything that is not
+  // the old basemap's - mapso's sources and layers (GeoJSON data and comm-served tiles
+  // included) and mapbox-gl-draw's - is carried into the new one, on top of its layers.
+  // Tooltips and draw keep working: their handlers look layers and sources up by id.
+  const swapBasemap = () => {
+    const url = basemapFor(pageScheme());
+    if (map === null || url === null || url === basemapStyle || basemapIds === null) return;
+    basemapStyle = url;
+    const old = basemapIds;
+    log("basemap ->", url);
+    map.setStyle(url, {
+      diff: false,
+      transformStyle: (previous, next) => {
+        rememberBasemap(next);
+        const sources = { ...next.sources };
+        for (const [id, spec] of Object.entries(previous?.sources ?? {})) {
+          if (!old.sources.has(id)) sources[id] = spec;
+        }
+        const ours = (previous?.layers ?? []).filter((l) => !old.layers.has(l.id));
+        return { ...next, sources, layers: [...next.layers, ...ours] };
+      },
+    });
+    // the projection belongs to the style: put ours back once the new one is in
+    swapping = true;
+    map.once("style.load", () => {
+      swapping = false;
+      if (projectionType) map.setProjection({ type: projectionType });
+      for (const [op, args] of heldOps.splice(0)) applyOp(op, args);
+    });
+  };
+
   const createMap = () => {
     const options = { ...model.get("map_options"), container };
+    basemapStyle = basemapFor(pageScheme());
+    if (basemapStyle !== null) options.style = basemapStyle;
     map = new maplibregl.Map(options);
     wireInteractions();
     map.on("error", (e) => console.error("[mapso] maplibre error", e.error?.message ?? e));
     map.on("webglcontextrestored", reloadAfterContextLoss);
     map.once("load", () => {
       log("map loaded");
+      rememberBasemap(map.getStyle()); // before anything of ours is added
+      stopWatchingScheme = watchScheme(swapBasemap);
       map.resize();
       sendViewState();
       requestSnapshot();
@@ -378,7 +528,7 @@ function render({ model, el }) {
   if (hasSize()) createMap();
 
   const onHeight = () => {
-    container.style.height = model.get("height");
+    container.style.height = mapHeight();
   };
   model.on("change:height", onHeight);
 
@@ -390,6 +540,8 @@ function render({ model, el }) {
     observer.disconnect();
     model.off("msg:custom", onMessage);
     model.off("change:height", onHeight);
+    model.off("change:tooltip_css", applyTooltipCss);
+    stopWatchingScheme?.();
     popup.remove();
     map?.remove();
     map = null;

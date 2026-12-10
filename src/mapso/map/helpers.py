@@ -327,6 +327,27 @@ def normalize_theme(theme: str) -> str:
     return theme
 
 
+# theme="auto": the basemap follows the host page's light/dark scheme, live (the widget
+# watches the page - js/src/index.js: pageScheme). (light, dark) - the legacy aliases' styles.
+AUTO_THEME = (_THEME_ALIASES["light"], _THEME_ALIASES["dark"])
+
+
+def resolve_theme(theme) -> tuple[str, tuple[str, str] | None]:
+    """(the basemap to open with, the (light, dark) pair to follow the page with or None).
+
+    ``theme`` is a basemap style (fixed), ``"auto"`` (AUTO_THEME, following the page), or
+    a ``(light, dark)`` pair of styles (following the page)."""
+    if isinstance(theme, str) and theme != "auto":
+        return normalize_theme(theme), None
+    if theme == "auto":
+        pair = AUTO_THEME
+    elif isinstance(theme, (tuple, list)) and len(theme) == 2:
+        pair = (normalize_theme(theme[0]), normalize_theme(theme[1]))
+    else:
+        raise ValueError(f"theme must be a basemap style, 'auto' or a (light, dark) pair, not {theme!r}")
+    return pair[1], pair
+
+
 def basemap_style_url(theme: str) -> str:
     """The basemap style URL for a theme string (a member of BASEMAP_STYLES)."""
     try:

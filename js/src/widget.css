@@ -4,7 +4,86 @@
   width: 100%;
   min-width: 0;
 }
-.mapso-map .maplibregl-popup-content {
-  color: #111;
-  font: 12px/1.4 system-ui, sans-serif;
+
+/* ---- hover tooltips ---------------------------------------------------------------
+   A MapLibre popup with the class `mapso-tooltip`. Everything a theme changes is a CSS
+   variable, so it can be set three ways:
+     - by the host page (custom properties inherit, also into a shadow root), like
+       --mapso-control-accent for the controls. Unset, they follow the host's own
+       theme tokens (marimo's --popover/--primary/..., which a marimo-studio view sets
+       through its --marimo-cell-* variables; JupyterLab's --jp-*), so a themed page
+       gets a themed tooltip with nothing set;
+     - from Python: Map(tooltip_style={"background": ..., ...}) sets them on the tooltip
+       (mapso.widget.widget.tooltip_css, injected by js/src/index.js, scoped to its map);
+     - Map(tooltip_style="<raw css>") for anything the variables don't cover. */
+.mapso-tooltip {
+  /* unset, each variable falls back to the HOST's theme: marimo's popover tokens (in a
+     marimo-studio view, its --marimo-cell-* variables, else the browser's Canvas /
+     CanvasText, which follow light/dark), then JupyterLab's, then a default */
+  --_bg: var(--mapso-tooltip-bg, var(--popover, var(--jp-layout-color1, #ffffff)));
+  --_fg: var(--mapso-tooltip-fg, var(--popover-foreground, var(--jp-ui-font-color1, #1f2328)));
+  z-index: 3;
+}
+.mapso-tooltip .maplibregl-popup-content {
+  box-sizing: border-box;
+  max-width: var(--mapso-tooltip-max-width, 320px);
+  padding: var(--mapso-tooltip-padding, 8px 10px);
+  background: var(--_bg);
+  color: var(--_fg);
+  border: var(--mapso-tooltip-border,
+    1px solid var(--border, var(--jp-border-color1, rgb(0 0 0 / 0.08))));
+  border-top: 2px solid var(--mapso-tooltip-accent, var(--primary, var(--jp-brand-color1, transparent)));
+  border-radius: var(--mapso-tooltip-radius, var(--radius, 6px));
+  box-shadow: var(--mapso-tooltip-shadow, 0 4px 16px rgb(0 0 0 / 0.18));
+  font-family: var(--mapso-tooltip-font-family,
+    var(--text-font, var(--jp-ui-font-family, system-ui, -apple-system, "Segoe UI", sans-serif)));
+  font-size: var(--mapso-tooltip-font-size, 12px);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* the arrow takes the tooltip's background (MapLibre draws it white) */
+.mapso-tooltip.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.mapso-tooltip.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.mapso-tooltip.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--_bg);
+}
+.mapso-tooltip.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.mapso-tooltip.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.mapso-tooltip.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--_bg);
+}
+.mapso-tooltip.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--_bg);
+}
+.mapso-tooltip.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--_bg);
+}
+/* mapso's default template: a column | value table */
+.mapso-tooltip table.mapso-tt {
+  border-collapse: collapse;
+  font: inherit;
+  color: inherit;
+}
+.mapso-tooltip table.mapso-tt tr,
+.mapso-tooltip table.mapso-tt th,
+.mapso-tooltip table.mapso-tt td {
+  /* a host page's table styles (row rules, stripes) must not reach the tooltip */
+  border: 0;
+  background: none;
+}
+.mapso-tooltip table.mapso-tt th,
+.mapso-tooltip table.mapso-tt td {
+  padding: 1px 0;
+  vertical-align: baseline;
+  text-align: left;
+}
+.mapso-tooltip table.mapso-tt th {
+  padding-right: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--mapso-tooltip-muted,
+    var(--muted-foreground, var(--jp-ui-font-color2, color-mix(in srgb, var(--_fg) 60%, transparent))));
+}
+.mapso-tooltip table.mapso-tt td {
+  font-variant-numeric: tabular-nums;
 }

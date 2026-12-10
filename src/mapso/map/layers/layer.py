@@ -11,6 +11,10 @@ from mapso.map.config import COLORMAPS, MISSING_VALUE_COLOR
 from mapso.map.helpers import colormap_is_map_safe
 from mapso.map.sources import DynamicDataFrameSource, Source
 
+# "leave this as it is": the default of the property setters, so that an explicit None can
+# mean "clear" (e.g. by=None makes a graded size a fixed one again)
+KEEP = type("Keep", (), {"__repr__": lambda self: "KEEP", "__bool__": lambda self: False})()
+
 
 class Layer(ABC):
 
@@ -38,6 +42,10 @@ class Layer(ABC):
         #   str          -> a custom mustache template ("{{ col }}")
         #   False / None -> no tooltip
         self.tooltip = True
+
+        # shown or hidden (Map.update_layer(visible=...), the layer control's checkbox);
+        # carried into to_maplibre() so a rebuilt widget keeps a hidden layer hidden
+        self.visible = True
 
         # TODO: replace with a helper function that picks default column here
         colormap = COLORMAPS[0]
@@ -77,14 +85,20 @@ class Layer(ABC):
                 for p in self.properties
                 if ("is_layout_property" not in self.properties[p]) or (not self.properties[p]["is_layout_property"])
             } if not isinstance(self.source, DynamicDataFrameSource) else None,
-            layout={
-                self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
-                    self.properties[p]["value"], self.properties[p]["by"]
-                )
-                for p in self.properties
-                if ("is_layout_property" in self.properties[p]) and (self.properties[p]["is_layout_property"])
-            } if not isinstance(self.source, DynamicDataFrameSource) else None,
+            layout=self._maplibre_layout(),
         )
+
+    def _maplibre_layout(self) -> dict | None:
+        layout = {} if isinstance(self.source, DynamicDataFrameSource) else {
+            self.to_maplibre_property_name(p): self.properties[p]["to_maplibre_property"](
+                self.properties[p]["value"], self.properties[p]["by"]
+            )
+            for p in self.properties
+            if ("is_layout_property" in self.properties[p]) and (self.properties[p]["is_layout_property"])
+        }
+        if not self.visible:
+            layout["visibility"] = "none"
+        return layout or None
 
     def to_maplibre_property_name(self, property):
         return f"{self.maplibre_layer_name}-{property}"

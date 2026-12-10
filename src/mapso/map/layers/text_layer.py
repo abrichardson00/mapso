@@ -55,14 +55,11 @@ class TextLayer(Layer):
         elif max_value - min_value < 0.00000001:
             return size
 
+        # 60% of the base value at the column's min, 140% at its max (ten stops: a count
+        # taken from the max left a column whose max is below 1 with none)
         paired_list = [
-            [float(val), int((((val - min_value) / (max_value - min_value)) + (1.0 / min(max_value, 10))) * size)]
-            for val in np.linspace(
-                min_value,
-                max_value,
-                min(max_value, 10), 
-                endpoint=False
-            )
+            [float(val), float(round((0.6 + 0.8 * (val - min_value) / (max_value - min_value)) * size, 2))]
+            for val in np.linspace(min_value, max_value, 10)
         ]
 
         return [
@@ -86,14 +83,11 @@ class TextLayer(Layer):
         elif max_value - min_value < 0.00000001:
             return max_width
 
+        # 60% of the base value at the column's min, 140% at its max (ten stops: a count
+        # taken from the max left a column whose max is below 1 with none)
         paired_list = [
-            [float(val), int((((val - min_value) / (max_value - min_value)) + (1.0 / min(max_value, 10))) * max_width)]
-            for val in np.linspace(
-                min_value,
-                max_value,
-                min(max_value, 10), 
-                endpoint=False
-            )
+            [float(val), float(round((0.6 + 0.8 * (val - min_value) / (max_value - min_value)) * max_width, 2))]
+            for val in np.linspace(min_value, max_value, 10)
         ]
 
         return [

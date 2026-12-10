@@ -103,7 +103,7 @@ class TileMixin:
 
         plan = self.plan_render(z, bbox, filter_sql_string, full_res_filter_sql, budget=budget)
         rel = self.build_relation(*plan, bbox, filter_sql_string, weight_sql, full_res_filter_sql,
-                                  geometry="geom")
+                                  geometry="geom", labels=True)
 
         props = [_property_expr(c, str(t)) for c, t in zip(rel.columns, rel.types, strict=True)
                  if c not in _INTERNAL_COLUMNS]

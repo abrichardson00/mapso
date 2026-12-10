@@ -70,14 +70,14 @@ def test_theme_literal_stays_in_sync_with_maplibre_basemaps():
 
     for klass in (Map, MarimoMap):
         theme_hint = typing.get_type_hints(klass.__init__)["theme"]
-        opts = _literal_str_options(theme_hint)
+        opts = _literal_str_options(theme_hint) - {"auto"}  # "auto": follow the page
         assert opts == set(BASEMAP_STYLES), (
             f"{klass.__name__}.__init__ theme Literal drifted from maplibre's basemap "
             f"styles (diff: {sorted(opts ^ set(BASEMAP_STYLES))}); update it to match"
         )
         # the default theme must itself be a valid style (None for MarimoMap's auto-follow)
         default = inspect.signature(klass.__init__).parameters["theme"].default
-        assert default is None or default in set(BASEMAP_STYLES)
+        assert default in set(BASEMAP_STYLES) | {"auto"}
 
 
 def test_logger_is_silent_by_default():

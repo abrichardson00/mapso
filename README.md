@@ -44,6 +44,8 @@ as **lazy DuckDB relations** (materialize with `.pl()`/`.df()`):
 `get_data_in_bounds()`, `get_data_in_polygon(s)`, `get_data_in_selected_polygons()`,
 `get_data_in_not_selected_polygons()`. Bounds selections track the exact current viewport;
 polygon selections intersect the drawn polygon only, so they're stable as you pan/zoom.
+`get_selection(source, mode)` is all of them behind one call (`"viewport"`, `"polygons"`,
+`"click"` or `"auto"`), and `selection_mode_control(source)` a synced picker for the mode.
 In marimo, a cell calling one of these re-runs automatically on every map interaction.
 
 ## Quickstart
@@ -100,7 +102,7 @@ src/mapso/
     bundle.py         serialize a map to a parquet + manifest bundle
   simplification/     zoom plans: policies/ (DensityPolicy default, LegacyPolicy,
                       NoSimplification) + backends/ (compute engines that execute a plan)
-  ui/marimo/          MarimoMap + synced filter controls / layer_options UI
+  ui/marimo/          MarimoMap + synced filter and layer controls
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks (01–15) + example_data.py (their datasets)

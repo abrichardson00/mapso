@@ -155,7 +155,8 @@ class FilteringMixin:
         # dataset and refresh the world cache under the new filters; otherwise re-fetch
         # the buffered viewport, matching _handle_view_update.
         if source.renders_coarsest_tile(zoom) or not self.bounds_wkt:
-            data = source.get_data(0, GLOBAL_MAP_BOUNDS_WKT, filter_sql, weight_sql, raw_filter_sql)
+            data = source.get_data(0, GLOBAL_MAP_BOUNDS_WKT, filter_sql, weight_sql, raw_filter_sql,
+                                   labels=True)
             self.update_layer_data(source_name, data)
             self.refresh_world_cache(source_name)
             self.world_layer_active[source_name] = True
@@ -170,7 +171,8 @@ class FilteringMixin:
                 bounds_wkt, buf = bounds_numbers_to_wkt(*buffered), buffered
             bbox = source.bbox_sql(bounds_wkt)
             plan = source.plan_render(zoom, bbox, filter_sql, raw_filter_sql)
-            data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql)
+            data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql,
+                                         labels=True)
             self.update_layer_data(source_name, data)
             self.world_layer_active[source_name] = False
             self.render_state[source_name] = {"zoom": zoom, "buf": buf, "plan": plan}

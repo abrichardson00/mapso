@@ -148,3 +148,34 @@ class SelectControl(SyncedControl):
         if value is None and opts:
             value = opts[0]["value"]
         super().__init__(options=opts, value=value, label=label, **kwargs)
+
+
+class LayerControl(SyncedControl):
+    """Restyle the map's layers: per layer, visibility, colour (solid, or graded by a
+    column with a colormap), opacity and the layer type's sizes.
+
+    ``layers`` is the state of every layer (``mapso.map.layer_style.layer_state``) and
+    ``colormaps`` the palettes on offer (``[{"name", "colors"}]``). A view never writes
+    ``layers`` itself: it sends ``{"type": "edit", "layer": id, "changes": {...}}``,
+    whose changes are ``Map.update_layer`` arguments. The map applies them and sets
+    ``layers`` from its own state, which reaches every view - so a slider dragged in one
+    view moves in every other, and an edit the map refuses snaps back.
+    """
+
+    control = traitlets.Unicode("layers").tag(sync=True)
+    layers = traitlets.List().tag(sync=True)
+    colormaps = traitlets.List().tag(sync=True)
+
+    VALUE_TRAIT = "layers"
+
+    def __init__(self, on_edit: Callable[[str, dict], None] | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self._on_edit = on_edit
+        self.on_msg(self._on_frontend_msg)
+
+    def _on_frontend_msg(self, _widget, content, _buffers) -> None:
+        if not isinstance(content, dict) or content.get("type") != "edit":
+            return
+        changes = content.get("changes")
+        if self._on_edit is not None and isinstance(changes, dict):
+            self._on_edit(str(content.get("layer")), changes)

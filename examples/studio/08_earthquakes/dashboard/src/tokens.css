@@ -6,10 +6,13 @@
  *                      "slate"), so the docs need no overrides beyond the accent:
  *                      docs/stylesheets/extra.css maps --brand-accent onto --md-primary-*
  *   Studio views       examples/studio/<notebook>/<view>/src/style.css maps them onto
- *                      marimo's tokens (--background, --primary, ...); each view keeps a
+ *                      marimo-studio's cell variables (--marimo-cell-*); each view keeps a
  *                      copy of this file as src/tokens.css, which scripts/build_docs.py
  *                      refreshes and tests/test_docs_assets.py checks
- *   mapso controls     --mapso-control-accent (js/src/controls.css), set below
+ *   mapso widgets      the controls' accent and the map's hover tooltip
+ *                      (--mapso-control-accent/-font, --mapso-tooltip-*), set below - so they
+ *                      match wherever mapso runs on this site, even inside marimo's own
+ *                      widget output, whose marimo tokens are its defaults
  *
  * Variables only: fonts are loaded by each consumer (Zensical's theme.font in
  * zensical.toml, the view's index.html <link>), because Studio's bundler can't follow a
@@ -40,7 +43,6 @@
   --brand-accent-light: #e0f2f1;
   --brand-on-accent: #ffffff;
 
-  --mapso-control-accent: var(--brand-accent);
 }
 
 [data-md-color-scheme="slate"],
@@ -57,4 +59,20 @@
   --brand-accent: #4db6ac;
   --brand-accent-light: #4db6ac24;
   --brand-on-accent: hsl(var(--brand-hue) 15% 5%);
+}
+
+/* mapso's widgets, from the brand (custom properties inherit into a widget's shadow root).
+   Declared where each scheme is (re)declared, so a var() here resolves to that scheme's
+   values: a custom property's var() is resolved on the element that declares it. */
+:root,
+[data-md-color-scheme] {
+  --mapso-control-accent: var(--brand-accent);
+  --mapso-control-font: var(--brand-font-text);
+  --mapso-tooltip-bg: var(--brand-bg);
+  --mapso-tooltip-fg: var(--brand-fg);
+  --mapso-tooltip-muted: var(--brand-fg-muted);
+  --mapso-tooltip-accent: var(--brand-accent);
+  --mapso-tooltip-border: 1px solid var(--brand-border);
+  --mapso-tooltip-radius: var(--brand-radius);
+  --mapso-tooltip-font-family: var(--brand-font-text);
 }

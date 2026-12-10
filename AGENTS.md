@@ -72,7 +72,7 @@ src/mapso/
                       SelectControl) + their built bundles (static/widget.js, widget.css,
                       controls.js, controls.css - built from js/, committed)
   ui/marimo/          MarimoMap + filter_options (controls as reactive marimo elements,
-                      synced_select) / layer_options UI
+                      synced_select) / layer_options (the synced layer control)
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks
@@ -420,9 +420,10 @@ marimo-studio views do both of those things.
   (`style.sourceCaches`, `clearTiles`, `_update`): re-check after an upgrade by losing
   the context with `WEBGL_lose_context` in a page.
 - `Map(map_options={...})` passes extra MapLibre options straight to `new
-  maplibregl.Map` (camelCase, over mapso's style/bounds). A map in a scrolling page
-  (a notebook, a Studio dashboard) wants `{"cooperativeGestures": True}`, or the page's
-  scroll stops dead when the map reaches the cursor (08 sets it).
+  maplibregl.Map` (camelCase, over mapso's style/bounds). `{"cooperativeGestures":
+  True}` makes a map in a scrolling page let a plain scroll pass to the page (zoom on
+  Ctrl/Cmd + scroll or a pinch). 08 deliberately does NOT set it: the map captures the
+  scroll.
 - mapbox-gl-draw is pinned to 1.4.3: 1.5's styles use a data expression in
   `line-dasharray` that MapLibre 5.3 rejects.
 - Tooltips are `{{ column }}` templates (values HTML-escaped). There is no mustache.
@@ -532,7 +533,8 @@ Each is exported twice into gitignored folders Zensical copies through as static
   tabs (`navigation.tabs.sticky`; extra.css `.mapso-fullscreen` hides the page's title,
   sidebars, footer and padding, and sizes it `100dvh - 4.8rem`, `- 2.4rem` below 76.25em
   where the tabs hide). Links out of a view need `target="_top"` (or Studio's link router
-  takes them); the view hides its "back to docs" link when framed. Each iframe boots its
+  takes them); the view hides its "back to docs" link and its own theme toggle when framed (the
+docs' header switches the theme). Each iframe boots its
   own Pyodide, so one demo per page.
 
 **Studio's WASM runtime breaks `mo.notebook_location()`** (marimo-studio 0.4.1): the notebook
@@ -642,6 +644,67 @@ So the controls are built like `MapWidget`:
   Playwright pages and asserts the brush, the select and the kernel's counts in both
   directions, plus a late-mounting view. Kill a server with `fuser -k <port>/tcp`, not
   `pkill -f` (which can kill your own shell).
+
+## Architecture: layer styling and tooltips
+
+- **`Map.update_layer(layer_name, **args)`** restyles a layer that is already on the map.
+  It takes the `add_*_layer` arguments plus `visible`. `map/layer_style.py` is the single
+  table of which argument sets which property per layer type (`size` is a circle's radius
+  but a text layer's font size). It validates every argument before it changes anything.
+  The property setters default to the `KEEP` sentinel (layers/layer.py), so `by=None`
+  CLEARS a graded property (`size_by=None`). A None value still means "keep".
+- **`Map.layer_control()`** is a `LayerControl` (widget/controls.py), built like the
+  filter controls: the map's layers ARE its state (`layers` trait,
+  `layer_style.layers_state`). A view never writes the trait itself. It sends
+  `{"type": "edit", layer, changes}`, the map applies the changes through `update_layer`
+  and sets the trait, and that reaches every view. A refused edit re-sends the state, so
+  the view snaps back. The JS updates inputs in place and skips the one the user is
+  working (a dragged slider, an open colour picker). It rebuilds the DOM only when the
+  shape changes. `MarimoMap.layer_control()` / `ui.marimo.layer_options()` wrap it once
+  as a `SyncedElement`. The old marimo dropdown/slider/table version is gone (its values
+  stayed in one browser).
+- **Layer type switching** (`Map.set_layer_type(name, type)`): `Map._layer_variants`
+  keeps one Layer object per type under a name. Switching back restores that object, so
+  its style comes back. A new type starts from the old one's colour and opacity
+  (`layer_style.carry_style`). The widget swaps the MapLibre layer in place:
+  `MapWidget.remove_layer` returns the id above it, the replacement is added with that
+  `before_id` under the same id, and the tooltip is re-set or removed (a heatmap has
+  none). Client-side filters are re-applied, and a GeoJSON source's data is re-pushed.
+  The JS binds tooltip handlers once per layer id and reads the current template, so a
+  replaced layer needs no rebinding. The control offers `layer_style.layer_types_for`
+  (types that draw something for the source's geometry families).
+- **Basemap follows the page** (`theme="auto"`, MarimoMap's default, or a `(light, dark)`
+  pair): the widget's `basemaps` trait holds both style URLs. Each VIEW reads its own
+  page's scheme (js/src/index.js `pageScheme`: a `dark`/`light` class, Zensical's
+  `data-md-color-scheme`, JupyterLab's `data-jp-theme-light`, `data-theme`,
+  `color-scheme`, the OS - `<html>` before `<body>`: marimo leaves a load-time `dark`
+  class on `<body>` while a Studio view toggles `<html>`). It watches the scheme with a MutationObserver and swaps with
+  `setStyle(url, {transformStyle})`, carrying over every source and layer that was not
+  the old basemap's (mapso's and mapbox-gl-draw's). The basemap's own ids are recorded
+  at load, before anything of ours is added. Ops are held while the new style loads, and
+  the projection is re-applied after it. This replaced MarimoMap's
+  `mo.app_meta().theme`, which was fixed when the map was made.
+- **Theming without Python**: unset, the tooltip and controls read the HOST's tokens -
+  marimo's `--popover`/`--popover-foreground`/`--primary`/`--border`/`--radius`/
+  `--text-font`, then JupyterLab's `--jp-*`, then fixed defaults (js/src/widget.css,
+  controls.css). In a marimo-studio cell marimo's tokens are re-declared on the cell's
+  root from Studio's `--marimo-cell-*` variables (else transparent/Canvas/CanvasText),
+  so a view themes mapso through those; marimo tokens set on the view's `:root` never
+  reach a cell. Inside marimo's widget output (a notebook, the html-wasm demo) the
+  `.marimo` root holds marimo's DEFAULT tokens, not the page's, so the docs' tokens.css
+  sets the `--mapso-*` variables directly - they inherit through everything.
+- **Map height from the host**: the widget's height is `var(--mapso-map-height, <Map
+  height>)`, so a view sizes the map in its own CSS (08: `.map-host`). It is CSS, not a
+  measurement of the host, on purpose: filling a host whose height comes from its content
+  (other output in the same cell) would grow without end.
+- **Tooltip theme**: the popup has the class `mapso-tooltip`. js/src/widget.css styles it
+  entirely through `--mapso-tooltip-*` variables, and the default template is a
+  `table.mapso-tt`. `Map(tooltip_style=dict|str)` becomes the widget's synced
+  `tooltip_css` trait (`widget.tooltip_css()`): a dict sets the variables, a string is raw
+  CSS. The JS nests it under `.mapso-map[data-mapso-view=...]` (CSS nesting), so it is
+  scoped to one map. Example 08 passes `var(--brand-*, fallback)` values. Custom
+  properties inherit into marimo's shadow root, so the tooltip follows the docs'
+  light/dark scheme.
 
 ## Gotchas / constraints
 

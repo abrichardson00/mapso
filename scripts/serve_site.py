@@ -77,9 +77,20 @@ def free_port(preferred: int) -> int:
     raise OSError("no free port")
 
 
+class PagesLikeServer(http.server.ThreadingHTTPServer):
+    # socketserver's default listen backlog is 5. A page load is a burst of parallel
+    # requests (a Studio view asks this server for ~60 files, ~40 of them script chunks
+    # within 200 ms), and HTTP/1.0 opens a connection per file, so a burst can arrive
+    # faster than the accept loop takes connections: past 5 pending, macOS resets the rest
+    # ("Connection reset by peer"). At Chrome's 6 parallel requests that was ~1 request in
+    # 500 - and a reset script chunk kills the view ("Failed to fetch dynamically imported
+    # module"). With 128 (macOS's default somaxconn) none failed in the same test.
+    request_queue_size = 128
+
+
 def start(directory: Path, port: int = 0, handler: type = PagesLikeHandler) -> http.server.ThreadingHTTPServer:
     """Serve `directory` on 127.0.0.1:`port` (0: any free one) in a background thread."""
-    server = http.server.ThreadingHTTPServer(
+    server = PagesLikeServer(
         ("127.0.0.1", port), functools.partial(handler, directory=str(directory)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

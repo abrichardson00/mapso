@@ -1,5 +1,6 @@
 // mapso control widgets (an anywidget ESM module): a brushable histogram for a range
-// filter, a clickable category list for a multi-select filter, and a synced select.
+// filter, a clickable category list for a multi-select filter, a synced select, and the
+// layer control (restyle the map's layers).
 //
 // The same rule as the map widget (index.js): PYTHON OWNS THE VALUE. A view that brushes
 // or clicks writes the new value to its model; the kernel applies it (to the map filter)
@@ -472,7 +473,270 @@ function renderSelect({ model, el: root }) {
   };
 }
 
-const RENDERERS = { range: renderRange, category: renderCategory, select: renderSelect };
+// ---- layers: restyle the map's layers ----------------------------------------------
+//
+// Python owns the style (Map.update_layer): a view sends {"type": "edit", layer, changes}
+// and the map answers by setting `layers`, which reaches every view. A slider sends while
+// it is dragged (throttled), so the map restyles live. An input the user is working
+// (a slider under the pointer, an open colour picker) is not overwritten by the updates
+// its own edits cause; everything else follows `layers`. The DOM is rebuilt only when the
+// shape changes (layers, options); values are updated in place, so an open colour picker
+// or a focused select survives every update.
+
+const SEND_EVERY_MS = 60;
+
+const decimals = (step) => {
+  const s = String(step);
+  return s.includes(".") ? s.length - s.indexOf(".") - 1 : 0;
+};
+
+/** A CSS gradient through a colormap's sampled colours. */
+const rampCss = (colors) =>
+  colors?.length ? `linear-gradient(90deg, ${colors.join(", ")})` : "transparent";
+
+/** `fn`, called at most every `ms` while it keeps being called; flush() sends the last. */
+const throttle = (fn, ms) => {
+  let last = 0;
+  let timer = null;
+  let pending = null;
+  const run = () => {
+    timer = null;
+    last = Date.now();
+    const args = pending;
+    pending = null;
+    if (args) fn(...args);
+  };
+  const call = (...args) => {
+    pending = args;
+    const wait = ms - (Date.now() - last);
+    if (wait <= 0) run();
+    else if (timer === null) timer = setTimeout(run, wait);
+  };
+  call.flush = (...args) => {
+    clearTimeout(timer);
+    timer = null;
+    pending = args.length ? args : pending;
+    run();
+  };
+  return call;
+};
+
+const optionList = (select, options, noneLabel) => {
+  select.replaceChildren();
+  if (noneLabel !== undefined) {
+    const none = el("option", "", select);
+    none.value = "";
+    none.textContent = noneLabel;
+  }
+  for (const option of options ?? []) {
+    const o = el("option", "", select);
+    o.value = option.value;
+    o.textContent = option.label ?? option.value;
+  }
+};
+
+function renderLayers({ model, el: root }) {
+  const container = el("div", "mapso-control mapso-layers", root);
+  const labelStrip = el("div", "mapso-control-head", container);
+  const labelEl = el("span", "mapso-control-label", labelStrip);
+  const list = el("div", "mapso-layers-list", container);
+
+  const busy = new Set(); // inputs the user is working right now
+  const isBusy = (input) => busy.has(input);
+  const holdWhile = (input, start, end) => {
+    input.addEventListener(start, () => busy.add(input));
+    for (const ev of [].concat(end)) input.addEventListener(ev, () => busy.delete(input));
+  };
+
+  const send = (layer, changes) => model.send({ type: "edit", layer, changes });
+
+  let shapeKey = null;
+  let updaters = [];
+
+  // the parts of the state that decide which inputs exist; values are left out
+  const shapeOf = (layers, colormaps) => JSON.stringify([
+    colormaps.map((c) => c.name),
+    layers.map((l) => [l.id, l.label, l.type, l.type_options ?? null, l.color.ramp_only,
+                       l.color.by_options, l.text_options ?? null,
+                       l.sizes.map((s) => [s.arg, s.label, s.min, s.max, s.step, s.by_options ?? null])]),
+  ]);
+
+  /** A labelled row: label | content. */
+  const row = (parent, label) => {
+    const r = el("div", "mapso-layer-row", parent);
+    const l = el("span", "mapso-layer-row-label", r);
+    l.textContent = label;
+    return el("div", "mapso-layer-row-body", r);
+  };
+
+  /** A slider with its value; returns an updater. `onValue(v, final)`. */
+  const slider = (parent, spec, onValue) => {
+    const wrap = el("div", "mapso-slider", parent);
+    const input = el("input", "", wrap);
+    input.type = "range";
+    input.min = spec.min;
+    input.max = spec.max;
+    input.step = spec.step;
+    const out = el("output", "", wrap);
+    const show = (v) => { out.textContent = Number(v).toFixed(decimals(spec.step)); };
+    const sendLive = throttle((v) => onValue(v), SEND_EVERY_MS);
+    // a click without a drag fires no "change": pointerup ends the hold too
+    holdWhile(input, "pointerdown", ["change", "pointerup", "pointercancel", "blur"]);
+    input.addEventListener("input", () => {
+      show(input.value);
+      sendLive(Number(input.value));
+    });
+    input.addEventListener("change", () => sendLive.flush(Number(input.value)));
+    return (value, max) => {
+      if (max !== undefined) input.max = max;
+      if (isBusy(input)) return;
+      if (Number(input.value) !== Number(value)) input.value = value;
+      show(value);
+    };
+  };
+
+  /** A column <select> with a "none" entry; returns an updater. */
+  const columnSelect = (parent, options, noneLabel, onPick) => {
+    const select = el("select", "mapso-layer-select", parent);
+    optionList(select, options, noneLabel);
+    select.addEventListener("change", () => onPick(select.value === "" ? null : select.value));
+    return (value) => {
+      const v = value ?? "";
+      if (select.value !== v) select.value = v;
+    };
+  };
+
+  const buildLayer = (layer, colormaps) => {
+    const id = layer.id;
+    const card = el("section", "mapso-layer", list);
+    const headRow = el("div", "mapso-layer-head", card);
+    const title = el("label", "mapso-layer-title", headRow);
+    const toggle = el("input", "", title);
+    toggle.type = "checkbox";
+    toggle.title = "Show or hide this layer";
+    toggle.addEventListener("change", () => send(id, { visible: toggle.checked }));
+    const swatch = el("span", "mapso-layer-swatch", title);
+    const name = el("span", "mapso-layer-name", title);
+    name.textContent = layer.label;
+    name.title = layer.id;
+    // the layer's type (circles, heatmap, ...): the map swaps the MapLibre layer in place
+    let setType = null;
+    if ((layer.type_options ?? []).length > 1) {
+      const typeSelect = el("select", "mapso-layer-select mapso-layer-type", headRow);
+      typeSelect.title = "Draw this layer as";
+      optionList(typeSelect, layer.type_options);
+      typeSelect.addEventListener("change", () => send(id, { type: typeSelect.value }));
+      setType = (v) => {
+        if (typeSelect.value !== v) typeSelect.value = v;
+      };
+    }
+    const body = el("div", "mapso-layer-body", card);
+    const ups = [];
+
+    // colour: a column to grade by (or none), then a palette or a single colour
+    const colorBody = row(body, "Colour");
+    let setBy = null;
+    if (!layer.color.ramp_only) {
+      setBy = columnSelect(colorBody, layer.color.by_options, "single colour",
+                           (v) => send(id, { color_by: v }));
+    }
+    const ramps = el("div", "mapso-ramps", colorBody);
+    const rampButtons = new Map();
+    for (const cmap of colormaps) {
+      const b = el("button", "mapso-ramp", ramps);
+      b.type = "button";
+      b.title = cmap.name;
+      b.style.background = rampCss(cmap.colors);
+      b.addEventListener("click", () => send(id, { colormap: cmap.name }));
+      rampButtons.set(cmap.name, b);
+    }
+    const solidWrap = el("label", "mapso-solid", colorBody);
+    const solid = el("input", "", solidWrap);
+    solid.type = "color";
+    const solidText = el("span", "", solidWrap);
+    const sendSolid = throttle((v) => send(id, { color: v }), SEND_EVERY_MS * 2);
+    holdWhile(solid, "focus", ["change", "blur"]);
+    solid.addEventListener("input", () => {
+      solidText.textContent = solid.value;
+      swatch.style.background = solid.value;
+      sendSolid(solid.value);
+    });
+    solid.addEventListener("change", () => sendSolid.flush(solid.value));
+
+    const setOpacity = slider(row(body, "Opacity"), { min: 0, max: 1, step: 0.05 },
+                              (v) => send(id, { opacity: v }));
+
+    const sizeUps = layer.sizes.map((spec) => {
+      const sizeBody = row(body, spec.label);
+      const setValue = slider(sizeBody, spec, (v) => send(id, { [spec.arg]: v }));
+      let setSizeBy = null;
+      if (spec.by_options) {
+        const byRow = el("div", "mapso-layer-by", sizeBody);
+        el("span", "", byRow).textContent = "scaled by";
+        setSizeBy = columnSelect(byRow, spec.by_options, "nothing (fixed)",
+                                 (v) => send(id, { [`${spec.arg}_by`]: v }));
+      }
+      return (s) => {
+        setValue(s.value, s.max);
+        setSizeBy?.(s.by);
+      };
+    });
+
+    let setText = null;
+    if (layer.text_options) {
+      setText = columnSelect(row(body, "Label"), layer.text_options, "none",
+                             (v) => send(id, { text_by: v }));
+    }
+
+    ups.push((l, cmaps) => {
+      setType?.(l.type);
+      card.classList.toggle("off", !l.visible);
+      toggle.checked = l.visible;
+      const graded = l.color.ramp_only || l.color.by !== null;
+      setBy?.(l.color.by);
+      ramps.hidden = !graded;
+      solidWrap.hidden = graded;
+      for (const [cmapName, b] of rampButtons) b.classList.toggle("on", cmapName === l.color.colormap);
+      const palette = cmaps.find((c) => c.name === l.color.colormap);
+      if (!isBusy(solid)) {
+        if (solid.value !== l.color.solid) solid.value = l.color.solid;
+        solidText.textContent = l.color.solid;
+        swatch.style.background = graded ? rampCss(palette?.colors) : l.color.solid;
+      }
+      setOpacity(l.opacity);
+      l.sizes.forEach((s, i) => sizeUps[i]?.(s));
+      setText?.(l.text_by);
+    });
+    return (l, cmaps) => ups.forEach((u) => u(l, cmaps));
+  };
+
+  const draw = () => {
+    const layers = model.get("layers") ?? [];
+    const colormaps = model.get("colormaps") ?? [];
+    labelEl.textContent = model.get("label") ?? "";
+    labelStrip.hidden = !model.get("label");
+    const key = shapeOf(layers, colormaps);
+    if (key !== shapeKey) {
+      shapeKey = key;
+      busy.clear();
+      list.replaceChildren();
+      updaters = layers.map((l) => buildLayer(l, colormaps));
+      if (!layers.length) el("p", "mapso-layers-empty", list).textContent = "No layers on this map yet.";
+    }
+    layers.forEach((l, i) => updaters[i]?.(l, colormaps));
+  };
+
+  const events = ["change:layers", "change:colormaps", "change:label"];
+  for (const ev of events) model.on(ev, draw);
+  draw();
+  return () => {
+    for (const ev of events) model.off(ev, draw);
+  };
+}
+
+const RENDERERS = {
+  range: renderRange, category: renderCategory, select: renderSelect, layers: renderLayers,
+};
 
 function render({ model, el: root }) {
   const kind = model.get("control");

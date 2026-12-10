@@ -19,6 +19,20 @@ from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
 from mapso.map.sources.parquet.storage import Bbox, geojson_sql
 
 
+# How an aggregated tile's time bucket is SHOWN (a tooltip, a label): at the granularity it
+# was truncated to (classify.TIME_GRANULARITIES). Stored as the bucket's start, a year
+# bucket printed as a timestamp - "2026-01-01 00:00:00" - reads as a precise time that no
+# feature in the bin has.
+TIME_BUCKET_LABELS = {
+    "second": "%Y-%m-%d %H:%M:%S",
+    "minute": "%Y-%m-%d %H:%M",
+    "hour": "%Y-%m-%d %H:00",
+    "day": "%Y-%m-%d",
+    "month": "%Y-%m",
+    "year": "%Y",
+}
+
+
 def _json_safe(value):
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -172,7 +186,7 @@ class RenderMixin:
 
     def build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
                        weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
-                       geometry: str = "geojson") -> DuckDBPyRelation:
+                       geometry: str = "geojson", labels: bool = False) -> DuckDBPyRelation:
         """
         Build the render relation for a pre-chosen (path, is_raw) (from plan_render), as a
         lazy relation of GeoJSON-text features plus centroid coords. No count scans, so
@@ -189,7 +203,33 @@ class RenderMixin:
         `geometry` picks the geometry column: "geojson" (default) a ``geometry`` GeoJSON-text
         column, what the GeoJSON render pushes; "geom" a real GEOMETRY ``geom`` column, for
         the vector-tile encoder (tiles.py).
+
+        `labels` is for what the browser SHOWS (the tiles, the pushed GeoJSON): a bucketed
+        timestamp on an aggregated tile comes back as its bucket's label ("2026",
+        "2026-03") instead of the bucket's first instant (see time_bucket_labels). Data
+        queries (the bounds selection) leave it off and keep real timestamps.
         """
+        rel = self._build_relation(path, is_raw, bbox, filter_sql_string, weight_sql,
+                                   full_res_filter_sql, geometry)
+        return self.time_bucket_labels(rel, is_raw) if labels else rel
+
+    def time_bucket_labels(self, rel: DuckDBPyRelation, is_raw: bool) -> DuckDBPyRelation:
+        """`rel` with each bucketed timestamp column of an aggregated read replaced by its
+        bucket's label at the bucket's granularity - "2026" for a year bucket - so a tooltip
+        does not show a bucket START as if it were a feature's time. A full-resolution read
+        keeps its real timestamps."""
+        buckets = getattr(self.layout, "time_bucket", None) or {}
+        cols = [c for c in rel.columns if c in buckets and buckets[c] in TIME_BUCKET_LABELS]
+        if is_raw or not cols:
+            return rel
+        replace = ", ".join(
+            f"strftime(\"{c}\", '{TIME_BUCKET_LABELS[buckets[c]]}') AS \"{c}\"" for c in cols)
+        return rel.project(f"* REPLACE ({replace})")
+
+    def _build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
+                        weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
+                        geometry: str = "geojson") -> DuckDBPyRelation:
+        """build_relation without the display labels (see there)."""
         if geometry not in ("geojson", "geom"):
             raise ValueError(f"geometry must be 'geojson' or 'geom', not {geometry!r}")
         if full_res_filter_sql is None:
@@ -248,7 +288,8 @@ class RenderMixin:
         """)
 
     def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "",
-                 weight_sql: str = "1.0", full_res_filter_sql: str | None = None) -> DuckDBPyRelation:
+                 weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
+                 labels: bool = False) -> DuckDBPyRelation:
         """
         A lazy relation of the features to render at this zoom/viewport, as GeoJSON text plus
         centroid coords. Three cases:
@@ -272,7 +313,8 @@ class RenderMixin:
         """
         bbox = self.bbox_sql(bounds_wkt)
         path, is_raw = self.plan_render(zoom, bbox, filter_sql_string, full_res_filter_sql)
-        return self.build_relation(path, is_raw, bbox, filter_sql_string, weight_sql, full_res_filter_sql)
+        return self.build_relation(path, is_raw, bbox, filter_sql_string, weight_sql, full_res_filter_sql,
+                                   labels=labels)
 
     def get_full_resolution_data(self, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
         """
@@ -301,7 +343,7 @@ class RenderMixin:
         self.data_schema = frame.schema
 
     def _setup_render(self):
-        initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT)
+        initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT, labels=True)
         if getattr(self, "render", "geojson") == "mvt":
             # vector tiles: the browser asks for each tile itself (tile_mvt), so there is
             # no whole-world GeoJSON to build, hold or push - only its schema
