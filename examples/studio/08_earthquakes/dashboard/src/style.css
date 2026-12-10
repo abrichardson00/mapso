@@ -44,21 +44,32 @@ body {
 
 /* ---- header ---------------------------------------------------------------------------- */
 
+/* the title and its text on the left, the selection tiles to their right; one column on
+   narrower screens (see the media queries at the end) */
 .page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(20rem, 30rem) minmax(0, 1fr);
+  align-items: end;
   gap: 1rem 2rem;
 }
 
-.eyebrow {
-  margin: 0 0 0.35rem;
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.lede a {
   color: var(--brand-accent);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.lede a:hover,
+.lede a:focus-visible {
+  text-decoration-thickness: 2px;
 }
 
 .page-header h1 {
@@ -73,7 +84,8 @@ body {
   margin: 0.5rem 0 0;
   max-width: 46rem;
   color: var(--brand-fg-muted);
-  line-height: 1.55;
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
 .header-actions {
@@ -97,6 +109,12 @@ body {
   transition: border-color 0.15s, color 0.15s;
 }
 
+.button.small {
+  height: 1.85rem;
+  padding: 0 0.7rem;
+  font-size: 0.8rem;
+}
+
 .button:hover,
 .button:focus-visible {
   border-color: var(--brand-accent);
@@ -108,13 +126,14 @@ body {
 .kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .kpi {
   display: grid;
-  gap: 0.2rem;
-  padding: 1rem 1.1rem;
+  align-content: start;
+  gap: 0.15rem;
+  padding: 0.7rem 0.85rem;
   border: 1px solid var(--brand-border);
   border-radius: var(--brand-radius);
 }
@@ -131,21 +150,22 @@ body {
 }
 
 .kpi strong {
-  font-size: 1.75rem;
+  font-size: 1.4rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 .kpi strong small {
-  font-size: 0.9rem;
+  font-size: 0.8rem;
   font-weight: 500;
   color: var(--brand-fg-muted);
 }
 
 .kpi-note {
   color: var(--brand-fg-faint);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
 }
 
 /* ---- cards ----------------------------------------------------------------------------- */
@@ -177,7 +197,11 @@ body {
 
 /* ---- map + side panel ------------------------------------------------------------------ */
 
+/* the map's height is set HERE, for this layout: --mapso-map-height overrides the
+   notebook's Map(height=...). The side panel takes the same height (plus the card's
+   border), so the two columns end together. */
 .explorer {
+  --mapso-map-height: 600px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 22rem;
   gap: 1rem;
@@ -185,114 +209,118 @@ body {
 }
 
 .map-card {
+  position: relative;
   padding: 0;
   overflow: hidden;
 }
 
-/* the map's height is set HERE, for this layout: --mapso-map-height overrides the
-   notebook's Map(height=...). The same value reserves the space while Python loads. */
+/* ---- loading overlay (components/Booting.tsx): over the map until the notebook ran ---- */
+
+.booting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 2rem;
+  text-align: center;
+  background: var(--brand-bg-subtle);
+}
+
+.booting-title {
+  margin: 0.4rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.booting-note {
+  max-width: 28rem;
+  margin: 0.4rem 0 0;
+  color: var(--brand-fg-faint);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.booting .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.spinner {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 3px solid var(--brand-border);
+  border-top-color: var(--brand-accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.5s;
+  }
+}
+
+/* the same value reserves the map's space while Python loads */
 .map-host {
-  --mapso-map-height: 560px;
   display: block;
   min-height: var(--mapso-map-height);
 }
 
 .side {
-  display: grid;
-  gap: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: calc(var(--mapso-map-height) + 2px);
 }
 
-/* ---- charts ---------------------------------------------------------------------------- */
-
-.charts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
+/* the time histogram's height (mapso's range control reads --mapso-range-height) */
+.select-card,
+.filter-card {
+  flex: none;
 }
 
-.bars {
-  position: relative;
-  margin: 0;
+.filter-card {
+  --mapso-range-height: 72px;
 }
 
-/* a chart's empty state takes the chart's height, so nothing below it moves */
-.charts .legend {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--brand-fg-faint);
-  font-size: 0.8rem;
-}
-
-.charts .legend .key {
-  display: inline-block;
-  width: 0.8rem;
-  margin: 0 0.3rem 0 0.9rem;
-  vertical-align: middle;
-}
-
-.charts .legend .key:first-child {
-  margin-left: 0;
-}
-
-.charts .legend .key.selected {
-  height: 0.6rem;
-  background: var(--brand-accent);
-}
-
-.charts .legend .key.all {
-  height: 0.6rem;
-  background: var(--brand-fg-faint);
-  opacity: 0.25;
-}
-
-.charts .empty {
-  display: grid;
-  place-items: center;
-  height: calc(9rem + 1.5rem);
-  margin: 0;
-}
-
-.bars svg {
+/* the two histograms, one under the other */
+.filter-card marimo-cell + marimo-cell {
   display: block;
-  width: 100%;
-  height: 9rem;
+  margin-top: 0.6rem;
 }
 
-/* the count axis' top: the largest bin of the whole catalogue */
-.bars .axis-peak {
-  position: absolute;
-  top: -0.2rem;
-  right: 0;
-  font-size: 0.7rem;
-  color: var(--brand-fg-faint);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
+.select-card .hint {
+  margin-top: 0.4rem;
 }
 
-/* the whole catalogue: a fixed grey backdrop the selection fills */
-.bars rect.all {
-  fill: var(--brand-fg-faint);
-  opacity: 0.25;
-}
-
-.bars rect.selected {
-  fill: var(--brand-accent);
-}
-
-.bars figcaption {
-  position: relative;
-  height: 1.2rem;
-  margin-top: 0.3rem;
-  color: var(--brand-fg-faint);
-  font: 0.7rem var(--brand-font-code);
-}
-
-.bars figcaption span {
-  position: absolute;
-  white-space: nowrap;
+/* the style card takes what is left of the map's height, scrolling if it needs more */
+.style-card {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ---- narrow screens -------------------------------------------------------------------- */
+
+@media (max-width: 85rem) {
+  .page-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 @media (max-width: 70rem) {
   .explorer {
@@ -300,18 +328,27 @@ body {
   }
 
   .side {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    height: auto;
+  }
+
+  .style-card {
+    overflow: visible;
+  }
+
+  .kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .charts,
-  .kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .select-card {
+    grid-column: 1 / -1;
   }
 }
 
 @media (max-width: 40rem) {
   .side,
-  .charts,
   .kpis {
     grid-template-columns: minmax(0, 1fr);
   }

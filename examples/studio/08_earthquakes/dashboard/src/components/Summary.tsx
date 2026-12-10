@@ -1,6 +1,4 @@
-import { useMarimoValue } from "../lib/use-marimo-value.ts";
-
-type SelectionSummary = {
+export type SelectionSummary = {
   scope: "viewport" | "polygons" | "click";
   polygons: number;
   count: number;
@@ -11,7 +9,7 @@ type SelectionSummary = {
   mean_depth_km: number | null;
   first: string | null;
   last: string | null;
-  time_filtered: boolean;
+  filtered: boolean;
 };
 
 const fmt = new Intl.NumberFormat("en");
@@ -25,18 +23,16 @@ const year = (iso: string | null) => (iso ? iso.slice(0, 4) : "–");
 const num = (value: number | null, digits: number) =>
   value === null ? "–" : value.toFixed(digits);
 
-/** The headline numbers (the notebook's `selection_summary`), one tile each. */
-export const Summary = () => {
-  const { hostRef, value: s } = useMarimoValue<SelectionSummary>("selection_summary");
+/** The headline numbers (the notebook's `selection_summary`, read by App), one tile each. */
+export const Summary = ({ summary: s }: { summary: SelectionSummary | undefined }) => {
   return (
     <section className="kpis" aria-label="Selection summary">
-      <span ref={hostRef} hidden mo-value="selection_summary" />
       <div className="kpi lead">
         <span className="kpi-label">{s ? SCOPES[s.scope] : "Selection"}</span>
         <strong>{s ? fmt.format(s.count) : "–"}</strong>
         <span className="kpi-note">
           {s ? `${(s.share * 100).toFixed(1)}% of ${fmt.format(s.total)}` : "loading"}
-          {s?.time_filtered ? " · time filter on" : ""}
+          {s?.filtered ? " · filtered" : ""}
         </span>
       </div>
       <div className="kpi">

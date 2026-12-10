@@ -179,7 +179,13 @@
   align-items: center;
   gap: 8px;
 }
+/* in a narrow container the select gives way, not its label: a select is as wide as its
+   longest option ("Auto (polygons › click › viewport)") and truncated the label to "Sele…" */
+.mapso-select .mapso-control-label {
+  flex-shrink: 0;
+}
 .mapso-select select {
+  flex: 1 1 auto;
   font: inherit;
   color: inherit;
   background: transparent;
@@ -287,7 +293,6 @@
   gap: 4px;
 }
 .mapso-ramps[hidden],
-.mapso-solid[hidden],
 .mapso-control-head[hidden] {
   display: none;
 }
@@ -306,22 +311,6 @@
 .mapso-ramp.on {
   outline: 2px solid var(--mapso-accent);
   outline-offset: 1px;
-}
-.mapso-solid {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-.mapso-solid input {
-  width: 32px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 4px;
-  background: transparent;
-  cursor: pointer;
 }
 .mapso-slider {
   display: grid;
@@ -349,4 +338,180 @@
 .mapso-layer-by > span {
   opacity: 0.6;
   white-space: nowrap;
+}
+
+/* colour: the trigger in the layer card, and the popover it opens */
+.mapso-color-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.mapso-color-trigger:hover,
+.mapso-color-trigger.open {
+  border-color: var(--mapso-accent);
+}
+.mapso-color-trigger-swatch {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.mapso-color-trigger-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a chevron drawn with borders: a ▾ glyph shrinks to a dot in some fonts */
+.mapso-color-trigger-caret {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin: 0 3px 3px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+.mapso-color-trigger.open .mapso-color-trigger-caret {
+  margin: 3px 3px 0 0;
+  transform: rotate(-135deg);
+}
+/* in the top layer (the Popover API), so it overlays the page instead of resizing it;
+   its colours follow the host's popover tokens, like the map's tooltip */
+.mapso-color-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  font: 12px/1.4 var(--mapso-control-font,
+    var(--text-font, var(--jp-ui-font-family, system-ui, sans-serif)));
+  color: var(--mapso-tooltip-fg, var(--popover-foreground, var(--jp-ui-font-color1, inherit)));
+  background: var(--mapso-tooltip-bg, var(--popover, var(--jp-layout-color1, #ffffff)));
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: var(--mapso-tooltip-radius, var(--radius, 6px));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  overflow: visible;
+}
+.mapso-color-pop:not(:popover-open)[popover],
+.mapso-color-pop[hidden],
+.mapso-pop-panel[hidden],
+.mapso-pop-row[hidden] {
+  display: none;
+}
+.mapso-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 2px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.mapso-seg button {
+  padding: 3px 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.mapso-seg button:hover {
+  opacity: 1;
+}
+.mapso-seg button.on {
+  opacity: 1;
+  font-weight: 600;
+  background: var(--mapso-tooltip-bg, var(--popover, var(--jp-layout-color1, #ffffff)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 15%, transparent);
+}
+.mapso-pop-panel {
+  display: grid;
+  gap: 8px;
+}
+.mapso-pop-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.mapso-pop-row > :nth-child(2):last-child {
+  grid-column: 2 / -1;
+}
+.mapso-chooser {
+  align-items: start;
+}
+.mapso-pop-label {
+  opacity: 0.6;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.mapso-chooser-body {
+  display: grid;
+  gap: 5px;
+  grid-column: 2 / -1;
+}
+.mapso-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 16px);
+  gap: 4px;
+}
+.mapso-swatch {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent);
+}
+.mapso-swatch:hover {
+  transform: scale(1.12);
+}
+.mapso-swatch.on {
+  outline: 2px solid var(--mapso-accent);
+  outline-offset: 1px;
+}
+.mapso-swatch-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  cursor: pointer;
+}
+.mapso-swatch-custom input {
+  width: 28px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.mapso-blend-preview {
+  height: 14px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.mapso-blend-swap {
+  opacity: 0.7;
+  padding: 1px 6px;
 }

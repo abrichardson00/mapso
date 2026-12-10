@@ -21,8 +21,9 @@ SELECTION_MODE_LABELS = {
     "viewport": "Viewport",
     "polygons": "Drawn polygons",
     "click": "Clicked point",
-    "auto": "Auto (polygons › click › viewport)",
 }
+# There is no "auto" mode (a polygon, else a click, else the viewport) any more: one stray
+# click pinned the selection to that click until a polygon was drawn. The reader picks.
 
 
 class SelectionMixin:
@@ -37,38 +38,34 @@ class SelectionMixin:
                    "click": self.click_selectable_sources}
         return [mode for mode, need in SELECTION_MODES.items() if source_name in enabled[need]]
 
-    def selection_scope(self, source_name: str, mode: str = "auto") -> str:
+    def selection_scope(self, source_name: str, mode: str | None = None) -> str:
         """
-        Resolve a selection mode to the one to use now: 'viewport', 'polygons' or
-        'click'. A concrete mode is checked against the source's selected_by and returned;
-        'auto' picks the most specific thing the reader has done - a drawn polygon, else
-        a click, else the viewport - among the modes the source supports.
+        Check a selection mode - 'viewport', 'polygons' or 'click' - against the source's
+        selected_by and return it. None means the source's first mode (the viewport,
+        when it has one).
         """
         allowed = self.selection_modes(source_name)
         if not allowed:
             raise ValueError(f"{source_name!r} is not selectable: add it with "
                              "add_data(..., selected_by=['bounds', 'polygon', 'click'])")
-        if mode != "auto":
-            if mode not in SELECTION_MODES:
-                raise ValueError(f"unknown selection mode {mode!r}; expected 'auto' or one of "
-                                 f"{list(SELECTION_MODES)}")
-            if mode not in allowed:
-                raise ValueError(f"{source_name!r} can't be selected by {mode!r}: add "
-                                 f"{SELECTION_MODES[mode]!r} to its add_data(selected_by=...)")
-            return mode
-        if "polygons" in allowed and self.drawn_polygons:
-            return "polygons"
-        if "click" in allowed and self.new_click is not None:
-            return "click"
-        return "viewport" if "viewport" in allowed else allowed[0]
+        if mode is None:
+            return allowed[0]
+        if mode not in SELECTION_MODES:
+            raise ValueError(f"unknown selection mode {mode!r}; expected one of "
+                             f"{list(SELECTION_MODES)}")
+        if mode not in allowed:
+            raise ValueError(f"{source_name!r} can't be selected by {mode!r}: add "
+                             f"{SELECTION_MODES[mode]!r} to its add_data(selected_by=...)")
+        return mode
 
-    def get_selection(self, source_name: str, mode: str = "auto",
+    def get_selection(self, source_name: str, mode: str | None = None,
                       full_resolution: bool = True) -> DuckDBPyRelation:
         """
         The features the reader has selected, as a lazy DuckDBPyRelation (materialize with
         .pl()/.df()): in view, inside the drawn polygons, or at the last click, with every
-        filter of the map applied. ``mode`` is 'viewport', 'polygons', 'click' or 'auto'
-        (see selection_scope) - e.g. the value of selection_mode_control().
+        filter of the map applied. ``mode`` is 'viewport', 'polygons' or 'click' (None:
+        the source's first mode, see selection_scope) - e.g. the value of
+        selection_mode_control().
 
         ``full_resolution`` (default True) returns the source's raw features in every
         mode - right for any count or per-category breakdown. False returns the
@@ -81,12 +78,13 @@ class SelectionMixin:
             return self.get_clicked_data(source_name, full_resolution=full_resolution)
         return self.get_data_in_bounds(source_name, full_resolution=full_resolution)
 
-    def selection_mode_control(self, source_name: str, value: str = "auto", label: str = "Selection"):
+    def selection_mode_control(self, source_name: str, value: str | None = None,
+                               label: str = "Selection"):
         """
-        A synced select of the selection modes ``source_name`` supports (plus 'auto' when
-        there is more than one) - its ``.value`` is a mode for get_selection. Like the
-        other controls its value lives in the kernel and shows the same in every view.
-        Created once per source: calling it again returns the same control.
+        A synced select of the selection modes ``source_name`` supports - its ``.value``
+        is a mode for get_selection (``value`` starts it; default the first mode). Like
+        the other controls its value lives in the kernel and shows the same in every
+        view. Created once per source: calling it again returns the same control.
         """
         from mapso.widget.controls import SelectControl
 
@@ -96,13 +94,22 @@ class SelectionMixin:
             modes = self.selection_modes(source_name)
             if not modes:
                 self.selection_scope(source_name)  # raises the "not selectable" error
-            if len(modes) > 1:
-                modes = [*modes, "auto"]
             if value not in modes:
                 value = modes[0]
             control = controls[source_name] = SelectControl(
                 {SELECTION_MODE_LABELS[m]: m for m in modes}, value=value, label=label)
+            # the source's filter controls count this selection (ControlsMixin's
+            # crossfilter): re-count them when the mode changes
+            control.observe(lambda _change, src=source_name: self._refresh_source_controls(src),
+                            names="value")
         return control
+
+    def _refresh_source_controls(self, source_name: str) -> None:
+        if not getattr(self, "crossfilter", False):
+            return
+        for (src, _), binding in getattr(self, "_control_bindings", {}).items():
+            if src == source_name:
+                binding.refresh()
 
     def _selection_query(self, source_name: str, shape_wkt: str, full_resolution: bool) -> DuckDBPyRelation:
         """

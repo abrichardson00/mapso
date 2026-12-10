@@ -12,13 +12,12 @@ full-screen iframe under the docs' header and tabs. Visitors are people evaluati
 the page must explain itself in one line and then let them play.
 
 - Data: the notebook's map (`map_view`), its synced controls (`selection_mode`,
-  `time_filter`, `layer_style`) and the plain values it prepares for this view:
-  `selection_summary` (dict), `magnitude_histogram` / `depth_histogram` /
-  `quakes_per_year` (selected vs all counts).
+  `time_filter`, `magnitude_filter`, `layer_style`) and the plain value it prepares for
+  this view: `selection_summary` (dict, the KPI tiles).
 - Look: the docs site's (Zensical's default theme, teal accent). Colours and fonts come
   ONLY from `src/tokens.css`, a copy of `docs/stylesheets/tokens.css` - change that file
   and let the build copy it. Light/dark follows the docs (`src/lib/theme.ts`).
-- No extra dependencies: the charts are plain SVG.
+- No extra dependencies.
 - Links leave with `target="_top"` (Studio's router would take them otherwise); the
   "back to docs" link hides when the page is framed by the docs.
 

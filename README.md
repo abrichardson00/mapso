@@ -45,7 +45,7 @@ as **lazy DuckDB relations** (materialize with `.pl()`/`.df()`):
 `get_data_in_not_selected_polygons()`. Bounds selections track the exact current viewport;
 polygon selections intersect the drawn polygon only, so they're stable as you pan/zoom.
 `get_selection(source, mode)` is all of them behind one call (`"viewport"`, `"polygons"`,
-`"click"` or `"auto"`), and `selection_mode_control(source)` a synced picker for the mode.
+or `"click"`), and `selection_mode_control(source)` a synced picker for the mode.
 In marimo, a cell calling one of these re-runs automatically on every map interaction.
 
 ## Quickstart

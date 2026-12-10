@@ -14,14 +14,14 @@ control are built from it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import matplotlib.colors as mcolors
-from pypalettes import load_cmap
 
 from mapso.config import DUCKDB_NUMERIC_TYPES
 from mapso.map.config import COLORMAPS
+from mapso.map.helpers import resolve_cmap
 from mapso.map.layers import (
     CircleLayer,
     FillExtrusionLayer,
@@ -36,6 +36,12 @@ if TYPE_CHECKING:
 
 # colours sampled per colormap for a control's swatch
 SWATCH_COLORS = 7
+
+# a layer's first blend (a two-colour colormap) before it has had one: both ends of its
+# palette, so switching a control from a palette to a blend keeps the look
+def default_blend(palette: str = COLORMAPS[0]) -> list[str]:
+    colors = colormap_colors(palette) or colormap_colors(COLORMAPS[0])
+    return [colors[0], colors[-1]]
 
 
 @dataclass(frozen=True)
@@ -115,7 +121,7 @@ def carry_style(old: Layer, new: Layer, variants: dict[str, Layer]) -> None:
     """Start a newly made layer of another type from the old one's look: its colour (a
     heatmap takes the palette; leaving a heatmap, the colour column comes from another
     type the layer has been), opacity, visibility and remembered colours."""
-    for attr in ("_last_colormap", "_last_solid"):
+    for attr in ("_last_colormap", "_last_solid", "_last_blend", "_last_color_by"):
         if hasattr(old, attr):
             setattr(new, attr, getattr(old, attr))
     color = old.properties["color"]
@@ -140,15 +146,20 @@ def size_specs(layer: Layer) -> list[SizeSpec]:
     return []
 
 
-@lru_cache(maxsize=None)
-def colormap_colors(name: str) -> tuple[str, ...] | None:
-    """A colormap's colours, sampled evenly (for a swatch), or None if `name` is not a
-    pypalettes colormap - i.e. it is a solid colour."""
-    if not isinstance(name, str):
+def colormap_colors(value: Any) -> tuple[str, ...] | None:
+    """A colormap's colours, sampled evenly (for a swatch), or None if `value` is not a
+    colormap (a pypalettes name, or a blend: a list of colours) - i.e. a solid colour."""
+    if isinstance(value, (list, tuple)):
+        value = tuple(value)
+    elif not isinstance(value, str):
         return None
-    try:
-        cmap = load_cmap(name)
-    except Exception:
+    return _colormap_colors(value)
+
+
+@cache
+def _colormap_colors(value: str | tuple) -> tuple[str, ...] | None:
+    cmap = resolve_cmap(list(value) if isinstance(value, tuple) else value)
+    if cmap is None:
         return None
     n = SWATCH_COLORS - 1
     return tuple(mcolors.to_hex(cmap(i / n), keep_alpha=False) for i in range(SWATCH_COLORS))
@@ -156,6 +167,10 @@ def colormap_colors(name: str) -> tuple[str, ...] | None:
 
 def is_colormap(value: Any) -> bool:
     return colormap_colors(value) is not None
+
+
+def is_blend(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and is_colormap(value)
 
 
 def to_hex(color: Any) -> str | None:
@@ -222,15 +237,21 @@ def _color_change(layer: Layer, changes: dict[str, Any]) -> tuple[Any, Any]:
 
     prop = layer.properties["color"]
     current = prop["value"]
-    if is_colormap(current):
+    if is_blend(current):
+        layer._last_blend = [to_hex(c) for c in current]
+    elif is_colormap(current):
         layer._last_colormap = current
     elif to_hex(current) is not None:
         layer._last_solid = to_hex(current)
+    if prop["by"] is not None:
+        layer._last_color_by = prop["by"]
 
     colormap = changes.get("colormap")
     if colormap is not None and not is_colormap(colormap):
-        raise ValueError(f"update_layer: {colormap!r} is not a colormap name "
-                         "(pass a solid colour as color=)")
+        raise ValueError(f"update_layer: {colormap!r} is neither a colormap name nor a "
+                         "blend (a list of two or more colours); pass a solid colour as color=")
+    if is_blend(colormap):
+        colormap = [to_hex(c) for c in colormap]
     color = changes.get("color")
     if color is not None and to_hex(color) is None:
         raise ValueError(f"update_layer: {color!r} is not a colour")
@@ -286,12 +307,23 @@ def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
     ramp_only = isinstance(layer, HeatmapLayer)
     graded_by = color["by"] if (not ramp_only and color["by"] in by_values) else None
     value = color["value"]
+    if is_blend(value):
+        blend = [to_hex(c) for c in value]
+        palette = getattr(layer, "_last_colormap", None) or COLORMAPS[0]
+    else:
+        palette = value if is_colormap(value) else (
+            getattr(layer, "_last_colormap", None) or COLORMAPS[0])
+        blend = getattr(layer, "_last_blend", None) or default_blend(palette)
     if is_colormap(value):
-        colormap = value
+        colormap = blend if is_blend(value) else value
         solid = getattr(layer, "_last_solid", None) or colormap_colors(value)[0]
     else:
-        colormap = getattr(layer, "_last_colormap", None) or COLORMAPS[0]
+        colormap = palette
         solid = to_hex(value) or colormap_colors(colormap)[0]
+    # the column a control grades by when it switches from one colour back to a ramp
+    last_by = graded_by or getattr(layer, "_last_color_by", None)
+    if last_by not in by_values:
+        last_by = next(iter(o["value"] for o in columns["color"]), None)
 
     sizes = []
     for spec in size_specs(layer):
@@ -324,8 +356,14 @@ def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
             "ramp_only": ramp_only,
             "by": graded_by,
             "by_options": [] if ramp_only else columns["color"],
+            # a palette NAME or a blend (a list of colours): what the layer is drawn with
             "colormap": colormap,
+            # what each kind of colouring would come back to: the last palette name and
+            # blend the layer had, its last solid colour, the last column it was graded by
+            "palette": palette,
+            "blend": blend,
             "solid": solid,
+            "last_by": None if ramp_only else last_by,
         },
         "opacity": float(layer.properties["opacity"]["value"]),
         "sizes": sizes,
@@ -354,6 +392,6 @@ def colormap_swatches(map: Map) -> list[dict]:
     for layers in map.layers.values():
         for layer in layers.values():
             value = layer.properties["color"]["value"]
-            if is_colormap(value) and value not in names:
+            if isinstance(value, str) and is_colormap(value) and value not in names:
                 names.append(value)
     return [{"name": n, "colors": list(colormap_colors(n))} for n in names]

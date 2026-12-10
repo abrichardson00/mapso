@@ -242,6 +242,44 @@ def test_crossfilter_counts_follow_the_viewport_and_the_other_filters(m):
     assert all(min(abs(x - b) for b in t.bins["x"]) < t.bins["width"] for x in t.current["x"])
 
 
+def test_crossfilter_counts_the_selection_mode_selection():
+    # with a selection-mode control, the filter controls count THAT selection - drawn
+    # polygons or a click - exactly as get_selection returns it, not the viewport
+    df = synthetic.timestamped_points(n=3000, span_hours=24 * 365, bbox=(-10, 35, 30, 65))
+    m = Map()
+    m.add_data("ev", df, selected_by=["bounds", "polygon", "click"], simplification=AGG_POLICY)
+    m.add_layer("ev", "circle")
+    m.add_filter("ev", "ts")
+    m.add_filter("ev", "category", filter_type="multiselect")
+    m.show()
+    t, c = m.controls()[("ev", "ts")], m.controls()[("ev", "category")]
+    mode = m.selection_mode_control("ev", value="viewport")
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    in_view = len(m.get_selection("ev", "viewport").pl())
+    assert sum(t.current["count"]) == pytest.approx(in_view)
+
+    # polygons mode, nothing drawn yet: an empty selection, so zero counts
+    mode.value = "polygons"
+    assert sum(t.current["count"]) == 0
+    square = {"type": "Polygon", "coordinates": [[[-10, 35], [5, 35], [5, 50], [-10, 50], [-10, 35]]]}
+    m.handle_update({"type": "change", "name": "draw_features_created",
+                     "new": [{"id": "p1", "geometry": square}]})
+    in_polygon = m.get_selection("ev", "polygons").pl()
+    assert 0 < len(in_polygon) != in_view
+    assert sum(t.current["count"]) == pytest.approx(len(in_polygon))
+    # the other filter still narrows it, and a control still ignores its own filter
+    _view_writes(c, selected=["alpha"])
+    alpha = in_polygon.filter(in_polygon["category"] == "alpha")
+    assert sum(t.current["count"]) == pytest.approx(len(alpha))
+    assert sum(c.current.values()) == pytest.approx(len(in_polygon))
+    # deleting the polygon empties it again; back to the viewport on a mode change
+    m.handle_update({"type": "change", "name": "draw_features_deleted",
+                     "new": [{"id": "p1", "geometry": square}]})
+    assert sum(t.current["count"]) == 0
+    mode.value = "viewport"
+    assert c.current["alpha"] == pytest.approx(len(m.get_selection("ev", "viewport").pl()))
+
+
 def test_crossfilter_can_be_switched_off(m):
     m.crossfilter = False
     t = m.controls()[("ev", "ts")]

@@ -3,12 +3,11 @@ from abc import ABC
 import matplotlib.colors as mcolors
 import numpy as np
 from maplibre.layer import Layer as MaplibreLayer
-from pypalettes import load_cmap
 
 from mapso.config import DUCKDB_NUMERIC_TYPES
 from mapso.logs import LOGGER
 from mapso.map.config import COLORMAPS, MISSING_VALUE_COLOR
-from mapso.map.helpers import colormap_is_map_safe
+from mapso.map.helpers import colormap_is_map_safe, resolve_cmap
 from mapso.map.sources import DynamicDataFrameSource, Source
 
 # "leave this as it is": the default of the property setters, so that an explicit None can
@@ -117,18 +116,17 @@ class Layer(ABC):
         :param color_by_col: Description
         """
 
-        # `colormap` may be a pypalettes colormap NAME or a solid colour (hex / named). If
-        # it's not a known colormap, treat it as a solid colour literal (no gradient).
-        try:
-            cmap = load_cmap(colormap)
-        except Exception:
-            cmap = None
+        # `colormap` may be a pypalettes colormap NAME, a blend (a list of colours) or a
+        # solid colour (hex / named). If it's not a colormap, treat it as a solid colour
+        # literal (no gradient).
+        cmap = resolve_cmap(colormap)
         if cmap is None:
             try:
                 return mcolors.to_hex(colormap, keep_alpha=False)
             except (ValueError, TypeError):
                 return colormap  # already a valid maplibre colour string
-        if colormap not in COLORMAPS and not colormap_is_map_safe(colormap):
+        if isinstance(colormap, str) and colormap not in COLORMAPS \
+                and not colormap_is_map_safe(colormap):
             # the user's choice stands, but a near-white / near-black class will vanish
             # into the basemap - say so (the defaults are all checked by a test)
             LOGGER.info("layer %s: colormap %r has colours close to white or black, which "

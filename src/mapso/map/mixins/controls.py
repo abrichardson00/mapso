@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
 from mapso.map.controls import FilterBinding, make_binding
-from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
+from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, wkt_envelope
 from mapso.map.sources import ParquetSource
 from mapso.widget.controls import SyncedControl
 
@@ -29,6 +29,9 @@ class ControlsMixin:
         With ``map.crossfilter`` (default True) each control also re-counts its bins for
         the current viewport and the OTHER filters on its source after every view update
         and filter change (its ``current`` trait), so the controls update FROM the map too.
+        A source with a ``selection_mode_control`` is counted over that selection instead
+        of the viewport: the drawn polygons, or the last click's pick radius (exactly the
+        rows ``get_selection`` returns).
         """
         out: dict[tuple[str, str], SyncedControl] = {}
         for src, filters in self.filters.items():
@@ -83,13 +86,50 @@ class ControlsMixin:
         for callback in self._filter_listeners:
             callback(self, source_name, filter_name)
 
-    def _refresh_controls(self) -> None:
-        """Re-count every control's bins for the current viewport (called after a view
-        update)."""
+    def _refresh_controls(self, scopes: tuple[str, ...] | None = None) -> None:
+        """Re-count controls' bins: every control after a view update; with ``scopes``,
+        only those on a source whose selection is one of them (a drawn polygon or a
+        click changes nothing a viewport-counted control shows)."""
         if not self.crossfilter:
             return
-        for binding in self._control_bindings.values():
-            binding.refresh()
+        for (src, _), binding in self._control_bindings.items():
+            if scopes is None or self._crossfilter_scope(src) in scopes:
+                binding.refresh()
+
+    def _crossfilter_scope(self, source_name: str) -> str:
+        """What a source's controls count: 'viewport', or - when the source has a
+        selection_mode_control - the selection it resolves to ('polygons', 'click')."""
+        control = self.__dict__.get("_selection_mode_controls", {}).get(source_name)
+        if control is None:
+            return "viewport"
+        try:
+            return self.selection_scope(source_name, control.value)
+        except ValueError:
+            return "viewport"
+
+    def _crossfilter_selection(self, source_name: str, source: ParquetSource):
+        """For a polygon/click scope: ``(predicate over a GEOMETRY expression, (west,
+        south, east, north) to prune with)``, the envelope None when nothing is selected
+        (no polygon drawn, no click yet). None for the viewport scope."""
+        scope = self._crossfilter_scope(source_name)
+        if scope not in ("polygons", "click"):
+            return None
+        geo = source.selection_sql()
+        geo.prepare(self.duckdb_con)
+        if scope == "polygons":
+            shapes = list(self.drawn_polygons.values())
+            if not shapes:
+                return (lambda g: "FALSE"), None
+            boxes = [wkt_envelope(w) for w in shapes]
+            env = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                   max(b[2] for b in boxes), max(b[3] for b in boxes))
+            return (lambda g: "(" + " OR ".join(geo.intersects(g, w) for w in shapes) + ")"), env
+        if self.new_click is None:
+            return (lambda g: "FALSE"), None
+        point = self._click_point_wkt()
+        tol = self._click_tolerance_degrees()
+        lng, lat = (float(v) for v in self.new_click)
+        return (lambda g: geo.within(g, point, tol)), (lng - tol, lat - tol, lng + tol, lat + tol)
 
     def _crossfilter_read(self, source_name: str, filter_name: str, static: bool = False):
         """
@@ -102,17 +142,30 @@ class ControlsMixin:
         when neither full resolution nor any tile can be read for this viewport.
         ``aggregated`` is True when the read is a tile, where a bucketed time dimension
         holds bucket starts rather than raw timestamps.
+
+        A source whose selection is drawn polygons or a click (see _crossfilter_scope) is
+        counted over that selection instead of the viewport, at full resolution as
+        get_selection reads it: the bbox is the selection's envelope and the read keeps
+        only the features the selection's geometry predicate matches.
         """
         source = self.sources.get(source_name)
         if not isinstance(source, ParquetSource):
             return None
+        selection = None if static else self._crossfilter_selection(source_name, source)
         if static:
+            zoom, bounds_wkt = _FULL_RES_ZOOM, GLOBAL_MAP_BOUNDS_WKT
+        elif selection is not None:
             zoom, bounds_wkt = _FULL_RES_ZOOM, GLOBAL_MAP_BOUNDS_WKT
         else:
             zoom = self.current_zoom if self.current_zoom is not None else 0
             bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
         path, is_raw = source.path_for_zoom(zoom)
         bbox = source.bbox_sql(bounds_wkt)
+        if selection is not None:
+            predicate, envelope = selection
+            if envelope is None:  # nothing selected: every count is 0
+                return source._read_sql(path, bbox), "WHERE FALSE", "1.0", not is_raw
+            bbox = source.bbox_sql_from_numbers(*envelope)
         if is_raw and not source._can_read_raw(bbox):
             # full resolution streams from elsewhere and this viewport is too wide for it
             # (the Overture guard): count the finest local tile instead
@@ -126,4 +179,10 @@ class ControlsMixin:
         filter_zoom = _FULL_RES_ZOOM if is_raw else zoom
         flt = self._build_source_filter_sql(source_name, filter_zoom, exclude=filter_name)
         weight = "1.0" if is_raw else self._build_time_weight_sql(source_name, zoom, exclude=filter_name)
-        return source._read_sql(path, bbox), f"WHERE {bbox} {flt}", weight, not is_raw
+        read = source._read_sql(path, bbox)
+        if selection is not None:
+            # the geometry predicate runs on the rows the bbox keeps (prefiltered inside)
+            read = (f"(SELECT * EXCLUDE (__mapso_geom) FROM (SELECT *, "
+                    f"{source._encoding.geom_read_expr} AS __mapso_geom FROM {read} WHERE {bbox}) "
+                    f"WHERE {predicate('__mapso_geom')})")
+        return read, f"WHERE {bbox} {flt}", weight, not is_raw

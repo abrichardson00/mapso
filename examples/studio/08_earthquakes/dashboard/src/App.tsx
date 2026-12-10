@@ -1,60 +1,71 @@
 /// <reference path="./marimo-studio.d.ts" />
-import { Distributions } from "./components/Charts.tsx";
+import { Booting } from "./components/Booting.tsx";
 import { QuakesMap } from "./components/MapHost.tsx";
-import { Summary } from "./components/Summary.tsx";
+import { type SelectionSummary, Summary } from "./components/Summary.tsx";
 import { ThemeToggle } from "./components/ThemeToggle.tsx";
+import { useMarimoValue } from "./lib/use-marimo-value.ts";
 
 // Inside the docs site's Demos page (an iframe under the docs' own header and tabs) the
 // way back is already on screen; opened on its own, the page links back.
 const FRAMED = globalThis.self !== globalThis.top;
 
-export const App = () => (
-  <div className="page">
-    <header className="page-header">
-      <div>
-        <p className="eyebrow">mapso · running in your browser</p>
-        <h1>California earthquakes</h1>
-        <p className="lede">
-          64,000 quakes since 1990. Pan and zoom, brush the time histogram, restyle the
-          quakes, draw a polygon or click a quake: every number here is a DuckDB query run
-          by Python in WebAssembly, with no server behind the page.
-        </p>
-      </div>
-      <nav className="header-actions">
-        {/* inside the docs, the docs' own header switches the theme (lib/theme.ts follows it) */}
-        {FRAMED ? null : <ThemeToggle />}
-        <a className="button" href="../../demos/08_earthquakes/" target="_top">
-          Open as a notebook
-        </a>
-        {FRAMED ? null : <a className="button" href="../../" target="_top">← mapso docs</a>}
-      </nav>
-    </header>
-
-    <Summary />
-
-    <div className="explorer">
-      <section className="card map-card" aria-label="Map">
-        <QuakesMap />
-      </section>
-      <aside className="side">
-        <section className="card">
-          <h2>Select by</h2>
-          <marimo-cell name="selection_mode" />
-          <p className="hint">
-            Draw a polygon (top left of the map) or click a quake, then pick it here.
+export const App = () => {
+  // the notebook's headline numbers; their first arrival also means the notebook has run
+  // once (Python is up, the map is built), which ends the loading overlay
+  const summary = useMarimoValue<SelectionSummary>("selection_summary");
+  return (
+    <div className="page">
+      <span ref={summary.hostRef} hidden mo-value="selection_summary" />
+      {/* the title and its text on the left, the selection's numbers beside them */}
+      <header className="page-header">
+        <div className="intro">
+          <div className="title-row">
+            <h1>California earthquakes</h1>
+            {/* inside the docs, the docs' own header is the way back and switches the
+                theme (lib/theme.ts follows it); opened on its own, the page has both */}
+            {FRAMED ? null : (
+              <nav className="header-actions">
+                <ThemeToggle />
+                <a className="button small" href="../../" target="_top">← mapso docs</a>
+              </nav>
+            )}
+          </div>
+          <p className="lede">
+            64,000 quakes since 1990. Pan and zoom, brush the histograms, restyle the
+            quakes, draw a polygon or click a quake: every number here is a DuckDB query run
+            by Python in WebAssembly, with no server behind the page. See the{" "}
+            <a href="../../demos/08_earthquakes/" target="_top">notebook ↗</a> that drives it.
           </p>
-        </section>
-        <section className="card">
-          <h2>When</h2>
-          <marimo-cell name="time_filter" />
-        </section>
-        <section className="card">
-          <h2>Style</h2>
-          <marimo-cell name="layer_style" />
-        </section>
-      </aside>
-    </div>
+        </div>
 
-    <Distributions />
-  </div>
-);
+        <Summary summary={summary.value} />
+      </header>
+
+      <div className="explorer">
+        <section className="card map-card" aria-label="Map">
+          <QuakesMap />
+          <Booting ready={summary.value !== undefined} error={summary.error} />
+        </section>
+        <aside className="side">
+          {/* the control's own label ("Select by") is this card's title */}
+          <section className="card select-card" aria-label="Select by">
+            <marimo-cell name="selection_mode" />
+            <p className="hint">
+              Draw a polygon (top left of the map) or click a quake, then pick it here.
+            </p>
+          </section>
+          <section className="card filter-card">
+            <h2>Filter</h2>
+            <marimo-cell name="time_filter" />
+            <marimo-cell name="magnitude_filter" />
+          </section>
+          <section className="card style-card">
+            <h2>Style</h2>
+            <marimo-cell name="layer_style" />
+          </section>
+        </aside>
+      </div>
+
+    </div>
+  );
+};

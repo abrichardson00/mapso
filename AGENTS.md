@@ -610,7 +610,13 @@ So the controls are built like `MapWidget`:
   current bins to the scanned histogram by bin INDEX, not x (float rounding). A time
   dimension read from a TILE holds bucket starts: each bucket's count is spread over the
   bins it overlaps (`RangeBinding._bucket_spread_sql`), or every count piled into the
-  bucket's first bin - a comb under the brush.
+  bucket's first bin - a comb under the brush. A source with a `selection_mode_control`
+  is counted over THAT selection instead of the viewport (`_crossfilter_scope`): the
+  drawn polygons or the click's pick radius, at full resolution, as a geometry predicate
+  in the source's selection dialect (spatial, or shapely for a tile set) over
+  `geom_read_expr`, behind the selection's bbox - the same rows `get_selection` returns.
+  Re-counted on a mode change, a draw/edit/delete and a click (`handle_update`); an empty
+  selection (no polygon yet) counts 0.
 - **Per-value bars**: a numeric/timestamp column with at most `HISTOGRAM_BINS` (100)
   distinct values is scanned as one bar per value (`histogram_per_value`, stats.py), like
   a partition column; 24 hourly values in 101 even bins drew a comb too. The control then
@@ -653,6 +659,14 @@ So the controls are built like `MapWidget`:
   but a text layer's font size). It validates every argument before it changes anything.
   The property setters default to the `KEEP` sentinel (layers/layer.py), so `by=None`
   CLEARS a graded property (`size_by=None`). A None value still means "keep".
+- **A colormap is a pypalettes NAME or a BLEND**: a list of two or more colours,
+  interpolated in order (`colormap=["#00796b", "orange"]`, stored as hex).
+  `helpers.resolve_cmap` is the one place either becomes a matplotlib colormap; every
+  layer type (heatmap included) and the control's swatches go through it. A layer
+  remembers its last palette, blend, solid colour and graded column (`_last_*`), and
+  `layer_state` reports them (`palette`, `blend`, `solid`, `last_by`) so a control
+  switching between kinds of colouring comes back to what was there. A first blend is
+  the two ends of the layer's palette.
 - **`Map.layer_control()`** is a `LayerControl` (widget/controls.py), built like the
   filter controls: the map's layers ARE its state (`layers` trait,
   `layer_style.layers_state`). A view never writes the trait itself. It sends
@@ -660,7 +674,13 @@ So the controls are built like `MapWidget`:
   and sets the trait, and that reaches every view. A refused edit re-sends the state, so
   the view snaps back. The JS updates inputs in place and skips the one the user is
   working (a dragged slider, an open colour picker). It rebuilds the DOM only when the
-  shape changes. `MarimoMap.layer_control()` / `ui.marimo.layer_options()` wrap it once
+  shape changes. Colour is a one-line trigger that opens a POPOVER (the Popover API's
+  top layer, `popover="manual"` with its own outside-click/Escape dismissal - "auto"
+  light-dismiss would fight the native colour picker): Single / Blend / Palette, the
+  graded column, and swatches - the host's accent first (`--mapso-accent`), then any
+  colours the host lists in `--mapso-control-swatches`, then fixed map-safe defaults.
+  The top layer escapes overflow-hidden/scrolling ancestors, so it overlays instead of
+  resizing the card. `MarimoMap.layer_control()` / `ui.marimo.layer_options()` wrap it once
   as a `SyncedElement`. The old marimo dropdown/slider/table version is gone (its values
   stayed in one browser).
 - **Layer type switching** (`Map.set_layer_type(name, type)`): `Map._layer_variants`
@@ -694,7 +714,9 @@ So the controls are built like `MapWidget`:
   `.marimo` root holds marimo's DEFAULT tokens, not the page's, so the docs' tokens.css
   sets the `--mapso-*` variables directly - they inherit through everything.
 - **Map height from the host**: the widget's height is `var(--mapso-map-height, <Map
-  height>)`, so a view sizes the map in its own CSS (08: `.map-host`). It is CSS, not a
+  height>)`, so a view sizes the map in its own CSS (08: `.explorer`). A range
+  control's plot does the same with `--mapso-range-height` (px; else its `height`
+  trait). It is CSS, not a
   measurement of the host, on purpose: filling a host whose height comes from its content
   (other output in the same cell) would grow without end.
 - **Tooltip theme**: the popup has the class `mapso-tooltip`. js/src/widget.css styles it

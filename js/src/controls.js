@@ -95,7 +95,10 @@ function renderRange({ model, el: root }) {
 
   const geometry = () => {
     const width = Math.max(container.clientWidth, 40);
-    const height = Math.max(Number(model.get("height")) || 64, 32);
+    // a host can size the plot in its own CSS (--mapso-range-height, in px), as it sizes
+    // the map with --mapso-map-height; unset, the control's `height` trait
+    const cssHeight = parseFloat(getComputedStyle(container).getPropertyValue("--mapso-range-height"));
+    const height = Math.max(cssHeight || Number(model.get("height")) || 64, 32);
     const axisH = 14;
     return { width, height, plotH: height - axisH, left: 1, right: width - 1 };
   };
@@ -521,6 +524,68 @@ const throttle = (fn, ms) => {
   return call;
 };
 
+// ---- colour helpers (the layer control's colour popover) -----------------------------
+
+/** Any CSS colour as #rrggbb (what <input type="color"> takes), or null. */
+const toHex = (() => {
+  let ctx = null;
+  return (css) => {
+    if (!css) return null;
+    ctx ??= document.createElement("canvas").getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#010203";
+    ctx.fillStyle = css;
+    const v = ctx.fillStyle;
+    if (v === "#010203" && css.trim().toLowerCase() !== "#010203") return null; // not a colour
+    if (v.startsWith("#")) return v.slice(0, 7);
+    const m = v.match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const [r, g, b, a] = m[1].split(",").map((x) => parseFloat(x));
+    if (a === 0) return null; // transparent: nothing to offer
+    return `#${[r, g, b].map((x) => Math.round(x).toString(16).padStart(2, "0")).join("")}`;
+  };
+})();
+
+/** A CSS list of colours, split on spaces/commas outside parentheses. */
+const splitColors = (text) => {
+  const out = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of text ?? "") {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (depth === 0 && (ch === "," || /\s/.test(ch))) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+};
+
+// offered after the host's own colours: mid-lightness hues that read on light and dark
+// basemaps (the same rule as map/config.py's COLORMAPS)
+const DEFAULT_SWATCHES = [
+  "#00796b", "#2f7ed8", "#7b61c9", "#c2185b", "#d84315", "#f5a623", "#7cb342", "#607d8b",
+];
+
+/**
+ * The colours a colour picker offers: the HOST's first - its accent (the control's
+ * --mapso-accent: --mapso-control-accent, marimo's --primary, JupyterLab's brand colour)
+ * and any it lists in --mapso-control-swatches - then DEFAULT_SWATCHES. Read when the
+ * picker opens, so they follow a theme change.
+ */
+const themeSwatches = (node) => {
+  const style = getComputedStyle(node);
+  const host = [
+    style.getPropertyValue("--mapso-accent"),
+    ...splitColors(style.getPropertyValue("--mapso-control-swatches")),
+  ].map(toHex).filter(Boolean);
+  return [...new Set([...host, ...DEFAULT_SWATCHES])].slice(0, 12);
+};
+
+const POPOVER = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
+
 const optionList = (select, options, noneLabel) => {
   select.replaceChildren();
   if (noneLabel !== undefined) {
@@ -549,6 +614,7 @@ function renderLayers({ model, el: root }) {
   };
 
   const send = (layer, changes) => model.send({ type: "edit", layer, changes });
+  const closers = []; // close each layer's open popover before the DOM is rebuilt
 
   let shapeKey = null;
   let updaters = [];
@@ -633,35 +699,198 @@ function renderLayers({ model, el: root }) {
     const body = el("div", "mapso-layer-body", card);
     const ups = [];
 
-    // colour: a column to grade by (or none), then a palette or a single colour
+    // colour: a compact trigger (swatch + what it shows) that opens a popover with the
+    // choices - one colour, a blend of two, or a palette - so the card keeps its size
     const colorBody = row(body, "Colour");
+    const trigger = el("button", "mapso-color-trigger", colorBody);
+    trigger.type = "button";
+    trigger.title = "Change the colours";
+    const trigSwatch = el("span", "mapso-color-trigger-swatch", trigger);
+    const trigText = el("span", "mapso-color-trigger-text", trigger);
+    el("span", "mapso-color-trigger-caret", trigger);
+
+    // the popover sits in the top layer (popover="manual"), so no scrolling or
+    // overflow-hidden ancestor clips it and nothing around it moves
+    const pop = el("div", "mapso-color-pop", container);
+    if (POPOVER) pop.popover = "manual";
+    pop.hidden = !POPOVER;
+    let open = false;
+    const place = () => {
+      const r = trigger.getBoundingClientRect();
+      const width = Math.max(r.width, 236);
+      const left = clamp(r.right - width, 8, Math.max(8, innerWidth - width - 8));
+      pop.style.width = `${width}px`;
+      pop.style.left = `${left}px`;
+      const h = pop.offsetHeight;
+      const below = r.bottom + 4;
+      pop.style.top = `${below + h > innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below}px`;
+    };
+    const outside = (e) => {
+      const path = e.composedPath();
+      if (!path.includes(pop) && !path.includes(trigger)) setOpen(false);
+    };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    const setOpen = (want) => {
+      if (want === open) return;
+      open = want;
+      trigger.classList.toggle("open", open);
+      if (open) {
+        renderSwatches();
+        if (POPOVER) pop.showPopover(); else pop.hidden = false;
+        place();
+        document.addEventListener("pointerdown", outside, true);
+        document.addEventListener("keydown", onKey, true);
+        addEventListener("scroll", place, true);
+        addEventListener("resize", place);
+      } else {
+        if (POPOVER) { if (pop.matches(":popover-open")) pop.hidePopover(); } else pop.hidden = true;
+        document.removeEventListener("pointerdown", outside, true);
+        document.removeEventListener("keydown", onKey, true);
+        removeEventListener("scroll", place, true);
+        removeEventListener("resize", place);
+      }
+    };
+    trigger.addEventListener("click", () => setOpen(!open));
+    closers.push(() => setOpen(false));
+
+    // the kinds of colouring: a heatmap is always a ramp over density
+    const modes = layer.color.ramp_only
+      ? [["blend", "Blend"], ["palette", "Palette"]]
+      : [["single", "Single"], ["blend", "Blend"], ["palette", "Palette"]];
+    const seg = el("div", "mapso-seg", pop);
+    const segButtons = new Map();
+    let current = null; // the layer's colour state, as last drawn
+    const byOf = () => current?.color.by ?? current?.color.last_by ?? null;
+    const graded = (changes) => (layer.color.ramp_only ? changes : { color_by: byOf(), ...changes });
+    for (const [mode, label] of modes) {
+      const b = el("button", "", seg);
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        if (!current) return;
+        if (mode === "single") send(id, { color_by: null });
+        else if (mode === "blend") send(id, graded({ colormap: current.color.blend }));
+        else send(id, graded({ colormap: current.color.palette }));
+      });
+      segButtons.set(mode, b);
+    }
+
+    // the column a ramp grades by (a heatmap grades by density)
     let setBy = null;
+    let byRow = null;
     if (!layer.color.ramp_only) {
-      setBy = columnSelect(colorBody, layer.color.by_options, "single colour",
+      byRow = el("div", "mapso-pop-row", pop);
+      el("span", "mapso-pop-label", byRow).textContent = "by";
+      setBy = columnSelect(byRow, layer.color.by_options, undefined,
                            (v) => send(id, { color_by: v }));
     }
-    const ramps = el("div", "mapso-ramps", colorBody);
+
+    /** A colour input + the swatches; `pick(hex, final)`. Returns {input, swatches, set}. */
+    const colorChooser = (parent, label, pick) => {
+      const wrap = el("div", "mapso-pop-row mapso-chooser", parent);
+      el("span", "mapso-pop-label", wrap).textContent = label;
+      const right = el("div", "mapso-chooser-body", wrap);
+      const swatches = el("div", "mapso-swatches", right);
+      const custom = el("label", "mapso-swatch-custom", right);
+      custom.title = "Any colour";
+      const input = el("input", "", custom);
+      input.type = "color";
+      const text = el("span", "", custom);
+      const sendLive = throttle((v) => pick(v), SEND_EVERY_MS * 2);
+      holdWhile(input, "focus", ["change", "blur"]);
+      input.addEventListener("input", () => { text.textContent = input.value; sendLive(input.value); });
+      input.addEventListener("change", () => sendLive.flush(input.value));
+      const set = (hex) => {
+        if (!isBusy(input) && input.value !== hex) input.value = hex;
+        if (!isBusy(input)) text.textContent = hex;
+        for (const b of swatches.children) b.classList.toggle("on", b.dataset.color === hex);
+      };
+      return { swatches, set, pick };
+    };
+
+    // single colour
+    const singlePanel = el("div", "mapso-pop-panel", pop);
+    const single = layer.color.ramp_only ? null
+      : colorChooser(singlePanel, "colour", (v) => send(id, { color: v }));
+
+    // blend: a ramp between two colours of your own
+    const blendPanel = el("div", "mapso-pop-panel", pop);
+    const blendRow = el("div", "mapso-pop-row", blendPanel);
+    el("span", "mapso-pop-label", blendRow).textContent = "";
+    const blendPreview = el("div", "mapso-blend-preview", blendRow);
+    const swap = el("button", "mapso-control-btn mapso-blend-swap", blendRow);
+    swap.type = "button";
+    swap.textContent = "⇄";
+    swap.title = "Swap the two ends";
+    swap.addEventListener("click", () => {
+      if (current) send(id, graded({ colormap: [...current.color.blend].reverse() }));
+    });
+    const blendEnd = (i) => (v) => {
+      if (!current) return;
+      const next = [...current.color.blend];
+      next[i] = v;
+      blendPreview.style.background = rampCss(next);
+      send(id, graded({ colormap: next }));
+    };
+    const blendFrom = colorChooser(blendPanel, "from", blendEnd(0));
+    const blendTo = colorChooser(blendPanel, "to", blendEnd(1));
+
+    // palette: the colormaps on offer
+    const palettePanel = el("div", "mapso-pop-panel", pop);
+    const ramps = el("div", "mapso-ramps", palettePanel);
     const rampButtons = new Map();
     for (const cmap of colormaps) {
       const b = el("button", "mapso-ramp", ramps);
       b.type = "button";
       b.title = cmap.name;
       b.style.background = rampCss(cmap.colors);
-      b.addEventListener("click", () => send(id, { colormap: cmap.name }));
+      b.addEventListener("click", () => send(id, graded({ colormap: cmap.name })));
       rampButtons.set(cmap.name, b);
     }
-    const solidWrap = el("label", "mapso-solid", colorBody);
-    const solid = el("input", "", solidWrap);
-    solid.type = "color";
-    const solidText = el("span", "", solidWrap);
-    const sendSolid = throttle((v) => send(id, { color: v }), SEND_EVERY_MS * 2);
-    holdWhile(solid, "focus", ["change", "blur"]);
-    solid.addEventListener("input", () => {
-      solidText.textContent = solid.value;
-      swatch.style.background = solid.value;
-      sendSolid(solid.value);
-    });
-    solid.addEventListener("change", () => sendSolid.flush(solid.value));
+
+    // swatches are (re)built on opening: the host's theme colours can change
+    const choosers = [single, blendFrom, blendTo].filter(Boolean);
+    function renderSwatches() {
+      const colors = themeSwatches(container);
+      for (const c of choosers) {
+        c.swatches.replaceChildren();
+        for (const color of colors) {
+          const b = el("button", "mapso-swatch", c.swatches);
+          b.type = "button";
+          b.dataset.color = color;
+          b.title = color;
+          b.style.background = color;
+          b.addEventListener("click", () => c.pick(color));
+        }
+      }
+      if (current) drawColor(current);
+    }
+
+    const drawColor = (l) => {
+      const c = l.color;
+      const blend = Array.isArray(c.colormap);
+      const mode = !c.ramp_only && c.by === null ? "single" : blend ? "blend" : "palette";
+      for (const [m, b] of segButtons) b.classList.toggle("on", m === mode);
+      if (byRow) byRow.hidden = mode === "single";
+      setBy?.(c.by ?? c.last_by);
+      singlePanel.hidden = mode !== "single";
+      blendPanel.hidden = mode !== "blend";
+      palettePanel.hidden = mode !== "palette";
+      single?.set(c.solid);
+      blendFrom.set(c.blend[0]);
+      blendTo.set(c.blend[c.blend.length - 1]);
+      blendPreview.style.background = rampCss(c.blend);
+      for (const [cmapName, b] of rampButtons) b.classList.toggle("on", !blend && cmapName === c.colormap);
+      const palette = colormapsNow.find((p) => p.name === c.colormap);
+      const ramp = blend ? rampCss(c.colormap) : rampCss(palette?.colors);
+      const look = mode === "single" ? c.solid : ramp;
+      trigSwatch.style.background = look;
+      swatch.style.background = look;
+      const byLabel = (layer.color.by_options ?? []).find((o) => o.value === c.by)?.label ?? c.by;
+      trigText.textContent = mode === "single" ? "single colour"
+        : `${c.ramp_only ? "density" : byLabel} · ${blend ? "blend" : c.colormap}`;
+      if (open) place();
+    };
 
     const setOpacity = slider(row(body, "Opacity"), { min: 0, max: 1, step: 0.05 },
                               (v) => send(id, { opacity: v }));
@@ -688,21 +917,14 @@ function renderLayers({ model, el: root }) {
                              (v) => send(id, { text_by: v }));
     }
 
+    let colormapsNow = colormaps;
     ups.push((l, cmaps) => {
       setType?.(l.type);
       card.classList.toggle("off", !l.visible);
       toggle.checked = l.visible;
-      const graded = l.color.ramp_only || l.color.by !== null;
-      setBy?.(l.color.by);
-      ramps.hidden = !graded;
-      solidWrap.hidden = graded;
-      for (const [cmapName, b] of rampButtons) b.classList.toggle("on", cmapName === l.color.colormap);
-      const palette = cmaps.find((c) => c.name === l.color.colormap);
-      if (!isBusy(solid)) {
-        if (solid.value !== l.color.solid) solid.value = l.color.solid;
-        solidText.textContent = l.color.solid;
-        swatch.style.background = graded ? rampCss(palette?.colors) : l.color.solid;
-      }
+      current = l;
+      colormapsNow = cmaps;
+      drawColor(l);
       setOpacity(l.opacity);
       l.sizes.forEach((s, i) => sizeUps[i]?.(s));
       setText?.(l.text_by);
@@ -719,6 +941,8 @@ function renderLayers({ model, el: root }) {
     if (key !== shapeKey) {
       shapeKey = key;
       busy.clear();
+      for (const close of closers.splice(0)) close();
+      for (const old of container.querySelectorAll(".mapso-color-pop")) old.remove();
       list.replaceChildren();
       updaters = layers.map((l) => buildLayer(l, colormaps));
       if (!layers.length) el("p", "mapso-layers-empty", list).textContent = "No layers on this map yet.";
@@ -730,6 +954,7 @@ function renderLayers({ model, el: root }) {
   for (const ev of events) model.on(ev, draw);
   draw();
   return () => {
+    for (const close of closers.splice(0)) close();
     for (const ev of events) model.off(ev, draw);
   };
 }

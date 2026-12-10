@@ -287,6 +287,13 @@ class InteractionMixin:
                 if polygon_id not in self.selected_polygon_ids:
                     self.not_selected_polygon_ids.add(polygon_id)
 
+        # filter controls counting a polygon or click selection follow it (crossfilter)
+        if change["type"] == "change" and name == "clicked":
+            self._refresh_controls(scopes=("click",))
+        elif change["type"] == "change" and name in ("draw_features_created", "draw_features_updated",
+                                                     "draw_features_deleted"):
+            self._refresh_controls(scopes=("polygons",))
+
         for callback in self._update_callbacks:
             callback(self)
 

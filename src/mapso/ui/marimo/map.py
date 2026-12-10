@@ -108,7 +108,7 @@ class MarimoMap(Map, mo.ui.anywidget):
         follows. ``.value`` is the layers' current style."""
         return synced_element(self, "__layers__", Map.layer_control(self))
 
-    def selection_mode_control(self, source_name: str, value: str = "auto",
+    def selection_mode_control(self, source_name: str, value: str | None = None,
                                label: str = "Selection") -> SyncedElement:
         """``Map.selection_mode_control`` as a reactive marimo element: a cell that
         references it re-runs when the mode changes in any view, and its ``.value`` goes

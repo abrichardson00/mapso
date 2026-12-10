@@ -78,6 +78,39 @@ def test_colour_switches_between_graded_and_solid_and_back(m):
     assert (layer.properties["color"]["value"], layer.properties["color"]["by"]) == ("Nizami", "value")
 
 
+def test_a_blend_of_two_colours_grades_like_a_palette(m):
+    layer = _layer(m, "pts_circle_layer")
+    m.update_layer("pts_circle_layer", colormap=["#00796b", "orange"])
+    # stored as hex, still graded by the same column, drawn as a ramp between the two
+    assert (layer.properties["color"]["value"], layer.properties["color"]["by"]) == (
+        ["#00796b", "#ffa500"], "value")
+    stops = _paint(m, "pts_circle_layer")["circle-color"][2][3:]
+    assert stops[1] == "#00796b" and stops[-1] == "#ffa500"
+    # a palette name brings the ramp back; the blend is remembered for the control
+    m.update_layer("pts_circle_layer", colormap="Derain")
+    circle = next(s for s in m.layer_control().layers if s["id"] == "pts_circle_layer")
+    assert circle["color"]["colormap"] == "Derain"
+    assert circle["color"]["blend"] == ["#00796b", "#ffa500"]
+    # a heatmap takes a blend over density too
+    m.update_layer("pts_heatmap_layer", colormap=["#2f7ed8", "#c2185b"])
+    assert _paint(m, "pts_heatmap_layer")["heatmap-color"][0] == "interpolate"
+    with pytest.raises(ValueError, match="blend"):
+        m.update_layer("pts_circle_layer", colormap=["#00796b"])  # one colour is no blend
+
+
+def test_control_state_says_what_each_colouring_comes_back_to(m):
+    circle = next(s for s in m.layer_control().layers if s["id"] == "pts_circle_layer")
+    assert circle["color"]["palette"] == "Tiepolo" and circle["color"]["last_by"] == "value"
+    assert len(circle["color"]["blend"]) == 2  # a default blend before the layer had one
+    m.update_layer("pts_circle_layer", color_by=None)
+    circle = next(s for s in m.layer_control().layers if s["id"] == "pts_circle_layer")
+    # one colour now; switching back to a ramp grades by the column it had
+    assert circle["color"]["by"] is None and circle["color"]["last_by"] == "value"
+    # blends are not offered as palettes (the control has its own blend editor)
+    m.update_layer("pts_circle_layer", color_by="value", colormap=["#111111", "#eeeeee"])
+    assert all(isinstance(c["name"], str) for c in m.layer_control().colormaps)
+
+
 def test_wrong_arguments_raise_and_change_nothing(m):
     layer = _layer(m, "ln_line_layer")
     before = {k: dict(v) for k, v in layer.properties.items()}

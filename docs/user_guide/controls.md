@@ -17,7 +17,7 @@ m.add_filter("quakes", "MagType")                  # a multi-select on a categor
 
 controls = m.controls()                            # one synced widget per filter
 time_control = controls[("quakes", "DateTime")]    # display it anywhere
-mode = m.selection_mode_control("quakes")          # viewport / polygons / click / auto
+mode = m.selection_mode_control("quakes")          # viewport / polygons / click
 ```
 
 Then, in any other cell, plain Python or SQL over the map:
@@ -29,9 +29,10 @@ m.get_selection("quakes", mode.value).pl()         # -> any chart or KPI
 
 `get_selection` returns the raw features in the chosen selection, with the map's
 filters applied: the ones in view, inside the drawn polygons, or at the last click.
-`"auto"` picks the most specific thing the reader has done (a polygon, else a click,
-else the viewport), and `m.selection_scope("quakes", mode.value)` says which one that
-was. The mode control offers only the modes the source's `selected_by` allows.
+The mode control offers only the modes the source's `selected_by` allows, and the filter
+controls count the same selection (crossfilter): the quakes in view, in the polygons or
+at the click. There is deliberately no "auto" mode: a stray click would pin the
+selection to that click.
 
 There is no linking code to write: a brush filters the map, the map's selection getters
 honour the filter, and the cell re-runs because it references the control.

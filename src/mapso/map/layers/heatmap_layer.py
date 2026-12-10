@@ -1,8 +1,8 @@
 import matplotlib.colors as mcolors
 import numpy as np
 from maplibre import LayerType
-from pypalettes import load_cmap
 
+from mapso.map.helpers import resolve_cmap
 from mapso.map.layers.point_layer import PointLayer
 from mapso.map.sources import Source
 
@@ -25,7 +25,7 @@ class HeatmapLayer(PointLayer):
 
     def make_maplibre_color_property(self, colormap, color_by_col):
 
-        cmap = load_cmap(colormap)
+        cmap = resolve_cmap(colormap)  # a name or a blend (a list of colours)
 
         def set_color_alpha(color, val):
             color = (color[0], color[1], color[2], val)

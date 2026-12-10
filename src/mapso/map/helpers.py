@@ -159,16 +159,36 @@ def _cielab_lightness(rgb) -> float:
     return 116 * y ** (1 / 3) - 16 if y > 0.008856 else 903.3 * y
 
 
-def colormap_lightness_range(cmap_name: str) -> tuple[float, float]:
-    """(darkest, lightest) CIELAB L* over the colours of a pypalettes colormap."""
-    cmap = load_cmap(cmap_name)
+def resolve_cmap(colormap) -> mcolors.Colormap | None:
+    """A layer's colormap as a matplotlib colormap, or None when it is not one (a solid
+    colour). Either a pypalettes NAME ("Sunset2"), or a BLEND: a list of two or more
+    colours, interpolated linearly in that order (``["#00796b", "#f5b041"]``)."""
+    if isinstance(colormap, (list, tuple)):
+        if len(colormap) < 2:
+            return None
+        try:
+            return mcolors.LinearSegmentedColormap.from_list(
+                "blend", [mcolors.to_rgb(c) for c in colormap])
+        except (ValueError, TypeError):
+            return None
+    if not isinstance(colormap, str):
+        return None
+    try:
+        return load_cmap(colormap)
+    except Exception:
+        return None
+
+
+def colormap_lightness_range(cmap_name) -> tuple[float, float]:
+    """(darkest, lightest) CIELAB L* over the colours of a colormap (a name or a blend)."""
+    cmap = resolve_cmap(cmap_name)
     n = getattr(cmap, "N", 256)
     colors = cmap.colors if hasattr(cmap, "colors") else [cmap(i / max(n - 1, 1)) for i in range(n)]
     lightness = [_cielab_lightness(mcolors.to_rgb(c)) for c in colors]
     return min(lightness), max(lightness)
 
 
-def colormap_is_map_safe(cmap_name: str,
+def colormap_is_map_safe(cmap_name,
                          lightness_range: tuple[float, float] = map_config.COLORMAP_LIGHTNESS_RANGE) -> bool:
     """Does every colour of the palette sit clear of white and black?
 

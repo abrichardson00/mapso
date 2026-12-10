@@ -459,21 +459,24 @@ def _selectable_map(countries_df, selected_by=("bounds", "polygon", "click")):
     return m
 
 
-def test_auto_selection_picks_polygons_then_click_then_viewport(countries_df):
+def test_selection_is_the_mode_picked_never_what_was_done_last(countries_df):
     m = _selectable_map(countries_df)
     assert m.selection_modes("countries") == ["viewport", "polygons", "click"]
     assert m.selection_scope("countries") == "viewport"
     every = m.get_selection("countries").pl()
     assert len(every) == len(m.get_data_in_bounds("countries", full_resolution=True).pl()) > 0
 
+    # a click or a drawn polygon does not move the selection off the viewport (there is
+    # no "auto" mode: a stray click used to pin it to that click)
     _click(m, 2.35, 48.85)
-    assert m.selection_scope("countries") == "click"
-    assert m.selection_scope("countries", "viewport") == "viewport"  # a concrete mode stands
-
     m.handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
-    assert m.selection_scope("countries", "auto") == "polygons"
-    assert m.get_selection("countries").pl().equals(m.get_data_in_polygons("countries").pl())
+    assert m.selection_scope("countries") == "viewport"
+    assert m.selection_scope("countries", "polygons") == "polygons"
+    assert m.get_selection("countries", "polygons").pl().equals(
+        m.get_data_in_polygons("countries").pl())
+    with pytest.raises(ValueError, match="unknown selection mode"):
+        m.selection_scope("countries", "auto")
 
 
 def test_selection_modes_follow_selected_by(countries_df):
@@ -490,7 +493,7 @@ def test_selection_modes_follow_selected_by(countries_df):
 def test_selection_mode_control_offers_the_sources_modes(countries_df):
     m = _selectable_map(countries_df, selected_by=["bounds", "polygon"])
     control = m.selection_mode_control("countries", value="viewport")
-    assert [o["value"] for o in control.options] == ["viewport", "polygons", "auto"]
+    assert [o["value"] for o in control.options] == ["viewport", "polygons"]
     assert control.value == "viewport"
     assert m.selection_mode_control("countries") is control  # created once
 
@@ -506,4 +509,4 @@ def test_marimo_selection_mode_control_is_one_element(countries_df):
     m.add_data("countries", countries_df, selected_by=["bounds", "polygon", "click"])
     element = m.selection_mode_control("countries")
     assert m.selection_mode_control("countries") is element
-    assert element.value == "auto"
+    assert element.value == "viewport"
