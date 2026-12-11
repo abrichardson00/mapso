@@ -32,9 +32,9 @@ export const App = () => {
           </div>
           <p className="lede">
             64,000 quakes since 1990. Pan and zoom, brush the histograms, restyle the
-            quakes, draw a polygon or click a quake: every number here is a DuckDB query run
-            by Python in WebAssembly, with no server behind the page. See the{" "}
-            <a href="../../demos/08_earthquakes/" target="_top">notebook ↗</a> that drives it.
+            layer, draw a polygon or click a quake. Every number here is a DuckDB query run
+            by Python in WebAssembly in the browser. The logic is defined by this {" "}
+            <a href="../../demos/08_earthquakes/" target="_top">notebook ↗</a>.
           </p>
         </div>
 

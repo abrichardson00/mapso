@@ -15,6 +15,8 @@ docs_dir = "docs"
 site_dir = "site"
 # tokens.css: the accent + fonts, shared with the marimo-studio views
 extra_css = ["stylesheets/tokens.css", "stylesheets/extra.css"]
+# a hover menu of its pages under a nav tab (the Examples tab): javascripts/tab-menus.js
+extra_javascript = ["javascripts/tab-menus.js"]
 nav = [
   { "Overview" = "index.md" },
   { "User guide" = [
@@ -22,8 +24,13 @@ nav = [
     "user_guide/controls.md",
     "user_guide/overture.md",
   ] },
-  # one full-screen page: the Studio dashboard under the header and tabs
-  { "Demo" = "demos/index.md" },
+  # each example app is one full-screen page (a Studio dashboard under the header and
+  # tabs); the tab opens the overview, and hovering it lists the examples
+  { "Examples" = [
+    "examples/index.md",
+    { "Earthquakes demo app" = "examples/earthquakes.md" },
+    "examples/next.md",
+  ] },
   { "Reference" = [
     "reference/map.md",
     "reference/ui.md",

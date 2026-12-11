@@ -9,10 +9,10 @@ marimo-studio views as pages of their own.
 
 What goes where (scripts/export_wasm_demo.py: DEMOS):
 
-- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, embedded by
-  docs/demos/index.md with an iframe;
+- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, linked from its
+  Studio view ("notebook");
 - each Studio view, `marimo-studio view export --runtime wasm`ed into docs/studio/{name}/,
-  linked from that page (and linking back).
+  shown full screen by its page under docs/examples/ (e.g. examples/earthquakes.md).
 
 Both are gitignored and copied through by Zensical as plain static files, so the site is
 self-contained: a reader's browser runs Python (Pyodide), DuckDB and mapso itself.

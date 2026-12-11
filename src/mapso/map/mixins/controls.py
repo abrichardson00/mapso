@@ -4,6 +4,7 @@ the shared instance state set up in Map.__init__ (``_control_bindings``,
 
 from collections.abc import Callable
 
+from mapso.map import config as map_config
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
 from mapso.map.controls import FilterBinding, make_binding
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, wkt_envelope
@@ -96,6 +97,17 @@ class ControlsMixin:
             if scopes is None or self._crossfilter_scope(src) in scopes:
                 binding.refresh()
 
+    def _features_in(self, source: ParquetSource, tile_path, bbox) -> float:
+        """How many features a tile's rows inside ``bbox`` stand for (exact: the tile's
+        n_geoms_aggregated). Infinite when the tile can't be read."""
+        try:
+            n = self.duckdb_con.sql(
+                f"SELECT SUM(n_geoms_aggregated) FROM {source._read_sql(tile_path, bbox)} WHERE {bbox}"
+            ).fetchone()[0]
+        except Exception:
+            return float("inf")
+        return float(n or 0)
+
     def _crossfilter_scope(self, source_name: str) -> str:
         """What a source's controls count: 'viewport', or - when the source has a
         selection_mode_control - the selection it resolves to ('polygons', 'click')."""
@@ -161,6 +173,14 @@ class ControlsMixin:
             bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
         path, is_raw = source.path_for_zoom(zoom)
         bbox = source.bbox_sql(bounds_wkt)
+        if not static and selection is None and not is_raw:
+            # few enough features in view: count the raw ones, which bin exactly (see
+            # config.CROSSFILTER_FULL_RES_MAX_ROWS). The tile says how many cheaply - its
+            # n_geoms_aggregated counts are exact.
+            raw_path, _ = source.path_for_zoom(_FULL_RES_ZOOM)
+            if source._can_read_raw(bbox) and \
+                    self._features_in(source, path, bbox) <= map_config.CROSSFILTER_FULL_RES_MAX_ROWS:
+                zoom, path, is_raw = _FULL_RES_ZOOM, raw_path, True
         if selection is not None:
             predicate, envelope = selection
             if envelope is None:  # nothing selected: every count is 0

@@ -7,7 +7,7 @@ this starter.
 ## Project intent
 
 The public demo of mapso on its docs site: `scripts/build_docs.py` exports this view with
-the WASM runtime to `docs/studio/08_earthquakes/`, and `docs/demos/index.md` shows it in a
+the WASM runtime to `docs/studio/08_earthquakes/`, and `docs/examples/earthquakes.md` shows it in a
 full-screen iframe under the docs' header and tabs. Visitors are people evaluating mapso:
 the page must explain itself in one line and then let them play.
 

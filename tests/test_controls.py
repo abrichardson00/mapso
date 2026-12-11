@@ -132,15 +132,37 @@ def test_a_numeric_column_with_nulls_gets_a_range_control():
     assert m.controls()[("d", "speed")].domain[1] == 499.0
 
 
-def test_crossfilter_spreads_a_tile_time_bucket_over_its_bins(m):
+def test_crossfilter_spreads_a_tile_time_bucket_over_its_bins(m, monkeypatch):
     # on a tile `ts` holds month STARTS; binned on the start alone, each month's count
-    # piled into one histogram bin and left the next ~7 empty - a comb under the brush
+    # piled into one histogram bin and left the next ~7 empty - a comb under the brush.
+    # (A budget of 0 makes the crossfilter read the tile: 3000 rows would be read raw.)
+    monkeypatch.setattr("mapso.map.config.CROSSFILTER_FULL_RES_MAX_ROWS", 0)
     assert m.sources["ev"].layout.time_bucket == {"ts": "month"}
     t = m.controls()[("ev", "ts")]
     assert sum(t.current["count"]) == pytest.approx(3000)  # spreading keeps every row
     static = sum(1 for c in t.bins["count"] if c)
     assert sum(1 for c in t.current["count"] if c) >= 0.9 * static
     assert all(min(abs(x - b) for b in t.bins["x"]) < t.bins["width"] for x in t.current["x"])
+
+
+def test_with_everything_in_view_every_bar_is_full():
+    # few enough features in view are counted RAW: a tile's counts are exact in total but
+    # not per bin (time buckets spread over bins, a measure's per-group mean), so every
+    # bar looked a little short of its total with the whole dataset in view
+    df = synthetic.timestamped_points(n=3000, span_hours=24 * 365, bbox=(-10, 35, 30, 65))
+    m = Map()
+    m.add_data("ev", df, simplification=AGG_POLICY)
+    m.add_layer("ev", "circle")
+    m.add_filter("ev", "ts")
+    m.add_filter("ev", "value", filter_type="range")
+    m.show()
+    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": WORLD}})
+    assert m._crossfilter_read("ev", "x")[3] is False  # not aggregated: the raw rows
+    for column in ("ts", "value"):
+        c = m.controls()[("ev", column)]
+        lo, w = c.domain[0], c.bins["width"]
+        current = {round((x - lo) / w): n for x, n in zip(c.current["x"], c.current["count"], strict=True)}
+        assert [current.get(round((x - lo) / w), 0) for x in c.bins["x"]] == c.bins["count"], column
 
 
 def test_a_column_with_few_values_gets_one_bar_per_value():

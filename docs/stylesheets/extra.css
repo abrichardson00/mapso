@@ -60,7 +60,7 @@
   box-shadow: none;
 }
 
-/* ---- full-screen demo (docs/demos/index.md) -----------------------------------------
+/* ---- full-screen example (docs/examples/earthquakes.md) -----------------------------
    The Studio dashboard fills the window below the sticky header and tabs, which stay:
    the page drops its title, sidebars, footer and content padding, and the iframe takes
    the rest of the viewport. The header and tabs are each 2.4rem; under 76.25em the tabs
@@ -74,6 +74,12 @@
 .md-content__inner:has(.mapso-fullscreen) {
   margin: 0;
   padding: 0;
+}
+
+/* no breadcrumbs ("Overview › Examples") above an example app: the Examples tab is
+   already the way back, and they would push the frame past the bottom of the window */
+.md-main:has(.mapso-fullscreen) .md-path {
+  display: none;
 }
 
 .md-content__inner:has(.mapso-fullscreen)::before,
@@ -102,4 +108,85 @@ body:has(.mapso-fullscreen) .md-footer {
   .mapso-fullscreen {
     height: calc(100dvh - 4.8rem);
   }
+}
+
+/* ---- tab menus (javascripts/tab-menus.js) -------------------------------------------
+   A tab with a menu (Examples) lists its section's pages on hover or keyboard focus.
+   The tab bar scrolls sideways, and its list has `contain: content` (paint containment)
+   and a mask-image (the scroll fade at its edges): each of them clips the menu. The bar
+   has room for every tab at the widths that show tabs (76.25em and up), so it needs
+   none of them. */
+
+.md-tabs,
+.md-tabs__list {
+  overflow: visible;
+}
+
+.md-tabs__list {
+  contain: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.mapso-tab--menu {
+  position: relative;
+}
+
+.mapso-tab--menu > .md-tabs__link::after {
+  content: "";
+  display: inline-block;
+  width: 0.3rem;
+  height: 0.3rem;
+  margin: 0 0 0.15rem 0.4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+
+.mapso-tab-menu {
+  position: absolute;
+  top: 100%;
+  left: -0.6rem;
+  z-index: 10;
+  min-width: 12rem;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  background: var(--md-default-bg-color);
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 0.12);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-0.2rem);
+  transition: opacity 0.12s, transform 0.12s, visibility 0s 0.12s;
+}
+
+.mapso-tab--menu:hover > .mapso-tab-menu,
+.mapso-tab--menu:focus-within > .mapso-tab-menu {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.mapso-tab-menu a {
+  display: block;
+  padding: 0.45rem 0.7rem;
+  border-radius: calc(var(--brand-radius) - 0.15rem);
+  color: var(--md-default-fg-color);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.mapso-tab-menu a:hover,
+.mapso-tab-menu a:focus-visible {
+  color: var(--brand-accent);
+  background: var(--brand-accent-light);
+}
+
+.mapso-tab-menu a.active {
+  color: var(--brand-accent);
+  font-weight: 600;
 }

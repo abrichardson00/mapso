@@ -26,6 +26,15 @@ MIN_ZOOM_SIMPLIFIED = 4
 # full-resolution (base) data - used by full_resolution selection queries.
 FULL_RES_ZOOM = 10 ** 9
 
+# The synced controls' crossfilter counts the raw features in view while there are at most
+# this many, and the zoom-matched tile only past it. A tile's counts are exact in total
+# but not per bin: a time dimension holds bucket starts (spread evenly over the bins they
+# span) and a measure holds each group's MEAN, so counts land in the wrong bins - the
+# earthquakes demo's histograms moved ~10-14k of 64k quakes and looked short of their
+# totals with the whole catalogue in view. A grouped count over this many rows is quick,
+# in Pyodide too.
+CROSSFILTER_FULL_RES_MAX_ROWS = 250_000
+
 
 # ---- vector tiles (add_data(render="mvt"), see sources/parquet/tiles.py) ----------------
 # The MVT grid: coordinates are quantised to MVT_EXTENT units per tile side, and features

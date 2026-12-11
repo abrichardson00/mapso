@@ -11,7 +11,7 @@ hide:
 Large geospatial datasets on a map in your notebook - fast at every zoom - and back out
 as dataframes for whatever you select.
 
-[Try the demo](demos/index.md){ .md-button .md-button--primary }
+[Try the demo](examples/earthquakes.md){ .md-button .md-button--primary }
 [User guide](user_guide/index.md){ .md-button }
 
 </div>

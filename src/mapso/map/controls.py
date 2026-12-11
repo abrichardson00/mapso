@@ -135,6 +135,13 @@ class RangeBinding(FilterBinding):
         else:
             xs = [to_wire(x, self.is_time) for x in histogram[self.column].to_list()]
             counts = histogram["count"].to_list()
+        if self.is_time and not self.per_value and len(xs) > 1:
+            # the scan's bin grid runs from the data's true MIN to its MAX (bin 0 starts
+            # at the min; the max is alone in the last bar). The column's min/max can be
+            # coarser (the earthquakes' 02:03 min is 00:00 there), and a crossfilter
+            # binned on those put a few rows a bin over: grey slivers with everything in
+            # view. refresh() bins raw timestamps on this grid instead.
+            self._time_grid = (xs[0] / 1000, xs[-1] / 1000)
         return {"x": xs, "count": counts, "width": self._bin_width(xs), "per_value": self.per_value}
 
     def _bin_width(self, xs: list[float]) -> float:
@@ -202,8 +209,12 @@ class RangeBinding(FilterBinding):
                 xs = [self.wire_lo + b / HISTOGRAM_BINS * span for b, _ in rows]
             else:
                 expr = f"epoch({q})" if self.is_time else q
-                lo = f"epoch(TIMESTAMP '{self.lo}')" if self.is_time else repr(float(self.lo))
-                hi = f"epoch(TIMESTAMP '{self.hi}')" if self.is_time else repr(float(self.hi))
+                grid = getattr(self, "_time_grid", None)
+                if self.is_time and grid is not None:  # the scanned histogram's own grid
+                    lo, hi = repr(grid[0]), repr(grid[1])
+                else:
+                    lo = f"epoch(TIMESTAMP '{self.lo}')" if self.is_time else repr(float(self.lo))
+                    hi = f"epoch(TIMESTAMP '{self.hi}')" if self.is_time else repr(float(self.hi))
                 rows = self.map.duckdb_con.sql(
                     f"SELECT CAST(FLOOR({HISTOGRAM_BINS} * ({expr} - {lo}) / NULLIF({hi} - {lo}, 0)) AS INTEGER) AS b, "
                     f"{count} AS c FROM {read} {where} AND {q} IS NOT NULL GROUP BY b ORDER BY b"

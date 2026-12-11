@@ -526,16 +526,22 @@ viewport and click selections all run in the page.
 a `prepare(public_dir)` that builds its tile sets, and optionally a marimo-studio view.
 Each is exported twice into gitignored folders Zensical copies through as static files:
 - `marimo export html-wasm` -> `docs/demos/{name}/`: the notebook on a page of its own,
-  linked from the dashboard ("Open as a notebook"). The export's `CLAUDE.md` (marimo's
+  linked from the dashboard's description ("notebook"). The export's `CLAUDE.md` (marimo's
   assistant prompt) is deleted.
 - `marimo-studio view export --runtime wasm` -> `docs/studio/{name}/`, shown FULL SCREEN
-  by `docs/demos/index.md`: an iframe filling the window under the docs' sticky header and
+  by its page under `docs/examples/` (`earthquakes.md`): an iframe filling the window under the docs' sticky header and
   tabs (`navigation.tabs.sticky`; extra.css `.mapso-fullscreen` hides the page's title,
   sidebars, footer and padding, and sizes it `100dvh - 4.8rem`, `- 2.4rem` below 76.25em
   where the tabs hide). Links out of a view need `target="_top"` (or Studio's link router
   takes them); the view hides its "back to docs" link and its own theme toggle when framed (the
 docs' header switches the theme). Each iframe boots its
   own Pyodide, so one demo per page.
+- **The Examples tab** (zensical.toml nav): `examples/index.md` (cards) plus one page per
+  example app. Hovering the tab lists them: `docs/javascripts/tab-menus.js` builds the
+  menu from the nav tree every page carries (the mobile drawer), re-run on `document$`
+  after each instant navigation, for the tabs named in `MENU_TABS`. Zensical's templates
+  are compiled into its binary, hence a script rather than a template override; the tab
+  bar's `overflow` is set visible in extra.css or the menu is clipped.
 
 **Studio's WASM runtime breaks `mo.notebook_location()`** (marimo-studio 0.4.1): the notebook
 runs in a worker started from a `data:` URL, so notebook_location() IS that data: URL and
@@ -605,7 +611,13 @@ So the controls are built like `MapWidget`:
   change every control re-counts its bins for the viewport and the OTHER filters on its
   source (`_crossfilter_read`: the zoom-matched tile, bbox-pruned, with the render's
   time-bucket widening/weighting, `exclude=` on the filter-SQL builders) and pushes them
-  as its `current` trait. Exact for dimensions and at full resolution; a measure on an
+  as its `current` trait. While the viewport holds at most
+  `config.CROSSFILTER_FULL_RES_MAX_ROWS` (250k) features - counted from the tile's
+  n_geoms_aggregated, exact and cheap - it reads the RAW rows instead: a tile's counts
+  are exact in total but not per bin (bucket starts spread over bins, a measure's
+  per-group mean), so with everything in view every bar looked short of its total. Raw
+  time counts are binned on the scanned histogram's own grid (`_time_grid`: its first
+  and last bars are the data's true min/max; the column's min can be coarser). Exact for dimensions and at full resolution; a measure on an
   aggregated tile is binned by its per-bin mean (the render's estimate). The JS matches
   current bins to the scanned histogram by bin INDEX, not x (float rounding). A time
   dimension read from a TILE holds bucket starts: each bucket's count is spread over the
