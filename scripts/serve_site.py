@@ -34,6 +34,15 @@ class PagesLikeHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
+    def handle(self) -> None:
+        # a browser that drops a request mid-response (a cancelled fetch: shinylive's
+        # service worker and MapLibre both do it while loading) is routine, not an error:
+        # without this every one prints a BrokenPipeError traceback
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def end_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Accept-Ranges", "bytes")

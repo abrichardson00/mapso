@@ -354,6 +354,79 @@ class DataSourcesMixin:
             raise ValueError(f"{name!r} is not a built source")
         return str(export_tileset(source, directory))
 
+    def export_pmtiles(self, name: str, path, min_zoom: int = 0, max_zoom: int | None = None, *,
+                       filtered: bool = True, max_tiles: int | None = None, budget: int | None = None,
+                       layers: tuple[str, ...] = ("features", "centroids"), columns=None) -> dict:
+        """
+        Write a source's vector tiles to ONE PMTiles file, for a website with no Python:
+        plain MapLibre GL JS reads it with the pmtiles protocol, from any static host that
+        answers HTTP Range requests (see :meth:`export_html` for a ready page). Needs the
+        optional ``pmtiles`` package and DuckDB's spatial extension.
+
+        The tiles are the ones the live map serves (``render="mvt"``): the same pyramid
+        level per zoom, per-tile feature budget, and the two MVT layers ``features`` and
+        ``centroids``. Every tile from `min_zoom` to `max_zoom` that a feature's bounding
+        box touches is encoded; empty ones are skipped.
+
+        :param name: a built source (add_data, or add_tiles where spatial is available).
+        :param path: the .pmtiles file to write (its folder is created).
+        :param min_zoom: the coarsest zoom written (default 0).
+        :param max_zoom: the deepest zoom written; MapLibre over-zooms it beyond. Default:
+            one past the pyramid's top level for point data - the first zoom that reads
+            full resolution, which over-zooms exactly - and three past it for lines and
+            polygons, whose vertices are quantised to each tile's grid (capped at 16). A
+            source with no pyramid defaults to 10. The default gives way to `max_tiles`:
+            it stops at the deepest zoom whose estimate fits (an explicit one raises).
+        :param filtered: True (default) exports what the map shows now: its active
+            server-side filters apply, as they do to the live tiles. False snapshots every
+            row. Client-side filters are layer filters, carried by :meth:`export_html`.
+        :param max_tiles: refuse when the tile count is ESTIMATED above this (default
+            20,000): counts grow ~4x per zoom. Raise it when you mean it.
+        :param budget: features per tile before a denser tile steps to a coarser level
+            (default config.TILE_FEATURE_BUDGET, as for the live tiles).
+        :param layers: the MVT layers written: "features" (fill / line / extrusion
+            layers) and/or "centroids" (circle / heatmap / text). Default both.
+        :param columns: the feature properties written (default all).
+            ``n_geoms_aggregated`` and ``geom_type`` are always kept. export_html passes
+            just what its layers and tooltips read - often most of the file.
+        :returns: a summary: path, tiles written, bytes, zoom range, bounds, seconds.
+        """
+        from mapso.map import static_export
+
+        options = {}
+        if max_tiles is not None:
+            options["max_tiles"] = max_tiles
+        if budget is not None:
+            options["budget"] = budget
+        return static_export.export_pmtiles(self, name, path, min_zoom, max_zoom, filtered=filtered,
+                                            layers=layers, columns=columns, **options)
+
+    def export_html(self, names, directory, *, title: str | None = None, tooltips: bool = True,
+                    **pmtiles_options) -> dict:
+        """
+        Export sources as a static web page: ``{directory}/index.html`` plus one
+        ``{name}.pmtiles`` per source (:meth:`export_pmtiles`). The page is plain MapLibre
+        GL JS + the pmtiles protocol (both from a CDN) drawing the map's current layers
+        for those sources - their paint, layout, visibility and client-side filters - over
+        the map's basemap, with hover tooltips. No filters, controls or selections: nothing
+        behind the page re-queries the data.
+
+        Serve the folder from any static host that supports HTTP Range requests (GitHub
+        Pages, S3, Netlify, nginx; not ``file://``), or embed it with an iframe.
+
+        :param names: a source name, or a list of them (drawn in the map's layer order).
+        :param directory: the folder to write (created if missing).
+        :param title: the page title (default: the source names).
+        :param tooltips: include the layers' hover tooltips (default True).
+        :param pmtiles_options: passed to :meth:`export_pmtiles` (min_zoom, max_zoom,
+            filtered, max_tiles, budget).
+        :returns: ``{"index": path, "pmtiles": {name: export_pmtiles summary}}``.
+        """
+        from mapso.map import static_export
+
+        return static_export.export_html(self, names, directory, title=title, tooltips=tooltips,
+                                         **pmtiles_options)
+
     def add_tiles(
         self,
         name: str,
@@ -374,8 +447,10 @@ class DataSourcesMixin:
 
         :param name: a name for the source.
         :param location: the tile set's directory, or its URL (http/https - e.g.
-            ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). Files
-            are downloaded on first use.
+            ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). Read
+            with HTTP range requests (httpfs natively; in Pyodide an XHR filesystem,
+            which needs fsspec), so a viewport fetches only the row groups it needs;
+            without either, each file is downloaded whole on first use.
         :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list.
         :param render: as for :meth:`add_data`; 'mvt' needs the spatial extension, so
             without it (Pyodide) the tile set renders as GeoJSON.
@@ -391,18 +466,32 @@ class DataSourcesMixin:
         self._register_source(name, selected_by)
         LOGGER.info("add_tiles %r: %.3fs total", name, time.perf_counter() - t_start)
 
-    def add_dynamic_data(self, name: str):
+    def add_dynamic_data(
+        self,
+        name: str,
+        data=None,
+        selected_by: Literal["bounds", "polygon", "click"] | list[Literal["bounds", "polygon", "click"]] | None = None,
+        geometry=None,
+        crs=None,
+    ):
         """
-        Create a 'dynamic' data source, whose data can be repeatedly updated via
-        set_data(name, data). If plotting a large dataset, you should create a static data
-        source instead with add_data()
+        Create a 'dynamic' data source, whose data can be replaced at any time with
+        ``set_data(name, data)`` - e.g. the result of a query on another source, re-run
+        on every click. Its whole dataset is sent to the browser as GeoJSON on each
+        ``set_data``, so keep it small (thousands of features, not millions): for large
+        data use add_data(), which builds a zoom pyramid.
 
         :param name: name of the dynamic data source
-        :type name: str
+        :param data: optional initial data (anything add_data accepts); omitted, the
+            source starts empty
+        :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list
+        :param geometry: as for add_data, for ``data``
+        :param crs: as for add_data, for ``data``
         """
         self.sources[name] = DynamicDataFrameSource(name, self.duckdb_con)
-        self.layers.setdefault(name, {})
-        self.filters.setdefault(name, {})
+        self._register_source(name, selected_by)
+        if data is not None:
+            self.set_data(name, data, geometry=geometry, crs=crs)
 
     def set_data(self, name: str, data, geometry=None, crs=None):
         """
@@ -422,11 +511,17 @@ class DataSourcesMixin:
         source: DynamicDataFrameSource = self.sources[name]
         source.set_data(data, geometry=geometry, crs=crs)
         self._push_source_data(name)
+        # the bounds selection reads the data directly; polygon selections are cached
+        # relations over the source's table, which still read the new rows
+        for polygon_id in list(getattr(self, "drawn_polygons", {})):
+            self._update_selection_data(name, polygon_id)
 
     def _push_source_data(self, name: str, world: bool = False):
         """Push a source's current (or cached whole-world) GeoJSON to every layer on it and
         refresh their data-driven properties."""
         if self.is_tiled(name):  # the browser fetches a tiled source's data itself
+            return
+        if getattr(self, "m", None) is None:  # not shown yet: show() sends the data
             return
         source = self.sources[name]
         for layer_name, layer in self.layers[name].items():
@@ -442,7 +537,7 @@ class DataSourcesMixin:
         if name not in self.sources:
             raise ValueError(f"{name} not in self.sources...")
         if not isinstance(self.sources[name], ParquetSource):
-            raise ValueError(f"{name} is not a dynamic source. You can't set its data.")
+            raise ValueError(f"{name} is not a built (add_data) source, so it has no layer data to replace.")
 
         self.sources[name].set_geojson_frame(data.pl())
         self._push_source_data(name)

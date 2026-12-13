@@ -22,19 +22,29 @@ nav = [
   { "User guide" = [
     "user_guide/index.md",
     "user_guide/controls.md",
+    "user_guide/jupyter.md",
     "user_guide/overture.md",
+    "user_guide/shiny.md",
+    "user_guide/embedding.md",
   ] },
-  # each example app is one full-screen page (a Studio dashboard under the header and
-  # tabs); the tab opens the overview, and hovering it lists the examples
+  # an example topic is a section of full-screen pages, one per way of running it (each
+  # an iframe under the header and tabs); the tab opens the overview, and hovering it
+  # lists the topics, each with a submenu of its pages (javascripts/tab-menus.js)
   { "Examples" = [
     "examples/index.md",
-    { "Earthquakes demo app" = "examples/earthquakes.md" },
-    "examples/next.md",
+    { "California earthquakes" = [
+      { "Dashboard (marimo Studio)" = "examples/earthquakes/dashboard.md" },
+      { "Notebook (marimo)" = "examples/earthquakes/marimo.md" },
+      { "Notebook (Jupyter)" = "examples/earthquakes/jupyter.md" },
+      { "App (Shiny)" = "examples/earthquakes/shiny.md" },
+    ] },
+    "examples/notebooks.md",
   ] },
   { "Reference" = [
     "reference/map.md",
     "reference/ui.md",
   ] },
+  { "Roadmap" = "roadmap.md" },
 ]
 
 [project.theme]

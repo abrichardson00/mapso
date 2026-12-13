@@ -176,23 +176,38 @@ class StorageMixin:
     # ---- writes ---------------------------------------------------------------------
 
     def _write_parquet(self, table: str, path: str):
-        # ORDER BY location so parquet row-group min/max on the bbox columns are tight,
-        # which is what lets viewport queries skip row groups instead of full-scanning.
-        # Partition columns are hive metadata (they live in the directory names), so they
-        # are excluded from the file contents - the read restores them from the paths.
+        # Rows are written in HILBERT order of their bbox centre (over the file's own
+        # extent), so parquet row-group min/max on the bbox columns are tight in BOTH axes:
+        # that is what lets a viewport query skip row groups instead of full-scanning, and
+        # what keeps a range read over HTTP (a URL tile set) to a few row groups. The old
+        # ORDER BY lat, lon made each row group a latitude band spanning the dataset's whole
+        # width - a city viewport over Benelux roads z12 still read most of a band.
+        # Row groups are small (config.PARQUET_ROW_GROUP_SIZE) for the same reason.
+        # The bbox centre is the point itself for a point; it is also where the cascade
+        # places lines/polygons. Partition columns are hive metadata (they live in the
+        # directory names), so they are excluded from the file contents - the read
+        # restores them from the paths.
         exclude = ", ".join('"' + c + '"' for c in ["geom", "centroid", *self._partition_columns])
         self.con.execute(f"""
             COPY (
-                SELECT
-                    * EXCLUDE ({exclude}),
-                    {self._encoding.stored_geom_expr},
-                    ST_XMin(geom) AS xmin, ST_XMax(geom) AS xmax,
-                    ST_YMin(geom) AS ymin, ST_YMax(geom) AS ymax,
-                    ST_X(centroid) AS centroid_lng, ST_Y(centroid) AS centroid_lat
-                FROM {table}
-                WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-                ORDER BY ST_Y(centroid), ST_X(centroid)
-            ) TO '{path}' (FORMAT PARQUET);
+                WITH stored AS (
+                    SELECT
+                        * EXCLUDE ({exclude}),
+                        {self._encoding.stored_geom_expr},
+                        ST_XMin(geom) AS xmin, ST_XMax(geom) AS xmax,
+                        ST_YMin(geom) AS ymin, ST_YMax(geom) AS ymax,
+                        ST_X(centroid) AS centroid_lng, ST_Y(centroid) AS centroid_lat
+                    FROM {table}
+                    WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+                ),
+                extent AS (
+                    SELECT {{'min_x': min(xmin), 'min_y': min(ymin),
+                             'max_x': max(xmax), 'max_y': max(ymax)}}::BOX_2D AS box
+                    FROM stored
+                )
+                SELECT stored.* FROM stored, extent
+                ORDER BY ST_Hilbert((xmin + xmax) / 2, (ymin + ymax) / 2, extent.box)
+            ) TO '{path}' (FORMAT PARQUET, ROW_GROUP_SIZE {config.PARQUET_ROW_GROUP_SIZE});
         """)
 
     def _partition_dir(self, spec: dict) -> str:

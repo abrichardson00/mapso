@@ -44,61 +44,19 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 OUT = ROOT / "temp" / "wasm_demo"
 # the notebooks install the wheel by this exact name (a WASM page can't list a directory)
-WHEEL = "duckdb_tile_server-0.1.0-py3-none-any.whl"
+WHEEL = "mapso-0.1.0-py3-none-any.whl"
 # files `marimo export html-wasm` writes that a published page doesn't need
 # (CLAUDE.md is marimo's AI-assistant prompt, not ours)
 UNPUBLISHED = ["CLAUDE.md"]
 # the line a Studio export rewrites (see the module docstring)
 PUBLIC_URL_LINE = "    PUBLIC_URL = None\n"
-# the brand tokens, shared with the docs site and the Studio views
-TOKENS = ROOT / "docs" / "stylesheets" / "tokens.css"
-FONTS = ("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700"
-         "&family=JetBrains+Mono:wght@400;500&display=swap")
-# Injected into an html-wasm export's <head>, so a notebook embedded in a docs page wears
-# the site's theme and follows its light/dark choice like a Studio view does
-# (examples/studio/08_earthquakes/dashboard/src/lib/theme.ts - same storage key, same
-# rules; read-only here, the docs page around it has the toggle). The page lives at
-# {site}/demos/{name}/, so the site root is two levels up.
-THEME_SCRIPT = """(() => {
-  const key = new URL("../../", location.href).pathname + ".__palette";
-  const media = matchMedia("(prefers-color-scheme: dark)");
-  const scheme = () => {
-    try {
-      const palette = JSON.parse(localStorage.getItem(key) || "null");
-      if (palette?.color?.scheme === "slate") return "dark";
-      if (palette?.color?.scheme === "default") return "light";
-    } catch {}
-    return media.matches ? "dark" : "light";
-  };
-  const apply = () => {
-    const dark = scheme() === "dark", root = document.documentElement;
-    root.classList.toggle("dark", dark);
-    root.classList.toggle("dark-theme", dark);
-    root.style.colorScheme = dark ? "dark" : "light";
-  };
-  apply();
-  addEventListener("storage", (event) => { if (event.key === key) apply(); });
-  media.addEventListener("change", apply);
-})();"""
-# marimo's tokens from the brand ones (as the Studio view's style.css does)
-MARIMO_TOKENS = """html:root {
-  --background: var(--brand-bg); --foreground: var(--brand-fg);
-  --card: var(--brand-bg); --card-foreground: var(--brand-fg);
-  --muted: var(--brand-bg-subtle); --muted-foreground: var(--brand-fg-muted);
-  --border: var(--brand-border); --primary: var(--brand-accent);
-  --text-font: var(--brand-font-text); --heading-font: var(--brand-font-text);
-  --monospace-font: var(--brand-font-code);
-}
-body { background: var(--brand-bg); color: var(--brand-fg); }"""
 
 
 def _earthquakes(public: Path) -> None:
-    """08's map: the tile set of the committed catalogue, plus the catalogue itself (the
-    notebook compares the selection with the whole of it)."""
+    """08's map: the tile set of the committed catalogue."""
     from mapso.map import Map
 
     catalogue = ROOT / "data" / "california_earthquakes.parquet"
-    shutil.copyfile(catalogue, public / "earthquakes.parquet")
     builder = Map()
     builder.add_data("quakes", str(catalogue))
     builder.export_tiles("quakes", public / "tiles" / "quakes")
@@ -155,27 +113,29 @@ def export_html_wasm(name: str, stage: Path, site: Path) -> Path:
     notebook = stage / DEMOS[name].notebook
     print(f"{name}: exporting the notebook to WebAssembly ...", flush=True)
     shutil.rmtree(site, ignore_errors=True)
+    # edit mode: the reader sees the code and can change and re-run cells in the page.
+    # It keeps marimo's own light theme: the docs' theme (light/dark) is not applied.
     # marimo's own output tells you to start `python -m http.server`: not needed here
     subprocess.run([sys.executable, "-m", "marimo", "export", "html-wasm", str(notebook),
-                    "-o", str(site), "--mode", "run", "--no-show-code"], check=True,
+                    "-o", str(site), "--mode", "edit"], check=True,
                    stdout=subprocess.DEVNULL)
     if not (site / "public" / WHEEL).exists():
         shutil.copytree(stage / "public", site / "public", dirs_exist_ok=True)
     for extra in UNPUBLISHED:
         (site / extra).unlink(missing_ok=True)
-    apply_theme(site / "index.html")
+    run_on_open(site / "index.html")
     return site
 
 
-def apply_theme(page: Path) -> None:
-    """Give an exported page the site's theme: fonts, tokens and the light/dark follower."""
+def run_on_open(page: Path) -> None:
+    """Make an edit-mode page run its cells when it opens. The export writes marimo's
+    DEFAULT config into the page (not the exporting user's), whose auto_instantiate is
+    false, and an edit-mode page obeys it: nothing ran until the reader pressed run."""
     html = page.read_text()
-    head = (f'<link rel="stylesheet" href="{FONTS.replace("&", "&amp;")}" />\n'
-            f"<style>\n{TOKENS.read_text()}\n{MARIMO_TOKENS}\n</style>\n"
-            f"<script>\n{THEME_SCRIPT}\n</script>\n")
-    if html.count("</head>") != 1:
-        raise SystemExit(f"{page}: expected one </head> to inject the theme before")
-    page.write_text(html.replace("</head>", head + "</head>"))
+    off = '"auto_instantiate": false'
+    if html.count(off) != 1:
+        raise SystemExit(f"{page}: expected one {off} in the page's marimo config")
+    page.write_text(html.replace(off, '"auto_instantiate": true'))
 
 
 def with_public_url(source: str, url: str) -> str:

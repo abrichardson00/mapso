@@ -66,8 +66,13 @@ class BuildMixin:
 
         # A cached build is reused only when the DATA and the pipeline settings both still
         # match (see _load_cached_build); otherwise everything below runs as normal.
-        fingerprint = self._data_fingerprint(data) if self._cache_is_usable() else None
-        if fingerprint is not None and not rebuild and self._load_cached_build(fingerprint):
+        # Taken for a throwaway build too (cheap next to the build: row hashes for small
+        # inputs, file stats / a count for big ones), so Map.refresh() can tell whether
+        # the input changed even when nothing is persisted (is_stale).
+        fingerprint = None if self._parquet_url is not None else self._data_fingerprint(data)
+        self._built_fingerprint = fingerprint
+        if (self._cache_is_usable() and fingerprint is not None and not rebuild
+                and self._load_cached_build(fingerprint)):
             steps.append(("reuse cached build", 0.0))
             timed("column scan (stats)", self.scan_columns)
             timed("initial render", self._setup_render)
@@ -103,7 +108,7 @@ class BuildMixin:
         else:
             timed("simplified tables (cascade)", self._generate_simplified_tables)
             timed("export parquet", self._export_parquet)
-        if fingerprint is not None:
+        if fingerprint is not None and self._cache_is_usable():
             # written last: the partitioned build rmtree's _src_dir before writing
             self._write_manifest(fingerprint)
         timed("column scan (stats)", self.scan_columns)

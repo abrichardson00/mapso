@@ -9,12 +9,17 @@ marimo-studio views as pages of their own.
 
 What goes where (scripts/export_wasm_demo.py: DEMOS):
 
-- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, linked from its
-  Studio view ("notebook");
+- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, shown full screen
+  by examples/earthquakes/marimo.md and linked from its Studio view ("notebook");
 - each Studio view, `marimo-studio view export --runtime wasm`ed into docs/studio/{name}/,
-  shown full screen by its page under docs/examples/ (e.g. examples/earthquakes.md).
+  shown full screen by examples/earthquakes/dashboard.md;
+- the Shiny example (examples/shiny/app.py), `shinylive export`ed into docs/shinylive/
+  (scripts/export_shinylive.py), shown full screen by examples/earthquakes/shiny.md;
+- the Jupyter example (examples/jupyter/earthquakes.ipynb), `jupyter lite build` into
+  docs/jupyterlite/ (scripts/export_jupyterlite.py), shown full screen by
+  examples/earthquakes/jupyter.md.
 
-Both are gitignored and copied through by Zensical as plain static files, so the site is
+All are gitignored and copied through by Zensical as plain static files, so the site is
 self-contained: a reader's browser runs Python (Pyodide), DuckDB and mapso itself.
 
 A Studio view has the absolute URL of its public/ folder baked in (see
@@ -37,6 +42,9 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from export_jupyterlite import export_jupyterlite  # noqa: E402
+from export_shinylive import NAME as SHINY_APP  # noqa: E402
+from export_shinylive import export_shinylive  # noqa: E402
 from export_wasm_demo import DEMOS, EXAMPLES, ROOT, export_demos  # noqa: E402
 from serve_site import free_port, serve_forever  # noqa: E402
 
@@ -44,6 +52,8 @@ DOCS = ROOT / "docs"
 SITE = ROOT / "site"
 DEMOS_DIR = DOCS / "demos"
 STUDIO_DIR = DOCS / "studio"
+SHINYLIVE_DIR = DOCS / "shinylive"
+JUPYTERLITE_DIR = DOCS / "jupyterlite"
 TOKENS = DOCS / "stylesheets" / "tokens.css"
 
 
@@ -75,7 +85,11 @@ def main() -> int:
                         help="the URL the site will be served at (default: zensical.toml's site_url)")
     parser.add_argument("--no-demos", action="store_true", help="skip exporting the WASM demos")
     parser.add_argument("--demo", action="append", choices=sorted(DEMOS),
-                        help="export only this demo (repeatable; default: all)")
+                        help="export only this marimo demo (repeatable; default: all)")
+    parser.add_argument("--no-shinylive", action="store_true",
+                        help="skip exporting the Shiny app (shinylive)")
+    parser.add_argument("--no-jupyterlite", action="store_true",
+                        help="skip exporting the Jupyter notebook (JupyterLite)")
     args = parser.parse_args()
 
     port = free_port(args.port) if args.serve else None
@@ -84,13 +98,26 @@ def main() -> int:
     base = args.base_url or (f"http://127.0.0.1:{port}/" if args.serve else site_url())
     base = base if base.endswith("/") else base + "/"
 
+    tools = [Path(sys.executable).parent / tool for tool in ("marimo-studio", "shinylive", "zensical")]
+    if missing_tools := [tool.name for tool in tools if not tool.exists()]:
+        raise SystemExit(f"{', '.join(missing_tools)} not installed: the docs build needs the "
+                         "`docs` extra (`uv sync`, whose dev group includes it, or "
+                         "`uv sync --extra docs`)")
     sync_tokens()
     if not args.no_demos:
         print(f"exporting the demos for {base}", flush=True)
         export_demos(DEMOS_DIR, STUDIO_DIR, f"{base}studio/", args.demo)
+        if not args.no_shinylive:
+            export_shinylive(SHINYLIVE_DIR)
+        if not args.no_jupyterlite:
+            export_jupyterlite(JUPYTERLITE_DIR)
     missing = [name for name in DEMOS if not (DEMOS_DIR / name / "index.html").exists()]
     missing += [f"studio/{name}" for name, demo in DEMOS.items()
                 if demo.studio_view and not (STUDIO_DIR / name / "index.html").exists()]
+    if not (SHINYLIVE_DIR / SHINY_APP / "index.html").exists():
+        missing.append(f"shinylive/{SHINY_APP}")
+    if not (JUPYTERLITE_DIR / "notebooks" / "index.html").exists():
+        missing.append("jupyterlite")
     if missing:
         print(f"warning: demos not exported yet (their pages will be empty): {missing}", flush=True)
 

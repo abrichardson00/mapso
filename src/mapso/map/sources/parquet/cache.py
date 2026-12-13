@@ -29,7 +29,10 @@ from mapso.map.sources.parquet.layout import MANIFEST_VERSION, SourceLayout
 # their DATE type in tiles (they were TIMESTAMP), and point groups skip ST_Union_Agg.
 # 3: the per-group detail budget also trims each member to its largest parts above the
 # base level (coarse line/polygon tiles were carrying every part of the level below).
-BUILD_FORMAT_VERSION = 3
+# 4: rows are written in Hilbert order of the bbox centre, not ORDER BY lat, lon, in
+# PARQUET_ROW_GROUP_SIZE row groups (a tile file's layout, not its contents, so tuning
+# that constant alone does not invalidate a cache).
+BUILD_FORMAT_VERSION = 4
 
 
 class BuildCacheMixin:

@@ -84,7 +84,9 @@ class TileMixin:
     """Expects on ``self``: ``con`` plus the RenderMixin methods."""
 
     def tile_mvt(self, z: int, x: int, y: int, filter_sql_string: str = "", weight_sql: str = "1.0",
-                 full_res_filter_sql: str | None = None, budget: int = TILE_FEATURE_BUDGET) -> bytes:
+                 full_res_filter_sql: str | None = None, budget: int = TILE_FEATURE_BUDGET,
+                 layers: tuple[str, ...] = (FEATURES_LAYER, CENTROIDS_LAYER),
+                 columns=None) -> bytes:
         """
         The MVT bytes of tile z/x/y: the features this source renders there under the
         given filters (the same SQL fragments the GeoJSON render takes - see get_data).
@@ -92,6 +94,11 @@ class TileMixin:
 
         `budget` caps the features in one tile, the way RENDER_FEATURE_BUDGET caps a
         viewport: a dense tile steps to a coarser pyramid level until it fits.
+
+        `layers` and `columns` trim the tile for a static export (static_export.py), which
+        knows what its page draws: only these MVT layers, and only these properties
+        (n_geoms_aggregated and geom_type are always kept - styles and sublayers read
+        them). The live map sends everything.
         """
         ensure_spatial(self.con)  # ST_AsMVT, ST_Transform
         west, south, east, north = tile_bounds(z, x, y)
@@ -105,8 +112,9 @@ class TileMixin:
         rel = self.build_relation(*plan, bbox, filter_sql_string, weight_sql, full_res_filter_sql,
                                   geometry="geom", labels=True)
 
+        keep = None if columns is None else {*columns, "n_geoms_aggregated", "geom_type"}
         props = [_property_expr(c, str(t)) for c, t in zip(rel.columns, rel.types, strict=True)
-                 if c not in _INTERNAL_COLUMNS]
+                 if c not in _INTERNAL_COLUMNS and (keep is None or c in keep)]
         props_sql = ", ".join(props) + "," if props else ""
         envelope = f"ST_Extent(ST_TileEnvelope({int(z)}, {int(x)}, {int(y)}))"
         mvt_args = f"{MVT_EXTENT}, 'geom'"
@@ -125,6 +133,15 @@ class TileMixin:
             f"TRY({_as_mvt_geom(f'ST_CollectionExtract(ST_MakeValid({mercator}), ST_Dimension(geom) + 1)', envelope, MVT_BUFFER)}))"
         )
         centroid = f"ST_Transform(ST_Point(centroid_lng, centroid_lat), {_TO_MERCATOR})"
+        parts = []
+        if FEATURES_LAYER in layers:
+            parts.append(f"""(SELECT ST_AsMVT(features, '{FEATURES_LAYER}', {mvt_args}) FROM features
+                 WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom))""")
+        if CENTROIDS_LAYER in layers:
+            parts.append(f"""(SELECT ST_AsMVT(centroids, '{CENTROIDS_LAYER}', {mvt_args}) FROM centroids
+                    WHERE geom IS NOT NULL)""")
+        if not parts:
+            raise ValueError(f"layers must name {FEATURES_LAYER!r} and/or {CENTROIDS_LAYER!r}, not {layers!r}")
         sql = f"""
             WITH f AS ({rel.sql_query()}),
             features AS (
@@ -140,11 +157,7 @@ class TileMixin:
                 WHERE centroid_lng >= {west} AND centroid_lng < {east}
                   AND centroid_lat > {south} AND centroid_lat <= {north}
             )
-            SELECT
-                (SELECT ST_AsMVT(features, '{FEATURES_LAYER}', {mvt_args}) FROM features
-                 WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom))
-                || (SELECT ST_AsMVT(centroids, '{CENTROIDS_LAYER}', {mvt_args}) FROM centroids
-                    WHERE geom IS NOT NULL)
+            SELECT {" || ".join(parts)}
         """
         tile = self.con.sql(sql).fetchone()[0]
         LOGGER.debug("tile %s %s/%s/%s: %s bytes from %s", getattr(self, "name", "?"), z, x, y,

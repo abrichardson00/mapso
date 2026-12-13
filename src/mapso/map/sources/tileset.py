@@ -25,8 +25,19 @@ What a tile set does NOT do, compared with the source it was exported from:
   available; in Pyodide a tile set renders as GeoJSON.
 
 Layout of a tile set directory: ``tileset.json`` + the parquet files it names, relative
-to it (``full.parquet``, ``z{zoom}.parquet``). A URL location is read by downloading each
-file on first use into a local temp directory (Pyodide's DuckDB has no httpfs).
+to it (``full.parquet``, ``z{zoom}.parquet``).
+
+A URL location is read with HTTP range requests, so a viewport fetches the parquet footer
+and the row groups its bbox overlaps, never a whole file (the tiles are written in Hilbert
+order, so a city's rows sit in a few row groups):
+
+- natively through DuckDB's httpfs extension (map/remote.py loads it lazily);
+- in Pyodide, which has no httpfs, through an fsspec filesystem doing synchronous-XHR
+  range requests, registered on the connection (map/range_fs.py; needs fsspec).
+
+When neither is available (httpfs can't be installed offline, fsspec is not installed) or
+the first read through them fails, each file is downloaded whole on first use into a
+local temp directory instead - the old behaviour, and still correct.
 """
 
 from __future__ import annotations
@@ -155,7 +166,10 @@ class TileSetSource(ParquetSource):
         self.con = con
         self._location = str(location).rstrip("/")
         self._remote = _is_url(self._location)
-        self._local_dir = tempfile.mkdtemp(prefix=f"mapso_tiles_{name}_") if self._remote else self._location
+        self._local_dir = self._location if not self._remote else None
+        # how a URL tile set's parquet is read: "httpfs", "range" (range_fs) or "download"
+        self._range_fs = None  # the RangeFileSystem, in "range" mode
+        self._remote_mode = self._choose_remote_mode() if self._remote else None
 
         manifest = json.loads(self._read_file(TILESET_MANIFEST))
         if manifest.get("format") != TILESET_FORMAT:
@@ -178,7 +192,15 @@ class TileSetSource(ParquetSource):
         self._input = None
 
         register_geojson_function(con)
-        self.scan_columns()
+        try:
+            self.scan_columns()  # the first real read: a failing range read surfaces here
+        except Exception as err:
+            if self._remote_mode in (None, "download"):
+                raise
+            LOGGER.warning("add_tiles %r: range reads (%s) failed (%s); downloading whole "
+                           "files instead", name, self._remote_mode, err)
+            self._remote_mode = "download"
+            self.scan_columns()
         self._setup_render()
         LOGGER.info("add_tiles %r: %s (%d zoom levels)", name, self._location, len(layout.zoom_levels))
 
@@ -189,8 +211,47 @@ class TileSetSource(ParquetSource):
             return _fetch_bytes(f"{self._location}/{relative}")
         return Path(self._location, relative).read_bytes()
 
+    def _choose_remote_mode(self) -> str:
+        """Range reads where they can be had, else whole-file downloads (module docstring)."""
+        if sys.platform == "emscripten":
+            try:
+                from mapso.map.range_fs import register_range_fs
+            except ImportError:
+                LOGGER.warning("add_tiles %r: fsspec is not installed, so the tile set's files "
+                               "are downloaded whole (micropip.install('fsspec') for range "
+                               "reads)", self.name)
+                return "download"
+            try:
+                self._range_fs = register_range_fs(self.con)
+            except Exception as err:  # (a DuckDB without register_filesystem)
+                LOGGER.warning("add_tiles %r: range reads unavailable (%s) - downloading "
+                               "whole files instead", self.name, err)
+                return "download"
+            return "range"
+        from mapso.map.remote import ensure_remote_extension
+
+        try:
+            ensure_remote_extension(self.con, self._location)
+        except RuntimeError as err:
+            LOGGER.warning("add_tiles %r: %s - downloading whole files instead", self.name, err)
+            return "download"
+        return "httpfs"
+
+    def _remote_read_path(self, relative: str) -> str:
+        """Where read_parquet reads a tile file of a URL tile set."""
+        url = f"{self._location}/{relative}"
+        if self._remote_mode == "httpfs":
+            return url
+        if self._remote_mode == "range":
+            from mapso.map.range_fs import range_url
+
+            return range_url(url)
+        return self._local_path(relative)
+
     def _local_path(self, relative: str) -> str:
         """The tile file on local disk, downloaded on first use for a URL tile set."""
+        if self._local_dir is None:
+            self._local_dir = tempfile.mkdtemp(prefix=f"mapso_tiles_{self.name}_")
         path = os.path.join(self._local_dir, relative)
         if self._remote and not os.path.exists(path):
             data = _fetch_bytes(f"{self._location}/{relative}")
@@ -201,8 +262,9 @@ class TileSetSource(ParquetSource):
         return path
 
     def _read_sql(self, path: str, bbox: Bbox | None = None) -> str:
-        local = self._local_path(path).replace("'", "''")
-        return f"read_parquet('{local}')"
+        where = self._remote_read_path(path) if self._remote else self._local_path(path)
+        where = where.replace("'", "''")
+        return f"read_parquet('{where}')"
 
     def is_stale(self) -> bool:
         return False  # a tile set is a snapshot: re-export it to update it

@@ -36,8 +36,9 @@ async def setup():
         await micropip.install([
             "duckdb", "polars", "pyarrow", "shapely", "numpy", "pandas", "matplotlib",
             "geopandas", "traitlets", "anywidget==0.9.19", "maplibre==0.3.5", "pypalettes",
+            "fsspec",  # range reads of the tile set (mapso.map.range_fs)
         ])
-        await micropip.install(f"{public}/duckdb_tile_server-0.1.0-py3-none-any.whl", deps=False)
+        await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl", deps=False)
     return WASM, mo, public
 
 

@@ -13,8 +13,9 @@ per stage:
 
   1. import mapso
   2. DuckDB in Pyodide: version, extension platform, the core geometry functions
-  3. a tile set built natively (Map.export_tiles), read with Map.add_tiles - no spatial
-     extension needed, so this is what works in WASM today
+  3. a tile set built natively (Map.export_tiles), read with Map.add_tiles from a URL - no
+     spatial extension needed, so this is what works in WASM today; its files are read
+     with HTTP range requests (map/range_fs.py), not downloaded whole
   4. the spatial extension: INSTALL/LOAD - the blocker for building in WASM
   5. Map() + add_data + a vector tile (render="mvt") - only once 4 passes
 
@@ -30,7 +31,6 @@ or MAPSO_CHROME=<path to a chrome binary>.
 from __future__ import annotations
 
 import argparse
-import functools
 import http.server
 import json
 import os
@@ -46,7 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PYODIDE_PACKAGES = ["micropip", "duckdb", "numpy", "pandas", "polars", "pyarrow", "shapely",
                     "matplotlib", "pydantic", "jinja2", "geopandas", "traitlets", "ipython"]
 # pure-Python dependencies, from PyPI (versions as pyproject pins them)
-PYPI_PACKAGES = ["anywidget==0.9.19", "maplibre==0.3.5", "pypalettes"]
+# (fsspec: TileSetSource range-reads a URL tile set through it - map/range_fs.py)
+PYPI_PACKAGES = ["anywidget==0.9.19", "maplibre==0.3.5", "pypalettes", "fsspec"]
 
 PAGE = """<!doctype html><html><body><script src="{pyodide_url}pyodide.js"></script></body></html>"""
 
@@ -146,9 +147,12 @@ try:
     in_view = m.get_data_in_bounds("pts").aggregate("count(*)").fetchone()[0]
     spatial_used = m.duckdb_con.execute(
         "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial'").fetchone()[0]
-    report("tile set (no spatial)", n == __TILES_N__ and not spatial_used,
+    src = m.sources["pts"]
+    fetched = src._range_fs.stats if src._range_fs is not None else None
+    report("tile set (no spatial)", n == __TILES_N__ and not spatial_used and src._remote_mode == "range",
            f"render={m.render}, world view counts {n} of __TILES_N__ points, "
-           f"{in_view} rows in a 20-degree viewport, spatial loaded: {spatial_used}")
+           f"{in_view} rows in a 20-degree viewport, spatial loaded: {spatial_used}, "
+           f"read: {src._remote_mode} {fetched}")
 except Exception:
     report("tile set (no spatial)", False, traceback.format_exc())
 
@@ -216,15 +220,13 @@ def build_wheel(out: Path) -> Path:
     return next(out.glob("*.whl"))
 
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args) -> None:
-        pass
-
-
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
-    handler = functools.partial(_QuietHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    """Serve `directory` like GitHub Pages (CORS + Range requests, which the tile set's
+    range reads need)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from serve_site import start
+
+    server = start(directory)
     return server, server.server_address[1]
 
 

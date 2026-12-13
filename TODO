@@ -65,23 +65,23 @@ DEVIATIONS / FOLLOW-UPS FROM THAT WORK -----------------------------------------
 TODOS:
 
 
-- More complete examples for marimo. Move all the current examples into examples/marimo/... Make an example notebook which uses dynamic dataframe source (see existing marimo notebooks for how reactivity works). Also check if dynamic dataframe source still works.
+- DONE 2026-12-11: dynamic sources work (and are selectable, settable before show());
+  examples/17_click_to_track.py uses them. Still open: moving the notebooks into
+  examples/marimo/ (examples/shiny/ and examples/jupyter/ now sit beside them).
+- PyPI: pyproject is ready (name `mapso`, MIT, extras). Publishing needs the account
+  owner: `uv build && uv publish`. Then WASM notebooks can micropip.install("mapso") and
+  the wheel in public/ (export_wasm_demo.py WHEEL) can go.
+- examples/deploy/Dockerfile is untested: Docker Hub was unreachable from the dev
+  machine. Build and run it once (instructions in examples/deploy/README.md).
 -Tell me more about an option which was previously mentioned for adding spatial/geohash partitioning for viewport pruning (composes with column partitions). What optimizations does geoparquet (which is being used) support? What actually is the point of this? Is it overkill? Also what about h3 instead of geohash?
 - the zoom_hysteresis parameter to the map - how does this work?
 - warning if map object placed at end of marimo cell where it is defined / add_data is called?
-- add a LICENSE file in root of project?
-- Need to flesh out the docs. Some diagrams would be good here. (Docs are on Zensical now: ```mermaid fences
-  render as diagrams, already enabled in zensical.toml. docs/index.md's "map" tabs are still placeholders -
-  an iframe of a docs/demos/ export would fit there.)
+- Docs: the landing page, getting-started guide, roadmap, Shiny/Jupyter/embedding pages
+  exist now (2026-12-11). Still thin: docs/reference/ (API pages), and more diagrams.
 
-- Large WASM demos (docs on GitHub Pages, data built by CI). Step 1 is done: range reads work
-  in Pyodide (scripts/check_pyodide_range_reads.py has the numbers). Left to do:
-  1. TileSetSource: read a URL tile set through the XHR range filesystem instead of
-     downloading whole files (natively, httpfs already range-reads).
-  2. Write tiles Hilbert-ordered (ST_Hilbert on the bbox centre) instead of
-     ORDER BY ST_Y, ST_X: lat bands span the whole width, so a city viewport on Benelux
-     roads z12 reads 26 MB; Hilbert, 11 MB. Bump BUILD_FORMAT_VERSION. Helps native reads
-     too.
+- Large WASM demos (docs on GitHub Pages, data built by CI). DONE 2026-12-11: URL tile
+  sets range-read (httpfs natively, map/range_fs.py in Pyodide) and tiles are written
+  Hilbert-ordered in 10k-row groups (Amsterdam on roads z12: 26 MB -> 7.6 MB). Left to do:
   3. An export_tiles "web" profile: drop or cap full.parquet, cap max zoom, keep every
      file under GitHub Pages' limits (~1 GB site; roads is 2.4 GB, land use 1.6 GB, pop
      980 MB, tracks 315 MB, places 47 MB).

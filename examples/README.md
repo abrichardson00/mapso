@@ -83,6 +83,31 @@ Real data:
   GeoJSON, side by side.
 - **15_wasm_tiles.py** — a pre-built tile set read back with no spatial extension, as
   exported to a WebAssembly page by `scripts/export_wasm_demo.py`.
+- **17_click_to_track.py** — dynamic layers: click a vessel's track and two layers are
+  refilled from Python - its every position that day, and every vessel that came within
+  ~1 km of it (a spatio-temporal join over the 8.8M AIS positions, run on the click).
+  Draw a polygon to list the positions inside it.
+- **18_live_remote.py** — no local data: USGS's live feed of the past 30 days of
+  earthquakes, read from its URL by a SQL query, with a refresh button that rebuilds
+  only when the feed changed.
+
+Jupyter:
+
+- **jupyter/earthquakes.ipynb** — the 08 dataset in JupyterLab with `JupyterMap`: the map
+  and its time and magnitude histograms and layer control laid out together
+  (`m.layout()`), and live tables of the quakes in view, in a drawn polygon and at a
+  click (`m.selection_output`, `m.on_selection`). Run it with JupyterLab installed in the
+  project's environment (`uv run --extra jupyter jupyter lab`), see
+  docs/user_guide/jupyter.md. The docs site runs the same notebook in JupyterLite
+  (`scripts/export_jupyterlite.py`), from a pre-built tile set.
+
+Shiny:
+
+- **shiny/app.py** — the 08 dataset as a Shiny for Python app with `ShinyMap`:
+  brushable time and magnitude histograms, a selection-mode control, the layer control and a table
+  that follows the map. `uv run --extra shiny shiny run examples/shiny/app.py`. The docs
+  site runs the same file in the browser with shinylive (`scripts/export_shinylive.py`),
+  reading a pre-built tile set; see docs/user_guide/shiny.md.
 
 Most notebooks end with an `m.debug_summary()` cell reporting what the renderer did on
 the last view update.

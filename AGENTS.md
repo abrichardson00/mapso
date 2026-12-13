@@ -2,7 +2,7 @@
 
 ## Overview
 
-`mapso` (repo: duckdb-tile-server) is a Python map widget for rendering large geospatial
+`mapso` (PyPI name `mapso`, MIT licence; the repo was once called duckdb-tile-server) is a Python map widget for rendering large geospatial
 datasets in notebooks. You hand it data — a dataframe, a file or URL, a SQL query, a DuckDB
 relation, an ibis table — and it renders in a MapLibre map that stays fast at every zoom, and
 lets you query data back as dataframes based on viewport bounds or drawn polygons.
@@ -28,7 +28,24 @@ uv run --with playwright python scripts/check_pyodide.py   # run mapso in Pyodid
 uv run python scripts/check_pyodide.py --serve             # the same, as a page in your browser
 uv run python scripts/export_wasm_demo.py                  # examples/08 as WASM page + Studio view
 uv run --with playwright python scripts/check_pyodide_range_reads.py temp/roads/z12.parquet  # range reads in Pyodide
+uv run --extra jupyter jupyter lab examples/jupyter/earthquakes.ipynb    # the Jupyter example
+uv run --with playwright python scripts/check_jupyter.py [shots_dir]     # drive it in JupyterLab
+uv run --with playwright python scripts/check_static_embed.py            # PMTiles page renders
+uv run --extra shiny shiny run examples/shiny/app.py                     # the Shiny example app
+uv run --with playwright python scripts/check_shiny.py [shots_dir]       # drive it headless
+uv run --extra docs python scripts/export_shinylive.py                   # it in WASM (shinylive)
+uv run --with playwright python scripts/check_shinylive.py [--proxy]     # drive that headless
+uv run python scripts/export_jupyterlite.py                              # the Jupyter one in JupyterLite
+uv run --with playwright python scripts/check_jupyterlite.py [--proxy]   # drive that headless
 ```
+
+Packaging: core deps are only what `from mapso.map import Map` needs. marimo is the
+`marimo` extra (the wrappers in ui/marimo import it), marimo-studio is in `docs` (the docs
+build exports Studio views), Shiny is the `shiny` extra. The dev group includes `docs`: `uv sync`
+drops every extra it isn't asked for, so `uv sync --extra jupyter` once removed
+marimo-studio and broke the docs build. Not yet published to PyPI: the
+WASM demos still ship the wheel in `public/` (`WHEEL` in scripts/export_wasm_demo.py and
+the micropip line in examples 08/15 carry its file name, `mapso-0.1.0-...whl`).
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
   `tests/testutil.py` helper imports from any test folder.
@@ -74,6 +91,7 @@ src/mapso/
   ui/marimo/          MarimoMap + filter_options (controls as reactive marimo elements,
                       synced_select) / layer_options (the synced layer control)
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
+  ui/shiny/           ShinyMap (shinywidgets; map events as reactive values)
   synthetic.py        seeded synthetic datasets for tests/benchmarks
 examples/             marimo notebooks
 tests/                pytest suite
@@ -82,6 +100,7 @@ docs/                 Zensical site (zensical.toml; deployed by .github/workflow
                       (gitignored, scripts/build_docs.py); stylesheets/tokens.css is the
                       brand theme shared with the Studio views
 examples/studio/      marimo-studio views of example notebooks ({notebook}/{view}/)
+examples/deploy/      Dockerfile serving a notebook with `marimo run` (port 7860, HF Spaces)
 data/                 example datasets: small committed GeoParquet (also used by tests);
                       data/large/ is built by examples/example_data.py (gitignored)
 TODO                  working backlog
@@ -130,6 +149,23 @@ lands in the manifest. `Map.refresh(name)` re-evaluates the fingerprint and rebu
 on a change — the DB-update check — and `add_data(refresh='auto'|'always'|'never')` does
 the same at build time.
 
+## Architecture: dynamic sources
+
+`add_dynamic_data(name, data=None, selected_by=...)` + `set_data(name, data)`: a
+`DynamicDataFrameSource` (sources/dataframe_source.py), no pyramid. Each `set_data`
+resolves the input like add_data, keeps it as a table on the map's connection
+(`_mapso_dynamic_{name}`: the columns + `geom` + `centroid` GEOMETRY) and pushes the whole
+GeoJSON to every layer on it, so keep it small. The table is what selections read: the
+source offers `selection_sql`/`table_to_fetch`/`get_full_resolution_data`/`get_data`
+like a built one, `_selection_source` accepts anything with `selection_sql`, and
+`get_data_in_bounds` reads it directly at either resolution (there is one). Cached
+polygon selections are rebuilt on `set_data`. Filters are not supported on it.
+`set_data` before `show()` only stores the data: `_populate_maplibre_map` pushes it when
+the widget is built (it used to raise on the missing `self.m`). An empty source's
+GeoJSON is an empty FeatureCollection, not `{}` (MapLibre rejects `{}`).
+examples/17_click_to_track.py is the worked example (AIS: click a track, refill two
+dynamic layers from queries).
+
 ## Architecture: the build cache
 
 Every parquet-backed source shares one cache (`ParquetSource`, `manifest.json` in
@@ -157,7 +193,9 @@ run and the cache never hits - which is exactly the case a notebook restart exer
 
 The cache is live only where tiles PERSIST (`persist_parquet_files` or `parquet_dir`);
 the default throwaway `mkdtemp` is a new directory per run, so `_cache_is_usable()` is
-False and every call builds. `rebuild=True` forces a build. On a hit the cascade, the
+False and every call builds. The fingerprint is still taken for a throwaway build
+(`_built_fingerprint`, in memory), so `Map.refresh()` / `is_stale()` work without
+persisting - they used to return False unconditionally, so refresh never rebuilt. `rebuild=True` forces a build. On a hit the cascade, the
 export and the in-memory tables are all skipped, so the manifest must carry everything
 downstream needs (zoom levels, zoom plan, column classification, partition types) and
 `scan_columns` reads parquet via `_scan_sources` instead of the in-memory tables.
@@ -508,9 +546,8 @@ for a built source, `ShapelySelectionSQL` - arrow UDFs behind a numeric bbox pre
 for a tile set), and tests/test_tileset.py checks both return the same rows. What it
 gives up: no render-time re-aggregation (stored bin x dimension rows are drawn as they are -
 counts stay exact), and `render="mvt"` only where spatial exists
-(it falls back to geojson in Pyodide). A URL tile set (Pyodide has no httpfs) downloads each
-file on first read into a temp dir - natively via urllib, in Pyodide via a synchronous
-XMLHttpRequest (`pyodide.code.run_js`, binary-safe text read).
+(it falls back to geojson in Pyodide). A URL tile set range-reads (see "URL tile sets
+range-read" below), falling back to downloading each file whole into a temp dir.
 
 WASM status (scripts/check_pyodide.py): `import mapso` and tile sets work in Pyodide
 314.0.8; building does not (no `wasm_eh_pyodide` spatial). examples/08_earthquakes.py is
@@ -521,12 +558,40 @@ runtime deps by name, and `add_tiles` the tile set the export built instead of
 `add_data`. Verified in headless Chromium: map, zoom, synced controls, crossfilter, and
 viewport and click selections all run in the page.
 
+**Static export (PMTiles, no Python).** `Map.export_pmtiles(name, path)`
+(map/static_export.py) writes a source's vector tiles - the same `tile_mvt` the live map
+serves - into one PMTiles file (optional `pmtiles` package, the `static` extra, imported
+lazily; tiles gzipped, written in tile-id order). Which tiles: every z/x/y from min to max
+zoom that a feature's bbox touches (SQL over full.parquet); tiles that encode empty are
+skipped. The count is estimated first: over `max_tiles` (20k) an explicit `max_zoom`
+raises, the default lowers itself to fit. Default `max_zoom` is the pyramid's top + 1 for
+points (the first full-res zoom, which over-zooms exactly), top + 3 for lines/polygons
+(grid quantisation), 10 with no pyramid. `filtered=True` (default) applies the active
+server-side filters and records them in the metadata (`mapso.filters`).
+`Map.export_html(names, dir)` writes `{name}.pmtiles` plus an index.html: MapLibre 5.3.1 +
+pmtiles JS from unpkg, the layers' current specs (`layer.to_maplibre()`, no widget needed)
+re-pointed at the pmtiles source, basemap, projection and `{{ col }}` tooltips; it passes
+`layers=`/`columns=` to `tile_mvt` so tiles carry only what the page reads (earthquakes:
+35 MB with every column, 5 MB with a short tooltip). The host must answer Range requests
+(`scripts/serve_site.py` does; `python -m http.server` and `file://` don't). Asking GDAL's
+MVT driver for a layer a tile doesn't have can segfault, so tests check layer presence by
+name bytes. examples/16_static_embed.py, docs/user_guide/embedding.md.
+
+**The docs landing page** (docs/index.md) links to the example's four pages rather than
+embedding one: a crammed iframe of
+the notebook read badly there. Its "Exportable to WebAssembly*" claim links to docs/roadmap.md,
+the honest list of what WASM, larger-than-memory and the integrations do and don't do
+yet: keep it current when those change.
+
 **The docs site carries the demos** (scripts/build_docs.py, deployed to GitHub Pages by
 .github/workflows/docs.yml). `export_wasm_demo.py: DEMOS` registers each demo: a notebook,
 a `prepare(public_dir)` that builds its tile sets, and optionally a marimo-studio view.
 Each is exported twice into gitignored folders Zensical copies through as static files:
-- `marimo export html-wasm` -> `docs/demos/{name}/`: the notebook on a page of its own,
-  linked from the dashboard's description ("notebook"). The export's `CLAUDE.md` (marimo's
+- `marimo export html-wasm --mode edit` -> `docs/demos/{name}/`: the notebook on a page
+  of its own, code shown and editable, linked from the dashboard's description
+  ("notebook"). The export writes marimo's DEFAULT config into the page, whose
+  `auto_instantiate` is false, and edit mode obeys it (nothing runs until the reader
+  presses run), so `run_on_open` flips it in the exported index.html. The export's `CLAUDE.md` (marimo's
   assistant prompt) is deleted.
 - `marimo-studio view export --runtime wasm` -> `docs/studio/{name}/`, shown FULL SCREEN
   by its page under `docs/examples/` (`earthquakes.md`): an iframe filling the window under the docs' sticky header and
@@ -536,8 +601,12 @@ Each is exported twice into gitignored folders Zensical copies through as static
   takes them); the view hides its "back to docs" link and its own theme toggle when framed (the
 docs' header switches the theme). Each iframe boots its
   own Pyodide, so one demo per page.
-- **The Examples tab** (zensical.toml nav): `examples/index.md` (cards) plus one page per
-  example app. Hovering the tab lists them: `docs/javascripts/tab-menus.js` builds the
+- **The Examples tab** (zensical.toml nav): `examples/index.md` (cards, by topic), then
+  one nav SECTION per example topic (California earthquakes: dashboard, marimo
+  notebook, Jupyter notebook, Shiny app - each a full-screen iframe page under
+  docs/examples/earthquakes/), then the notebooks list. The hover menu lists topics, each
+  with a fly-out submenu of its pages (tab-menus.js `menuOf`, one level deep).
+  `docs/javascripts/tab-menus.js` builds the
   menu from the nav tree every page carries (the mobile drawer), re-run on `document$`
   after each instant navigation, for the tabs named in `MENU_TABS`. Zensical's templates
   are compiled into its binary, hence a script rather than a template override; the tab
@@ -561,18 +630,36 @@ default theme; fonts are Inter + JetBrains Mono (zensical.toml `theme.font`). A 
 (build_docs refreshes it, tests/test_docs_assets.py checks it - Studio's bundler can't
 import outside the view, nor follow a remote `@import`, so fonts are a `<link>` in the
 view's index.html) and maps it onto marimo's tokens (`html:root { --background ... }`,
-to outrank marimo's `:root`); the html-wasm export gets it inlined into its `<head>`
-(`apply_theme`); mapso's controls take `--mapso-control-accent`. Light/dark: Zensical
+to outrank marimo's `:root`); the html-wasm notebook page is NOT themed (marimo's own
+light theme: injecting the docs' tokens and light/dark follower broke marimo's edit-mode
+CSS); mapso's controls take `--mapso-control-accent`. Light/dark: Zensical
 stores the choice in localStorage under `{site root path}.__palette` as `{index, color:
-{scheme}}` - same origin, so a view (src/lib/theme.ts) and an embedded demo read it, set
-marimo's `.dark` class + `color-scheme`, and follow the `storage` event; a view's toggle
+{scheme}}` - same origin, so a Studio view (src/lib/theme.ts) reads it, sets
+marimo's `.dark` class + `color-scheme`, and follows the `storage` event; its toggle
 writes it back (index 0 light, 1 dark: keep zensical.toml's palette order). The basemap
 does not follow (it's chosen in Python).
 
-**Range reads work in Pyodide** (scripts/check_pyodide_range_reads.py): an fsspec
-filesystem doing synchronous-XHR range requests, `con.register_filesystem`ed, lets
-`read_parquet` fetch only the footer and the needed row groups. Not wired into
-`TileSetSource` yet (it still downloads whole files) - see TODO -> "Large WASM demos".
+**URL tile sets range-read; tiles are Hilbert-ordered.** `TileSetSource` reads a URL tile
+set with HTTP range requests, so a viewport fetches the parquet footer and the row groups
+its bbox overlaps, never a whole file: natively through DuckDB's httpfs
+(`remote.ensure_remote_extension`), in Pyodide through `map/range_fs.py` - an fsspec
+filesystem doing synchronous-XHR range requests, `con.register_filesystem`ed, URLs
+rewritten to `mapsorange://{scheme}/{host}/{path}`, with a shared 64 MB LRU of 512 KB
+blocks so a re-render costs no requests. That needs `fsspec`, a dependency of mapso in Pyodide only
+(`sys_platform == 'emscripten'`; the marimo WASM notebooks install with deps=False, so
+they still name it). Without it, if httpfs can't load, or if
+the first read fails, the source falls back to downloading each file whole
+(`_remote_mode` says which path is in use). `range_fs.py` imports nothing from mapso, so
+`scripts/check_pyodide_range_reads.py` execs its source in a bare Pyodide.
+The build writes every tile file in Hilbert order of the bbox centre (`ST_Hilbert` over
+the file's own extent) in `config.PARQUET_ROW_GROUP_SIZE` (10k) row groups, instead of
+`ORDER BY lat, lon`, whose row groups were latitude bands spanning the whole width
+(BUILD_FORMAT_VERSION 4). Both matter: on Benelux roads z12 an Amsterdam viewport fetched
+26 MB before, 19 MB with Hilbert alone, 7.6 MB with Hilbert + 10k groups (cost: a ~0.6 MB
+footer, ~1.5% larger files). Ties in a click selection's distance now come back in scan
+order. Tests serving tile sets over HTTP run the server as a subprocess
+(`tests/range_server.py`): DuckDB holds the GIL while binding a query, so an in-process
+server thread deadlocks httpfs.
 
 ## Architecture: synced controls
 
@@ -716,6 +803,71 @@ So the controls are built like `MapWidget`:
   at load, before anything of ours is added. Ops are held while the new style loads, and
   the projection is re-applied after it. This replaced MarimoMap's
   `mo.app_meta().theme`, which was fixed when the map was made.
+- **Jupyter** (`ui/jupyter/map.py`): `JupyterMap` creates its widget in `__init__` like
+  `MarimoMap` (`add_layer` pushes live, `show()` is always `self.m`, a bare `m` displays,
+  `theme="auto"`). Nothing re-runs on its own in Jupyter, so it adds callbacks:
+  `on_selection(source, fn, mode)` calls `fn(get_selection(...))` only when the
+  selection's key changes (bounds/zoom, drawn polygons, click point, a filter-change
+  counter), and `selection_output(...)` is a self-refreshing `ipywidgets.Output` cached per
+  arguments so a re-run cell doesn't stack callbacks. `layout()` puts the map and its
+  controls in an `HBox`. JupyterLab must see anywidget's and jupyterlab_widgets'
+  labextensions from the project environment (the `jupyter` extra): a
+  `uv run --with jupyterlab` server renders widgets as text ("Exception opening new
+  comm") unless `JUPYTER_PATH=.venv/share/jupyter`. `scripts/check_jupyter.py` drives
+  `examples/jupyter/earthquakes.ipynb` in a real JupyterLab. Finishing a polygon with a
+  double-click also fires a map click, so a check must wait for its own click's point.
+  VS Code / Colab are untested.
+- **Shiny** (`ui/shiny/`, via shinywidgets): `ShinyMap(Map)` builds its MapWidget at
+  construction (`m.widget`, returned from `@render_widget`) and turns
+  `on_update`/`on_filter_change` into `reactive.value` counters. `m.selection(source,
+  mode)` and `m.selection_calc(...)` re-run on map interactions, filter changes and the
+  mode control (`reactive_read`). MapWidget and the synced controls work unchanged over
+  shinywidgets' comm: custom messages go through a Shiny input handled in a reactive
+  effect, replies are sent on flush. Tile buffers travel as base64 in the websocket JSON
+  (~33% overhead) and arrive in JS as DataViews. shinywidgets refuses widgets built
+  outside a session, so build the map and the controls in the server function, never in
+  a `@render_widget` (closed when it re-runs); importing shinywidgets in a test process
+  breaks widget construction there, so tests/test_shiny.py never does. `Map.widget` is an
+  instance attribute, so a subclass can't make it a property. scripts/check_shiny.py
+  checks it in the browser (it wraps `window.WebSocket` in an init script: Playwright's
+  `page.on("websocket")` saw nothing).
+- **shinylive** (scripts/export_shinylive.py, run by build_docs into docs/shinylive/,
+  page docs/examples/shiny.md): examples/shiny/app.py runs in shinylive's Pyodide (its
+  0.11 assets: Python 3.14, DuckDB 1.5.1, shinywidgets 1.0, anywidget 0.11) with no
+  change to ShinyMap. Under `sys.platform == "emscripten"` the app `add_tiles` a tile set
+  the export builds into `earthquakes/tiles/quakes/`, resolved against the worker's URL
+  (`{site}/shinylive/pyodide-worker.js`), and range-reads it. mapso's SOURCE is copied
+  into the app folder (not on PyPI yet; requirements.txt can't name a wheel by relative
+  URL; its wheel pins anywidget 0.9 where shinylive ships 0.11), so requirements.txt
+  lists mapso's runtime deps itself - keep it in step with pyproject. maplibre and
+  pypalettes come from PyPI at page load, so the page needs pypi.org. (A reader once
+  hit "Can't fetch metadata for 'maplibre'", probably on a network blocking PyPI; for a
+  while the export vendored maplibre/pypalettes and the checks refused PyPI. Undone
+  deliberately: the readers this site is for can reach PyPI, as every marimo WASM demo
+  already assumed.) requirements.txt must also name maplibre's deps that shinylive's
+  Pyodide has (anywidget, branca, jinja2, pydantic): the export copies only the Pyodide
+  wheels it sees a need for, and an uncopied one 404s ("preload error ... branca").
+  The app renders in an iframe shinylive makes, so a check must find its frame. In a
+  sandbox where headless Chromium has no network, `check_shinylive.py --proxy` fetches
+  through Playwright (`PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`, since the
+  service worker makes some requests; wait with `page.wait_for_timeout`, not `sleep`, or
+  the sync API never runs the route handlers).
+- **JupyterLite** (scripts/export_jupyterlite.py, run by build_docs into
+  docs/jupyterlite/, page docs/examples/earthquakes/jupyter.md): the SAME notebook as
+  native Jupyter, with a `WASM = sys.platform == "emscripten"` branch (piplite installs,
+  then `add_tiles` from `{site}/tiles/quakes`, found by splitting the kernel worker's
+  `js.location` at `/extensions/`). jupyterlite-pyodide-kernel 0.8.8 = Pyodide 314.0.8,
+  the version mapso's WASM support is verified on. The site ships only mapso's wheel
+  (`--piplite-wheels`; drop it once mapso is on PyPI) and the notebook runs
+  `piplite.install("mapso")`: dependencies resolve normally (fsspec is a dependency of
+  mapso under `sys_platform == 'emscripten'` only, for range_fs.py), Pyodide's
+  builds for compiled packages and PyPI for the rest (comm, which the kernel installs
+  at startup, also comes from PyPI). With piplite's `disablePyPIFallback` all of those
+  would have to be bundled instead - that was tried and undone (see Shiny above). The
+  build's frontend anywidget extension is uv.lock's version, which is mapso's pin, so it
+  matches the anywidget the kernel installs.
+  The single-notebook UI (`notebooks/`) has no `window.jupyterapp`: a check runs cells
+  through the Run menu.
 - **Theming without Python**: unset, the tooltip and controls read the HOST's tokens -
   marimo's `--popover`/`--popover-foreground`/`--primary`/`--border`/`--radius`/
   `--text-font`, then JupyterLab's `--jp-*`, then fixed defaults (js/src/widget.css,

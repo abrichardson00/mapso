@@ -1,17 +1,17 @@
 """Tile sets (Map.export_tiles / Map.add_tiles): a built pyramid read back by a map that has
 neither the original data nor DuckDB's spatial extension - what makes WASM possible."""
 
-import functools
-import http.server
 import json
-import threading
+import math
+import os
 from pathlib import Path
 
 import pytest
 
 from mapso.map import Map
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
-from mapso.synthetic import clustered_points, grid_polygons, timestamped_points
+from mapso.synthetic import clustered_points, grid_polygons, timestamped_points, uniform_points
+from range_server import RangeServer
 
 WORLD = {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}
 EUROPE = {"_sw": {"lng": -10, "lat": 35}, "_ne": {"lng": 30, "lat": 60}}
@@ -76,6 +76,13 @@ def test_counts_match_the_source_it_came_from(tmp_path, zoom):
     assert _n(a) == _n(b) == 20_000
 
 
+def test_feature_count_is_the_same_for_a_source_and_its_tile_set(tmp_path):
+    builder, out = _export(tmp_path, clustered_points(5_000), render="geojson")
+    viewer = Map(render="geojson")
+    viewer.add_tiles("pts", out)
+    assert builder.feature_count("pts") == viewer.feature_count("pts") == 5_000
+
+
 def test_geojson_text_storage_and_time_columns(tmp_path):
     _, out = _export(tmp_path, grid_polygons(), name="poly", storage="parquet")
     m = Map(render="geojson")
@@ -94,18 +101,143 @@ def test_geojson_text_storage_and_time_columns(tmp_path):
     assert not spatial_loaded(m)
 
 
-def test_a_tile_set_from_a_url_downloads_files_on_first_use(tmp_path):
-    _, out = _export(tmp_path, clustered_points(5_000))
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(tmp_path))
-    handler.log_message = lambda *a, **k: None
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+def _httpfs_available() -> bool:
+    import duckdb
+
     try:
+        duckdb.connect().execute("INSTALL httpfs; LOAD httpfs")
+        return True
+    except duckdb.Error:
+        return False
+
+
+# a viewport holding a small part of 60k uniform points: full.parquet (6 row groups)
+SMALL_VIEW = "POLYGON ((0 0, 20 0, 20 15, 0 15, 0 0))"
+
+
+def _viewport_count(source) -> int:
+    return _n(source.get_data(10 ** 9, SMALL_VIEW))
+
+
+@pytest.mark.skipif(not _httpfs_available(), reason="httpfs can't be installed (offline?)")
+def test_a_url_tile_set_range_reads_through_httpfs(tmp_path):
+    _, out = _export(tmp_path, uniform_points(60_000))
+    local = Map(render="geojson")
+    local.add_tiles("pts", out)
+    with RangeServer(tmp_path) as srv:
         m = Map(render="geojson")
-        m.add_tiles("pts", f"http://127.0.0.1:{server.server_address[1]}/pts/")
+        m.add_tiles("pts", f"{srv.url}/pts/")
+        src = m.sources["pts"]
+        assert src._remote_mode == "httpfs"
+        assert _n(src.get_data(0, GLOBAL_MAP_BOUNDS_WKT)) == 60_000
+        srv.clear()
+        assert _viewport_count(src) == _viewport_count(local.sources["pts"]) > 0
+        full = (Path(out) / "full.parquet").stat().st_size
+        assert 0 < srv.sent()["/pts/full.parquet"] < full / 2  # the footer + a row group or two
+        assert not spatial_loaded(m)
+
+
+def test_a_url_tile_set_downloads_when_httpfs_is_unavailable(tmp_path, monkeypatch):
+    import mapso.map.remote as remote
+
+    def offline(con, path):
+        raise RuntimeError("no network to install httpfs")
+
+    monkeypatch.setattr(remote, "ensure_remote_extension", offline)
+    _, out = _export(tmp_path, clustered_points(5_000))
+    with RangeServer(tmp_path, ranges=False) as srv:
+        m = Map(render="geojson")
+        m.add_tiles("pts", f"{srv.url}/pts/")
+        assert m.sources["pts"]._remote_mode == "download"
         assert _n(m.sources["pts"].get_data(10 ** 9, GLOBAL_MAP_BOUNDS_WKT)) == 5_000
-    finally:
-        server.shutdown()
+        assert _n(m.sources["pts"].get_data(10 ** 9, GLOBAL_MAP_BOUNDS_WKT)) == 5_000
+        assert srv.sent()["/pts/full.parquet"] == (Path(out) / "full.parquet").stat().st_size  # once
+
+
+def test_a_url_tile_set_from_a_server_without_range_support(tmp_path):
+    _, out = _export(tmp_path, clustered_points(5_000))
+    with RangeServer(tmp_path, ranges=False) as srv:
+        m = Map(render="geojson")
+        m.add_tiles("pts", f"{srv.url}/pts/")
+        assert _n(m.sources["pts"].get_data(10 ** 9, GLOBAL_MAP_BOUNDS_WKT)) == 5_000
+
+
+# ---- the range filesystem Pyodide uses (natively over urllib, to test it) -----------------
+
+def test_the_range_filesystem_reads_exact_bytes_and_caches_blocks(tmp_path):
+    pytest.importorskip("fsspec")
+    from mapso.map.range_fs import RangeFileSystem, range_url, urllib_transport
+
+    blob = os.urandom(300_000)
+    (tmp_path / "blob.bin").write_bytes(blob)
+    for ranges in (True, False):
+        with RangeServer(tmp_path, ranges=ranges) as srv:
+            fs = RangeFileSystem(urllib_transport, block_size=64 * 1024)
+            url = range_url(f"{srv.url}/blob.bin")
+            assert fs.info(url)["size"] == len(blob)
+            with fs.open(url) as f:
+                f.seek(100_000)
+                assert f.read(70_000) == blob[100_000:170_000]
+                f.seek(len(blob) - 10)
+                assert f.read() == blob[-10:]
+            requests = fs.stats["requests"]
+            with fs.open(url) as f:  # a new open (as DuckDB does per query): cached
+                f.seek(120_000)
+                assert f.read(10) == blob[120_000:120_010]
+            assert fs.stats["requests"] == requests
+            if ranges:
+                assert srv.sent()["/blob.bin"] < len(blob)
+
+
+def test_a_url_tile_set_range_reads_through_the_range_filesystem(tmp_path, monkeypatch):
+    # what Pyodide does (an XHR transport there; urllib here)
+    pytest.importorskip("fsspec")
+    from mapso.map.range_fs import register_range_fs, urllib_transport
+    from mapso.map.sources.tileset import TileSetSource
+
+    def range_mode(self):
+        self._range_fs = register_range_fs(self.con, urllib_transport)
+        return "range"
+
+    monkeypatch.setattr(TileSetSource, "_choose_remote_mode", range_mode)
+    _, out = _export(tmp_path, uniform_points(60_000))
+    local = Map(render="geojson")
+    local.add_tiles("pts", out)
+    with RangeServer(tmp_path) as srv:
+        m = Map(render="geojson")
+        m.add_tiles("pts", f"{srv.url}/pts/")
+        src = m.sources["pts"]
+        assert src._remote_mode == "range"
+        srv.clear()
+        assert _viewport_count(src) == _viewport_count(local.sources["pts"]) > 0
+        assert 0 < srv.sent()["/pts/full.parquet"] < (Path(out) / "full.parquet").stat().st_size / 2
+        srv.clear()
+        _viewport_count(src)  # again: served from the block cache
+        assert srv.sent().get("/pts/full.parquet", 0) == 0
+
+
+def test_tiles_are_hilbert_ordered_so_row_groups_are_compact(tmp_path):
+    # ORDER BY lat, lon made every row group a band spanning the data's whole width
+    import duckdb
+
+    builder, out = _export(tmp_path, uniform_points(100_000))
+    groups = duckdb.sql(f"""
+        SELECT row_group_id,
+               min(stats_min_value::DOUBLE) FILTER (path_in_schema = 'xmin') AS x0,
+               max(stats_max_value::DOUBLE) FILTER (path_in_schema = 'xmax') AS x1,
+               min(stats_min_value::DOUBLE) FILTER (path_in_schema = 'ymin') AS y0,
+               max(stats_max_value::DOUBLE) FILTER (path_in_schema = 'ymax') AS y1
+        FROM (SELECT * FROM parquet_metadata('{Path(out) / "full.parquet"}')
+              WHERE path_in_schema IN ('xmin', 'xmax', 'ymin', 'ymax'))
+        GROUP BY row_group_id
+    """).fetchall()
+    assert len(groups) >= 8
+    full_width = sum(1 for _, x0, x1, _, _ in groups if x1 - x0 > 0.9 * 360)
+    assert full_width <= len(groups) // 4
+    # a small viewport's bbox overlaps few row groups (the numeric prune still works)
+    w, s, e, n = 0, 0, 20, 15
+    hit = sum(1 for _, x0, x1, y0, y1 in groups if x0 <= e and x1 >= w and y0 <= n and y1 >= s)
+    assert hit <= 3
 
 
 def test_a_tile_set_can_still_be_vector_tiles_where_spatial_exists(tmp_path):
@@ -163,7 +295,16 @@ def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path)
     native_click = builder.get_clicked_data("quakes").pl()
     tile_click = tiles.get_clicked_data("quakes").pl()
     assert len(native_click) >= 1
-    assert tile_click["EventID"].to_list() == native_click["EventID"].to_list()  # nearest first
+    # nearest first; features at the same distance (repeated coordinates) come in any order
+
+    def by_distance(df):
+        return [(round(math.hypot(lng - first[0], lat - first[1]), 9), eid)
+                for lng, lat, eid in df.select("Longitude", "Latitude", "EventID").iter_rows()]
+
+    assert sorted(by_distance(tile_click)) == sorted(by_distance(native_click))
+    for df in (tile_click, native_click):
+        distances = [d for d, _ in by_distance(df)]
+        assert distances == sorted(distances)
     assert not spatial_loaded(tiles)
 
 

@@ -248,11 +248,14 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
         return self._geometry
 
     def is_stale(self) -> bool:
-        """True when the input's current fingerprint differs from the one the persisted
-        build was made from (always False for a throwaway build, which is never reused)."""
-        if not self._cache_is_usable():
+        """True when the input's current fingerprint differs from the one this build was
+        made from: the persisted manifest's, or for a throwaway build the one taken when
+        it was built. Tiles read from a URL (parquet_url=) are never stale."""
+        built = (self._cached_fingerprint() if self._cache_is_usable()
+                 else getattr(self, "_built_fingerprint", None))
+        if built is None:
             return False
-        return self._cached_fingerprint() != self._data_fingerprint(self._input)
+        return built != self._data_fingerprint(self._input)
 
     @property
     def schema(self):

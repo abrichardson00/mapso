@@ -1,9 +1,20 @@
 [project]
-name = "duckdb-tile-server"
+name = "mapso"
 version = "0.1.0"
-description = "Add your description here"
+description = "A MapLibre map widget for large geospatial data, with its own in-process DuckDB vector-tile engine"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
+authors = [{ name = "Andrew Richardson" }]
+keywords = ["map", "maplibre", "duckdb", "geospatial", "vector tiles", "anywidget", "marimo", "jupyter"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Jupyter",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: GIS",
+]
 # Only what `from mapso.map import Map` imports at module load. Everything a user can
 # opt out of - the marimo UI, the optional input kinds, the docs site - is an extra
 # below, so a plain install stays small.
@@ -11,6 +22,9 @@ dependencies = [
     "anywidget==0.9.19",
     # <2: duckdb 2.0 removed relation.fetchone() (used throughout) - port before lifting
     "duckdb>=1.4.3,<2",
+    # in the browser (Pyodide) only: URL tile sets range-read through it (map/range_fs.py);
+    # natively DuckDB's httpfs does that. Without it, each tile file downloads whole.
+    "fsspec>=2024.1; sys_platform == 'emscripten'",
     # NOT optional, despite mapso importing it lazily (inputs/frames.py): maplibre 0.3.5's
     # Map.add_source guards with `GEOPANDAS is not None` where GEOPANDAS is False, so the
     # guard passes and the unbound `gpd` raises NameError on EVERY show() without it.
@@ -19,8 +33,6 @@ dependencies = [
     # [anywidget], not [all]: mapso only uses the ipywidget/sources/layer/basemaps API,
     # and [all] additionally drags in shiny, htmltools, pmtiles and pandas
     "maplibre[anywidget]==0.3.5",
-    "marimo>=0.25.2",
-    "marimo-studio[deno]>=0.2.3",
     "matplotlib>=3.10.7",
     "numpy>=2.0",
     # likewise not optional: geopandas above requires it, so it is always present anyway
@@ -37,11 +49,21 @@ dependencies = [
 # the marimo UI (mapso.ui.marimo) and the example notebooks
 marimo = [
     "altair>=5.0",
-    "marimo[recommended]>=0.18.4",
+    "marimo[recommended]>=0.25.2",
 ]
 # add_data input kinds, lazily imported (mapso/map/inputs/). geopandas and pandas would
 # belong here too, but see the notes on them in [project.dependencies].
 ibis = ["ibis-framework[duckdb]>=10.0"]
+# Shiny for Python apps (mapso.ui.shiny, through shinywidgets)
+shiny = ["shiny>=1.9", "shinywidgets>=1.0"]
+# a JupyterLab that sees anywidget's/ipywidgets' frontend extensions (same environment)
+jupyter = [
+    "jupyterlab>=4",
+    "ipywidgets>=8",
+    "ipykernel>=6",
+]
+# Map.export_pmtiles / export_html: a static map for any website (map/static_export.py)
+static = ["pmtiles>=3.4"]
 # no HTTP tile server exists yet - these are here for the one the repo is named after,
 # plus the MVT/PMTiles roadmap item. Nothing in src/mapso imports them today.
 server = [
@@ -52,13 +74,20 @@ server = [
     "vt2geojson>=0.2.1",
 ]
 docs = [
+    # the docs build exports the example dashboards as marimo-studio views
+    "marimo-studio[deno]>=0.2.3",
     "mkdocstrings[python]>=1.0.2",
     "pymdown-extensions>=10.20",
+    "shinylive>=0.9",
     "zensical>=0.1.6",
 ]
 all = [
-    "duckdb-tile-server[docs,ibis,marimo,server]",
+    "mapso[docs,ibis,jupyter,marimo,server,shiny,static]",
 ]
+
+[project.urls]
+Documentation = "https://abrichardson00.github.io/mapso/"
+Repository = "https://github.com/abrichardson00/mapso"
 
 [build-system]
 requires = ["hatchling"]
@@ -71,7 +100,11 @@ packages = ["src/mapso"]
 # the input-kind extras are dev deps too: their code paths are only covered when the
 # optional package is actually installed
 dev = [
-    "duckdb-tile-server[ibis,marimo]",
+    # docs: so a plain `uv sync` (which drops extras it isn't asked for) keeps the docs
+    # build working - scripts/build_docs.py needs marimo-studio, shinylive and zensical
+    "mapso[docs,ibis,marimo,static]",
+    # tile sets range-read through it in Pyodide (map/range_fs.py); natively only tests use it
+    "fsspec>=2024.1",
     "pyrefly>=0.45",
     "pytest>=9.1.1",
     "ruff>=0.16",

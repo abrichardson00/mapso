@@ -8,8 +8,9 @@ footer and the row groups a viewport needs, instead of the whole file?
 Why it matters: a tile set read from a URL in WASM (TileSetSource) downloads each file
 whole, into Pyodide's in-memory filesystem, because Pyodide's DuckDB has no httpfs. That
 caps a WASM demo at small pyramids. This script serves FILE from a Range-capable local
-server, boots Pyodide in headless Chromium, registers an fsspec filesystem whose reads are
-synchronous XHR range requests (`con.register_filesystem`), and runs a metadata count and
+server, boots Pyodide in headless Chromium, registers mapso's fsspec filesystem whose reads
+are synchronous XHR range requests (src/mapso/map/range_fs.py, `con.register_filesystem` -
+the one TileSetSource uses for a URL tile set in Pyodide), and runs a metadata count and
 a viewport query (the numeric bbox prune the render uses), printing the bytes served
 after each.
 
@@ -23,6 +24,9 @@ Findings (2026-12-09, Pyodide 314.0.8, DuckDB 1.5.1) on the Benelux roads pyrami
   ORDER BY ST_Y(centroid), ST_X(centroid), so each row group is a latitude band spanning
   the whole dataset's width. 10k-row groups alone: 25 MB. Hilbert order
   (ST_Hilbert on the bbox centre): 11 MB. See TODO -> "Large WASM demos".
+- Since then the build writes Hilbert order in 10k-row groups (config.
+  PARQUET_ROW_GROUP_SIZE): the same Amsterdam viewport over z12 fetches ~8 MB, and the
+  range filesystem's block cache serves a repeated read without a request.
 """
 
 from __future__ import annotations
@@ -43,58 +47,13 @@ PAGE = '<!doctype html><html><body><script src="{pyodide_url}pyodide.js"></scrip
 
 # runs in Pyodide; prints JSON lines {"stage", "ok", "detail"}
 CODE = r'''
-import datetime, json, time
+import json, sys, time, types
 import duckdb
-from fsspec.spec import AbstractBufferedFile, AbstractFileSystem
-from pyodide.code import run_js
 
-# a synchronous XHR: GET (optionally a byte range) returns the bytes, HEAD the size.
-# Binary-safe on the main thread via the x-user-defined charset (as tileset._fetch_bytes).
-_xhr = run_js("""(method, url, start, end) => {
-    const x = new XMLHttpRequest();
-    x.open(method, url, false);
-    x.overrideMimeType("text/plain; charset=x-user-defined");
-    if (start !== undefined && start !== null) x.setRequestHeader("Range", `bytes=${start}-${end}`);
-    x.send(null);
-    if (x.status >= 400) throw new Error(`${method} ${url}: HTTP ${x.status}`);
-    if (method === "HEAD") return [x.status, Number(x.getResponseHeader("Content-Length"))];
-    const t = x.responseText, b = new Uint8Array(t.length);
-    for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i) & 0xff;
-    return [x.status, b];
-}""")
-
-
-class XHRFile(AbstractBufferedFile):
-    def _fetch_range(self, start, end):
-        status, data = _xhr("GET", self.fs.url(self.path), start, end - 1)
-        if status != 206:
-            raise OSError(f"{self.path}: the server ignored the Range header (HTTP {status})")
-        return data.to_bytes()
-
-
-class XHRFileSystem(AbstractFileSystem):
-    protocol = "mapsohttp"  # mapsohttp://host/path -> http://host/path
-
-    def url(self, path):
-        return "http://" + self._strip_protocol(path)
-
-    def info(self, path, **kwargs):
-        _, size = _xhr("HEAD", self.url(path), None, None)
-        return {"name": self._strip_protocol(path), "size": int(size), "type": "file"}
-
-    def modified(self, path):
-        return datetime.datetime(2000, 1, 1)  # DuckDB asks; a tile set never changes
-
-    def glob(self, path, **kwargs):
-        return [self._strip_protocol(path)]  # no listing over plain HTTP
-
-    def ls(self, path, detail=True, **kwargs):
-        info = self.info(path)
-        return [info] if detail else [info["name"]]
-
-    def _open(self, path, mode="rb", block_size=None, autocommit=True, cache_options=None, **kwargs):
-        return XHRFile(self, path, mode, block_size=block_size or 512 * 1024,
-                       cache_type="readahead", cache_options=cache_options)
+# mapso's range filesystem (src/mapso/map/range_fs.py), loaded from its source: it imports
+# nothing from mapso, so this page needs neither the wheel nor mapso's dependencies
+range_fs = types.ModuleType("range_fs")
+exec(__RANGE_FS_SOURCE__, range_fs.__dict__)
 
 
 def report(stage, ok, detail=""):
@@ -104,18 +63,20 @@ def report(stage, ok, detail=""):
 con = duckdb.connect()
 report("duckdb", True, duckdb.__version__)
 try:
-    con.register_filesystem(XHRFileSystem())
+    fs = range_fs.register_range_fs(con)  # an XHR transport in Pyodide
     report("register_filesystem", True)
 except Exception as err:
     report("register_filesystem", False, repr(err))
 
-url = "mapsohttp://__HOST__/__FILE__"
+url = range_fs.range_url("http://__HOST__/__FILE__")
 west, south, east, north = __BBOX__
+viewport = f"""
+    SELECT count(*), sum(octet_length(ST_AsWKB(geom))) FROM read_parquet('{url}')
+    WHERE xmin <= {east} AND xmax >= {west} AND ymin <= {north} AND ymax >= {south}"""
 for label, sql in [
     ("count (footer only)", f"SELECT count(*) FROM read_parquet('{url}')"),
-    ("viewport rows + geometry", f"""
-        SELECT count(*), sum(octet_length(ST_AsWKB(geom))) FROM read_parquet('{url}')
-        WHERE xmin <= {east} AND xmax >= {west} AND ymin <= {north} AND ymax >= {south}"""),
+    ("viewport rows + geometry", viewport),
+    ("the same viewport again (block cache)", viewport),
 ]:
     try:
         t = time.time()
@@ -155,7 +116,9 @@ def main() -> int:
 
     server = start(root, 0, Handler)
     host = f"127.0.0.1:{server.server_address[1]}"
-    code = (CODE.replace("__HOST__", host).replace("__FILE__", file.name)
+    range_fs_source = (Path(__file__).resolve().parents[1] / "src/mapso/map/range_fs.py").read_text()
+    code = (CODE.replace("__RANGE_FS_SOURCE__", repr(range_fs_source))
+            .replace("__HOST__", host).replace("__FILE__", file.name)
             .replace("__BBOX__", repr(tuple(args.bbox))))
     print(f"Pyodide {version}; {file.name}: {file.stat().st_size:,} bytes")
 

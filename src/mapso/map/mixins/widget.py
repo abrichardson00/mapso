@@ -63,6 +63,9 @@ class WidgetMixin:
                 self.m.add_layer(layer.to_maplibre())
                 self._apply_layer_tooltip(layer)
                 LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
+            if getattr(self.sources[source_name], "has_data", False):
+                # a dynamic source whose data was set before the map was shown
+                self._push_source_data(source_name)
 
     def set_tooltip_style(self, style: dict | str | None) -> None:
         """Restyle the hover tooltips, in every view (see ``Map(tooltip_style=...)``)."""

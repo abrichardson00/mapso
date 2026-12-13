@@ -112,6 +112,15 @@ DUCKDB_MIN_MEMORY_LIMIT_GB = 1.0
 CSV_MAX_LINE_SIZE = 16_000_000
 CSV_BUFFER_SIZE = 32_000_000
 
+# Rows per parquet row group in every tile file. Tiles are written in Hilbert order, so a
+# row group covers one compact patch of the map and its xmin/xmax/ymin/ymax statistics let
+# a viewport skip the rest. Smaller groups mean finer skipping, and over HTTP (a URL tile
+# set, read with range requests) fewer bytes: an Amsterdam viewport over Benelux roads z12
+# (403 MB) fetched 26 MB in lat/lon order with DuckDB's default 122,880-row groups, 19 MB
+# Hilbert-ordered, 7.6 MB Hilbert-ordered with 10k-row groups. The cost: a bigger footer
+# (578 KB there, read once per file) and ~1.5% larger files.
+PARQUET_ROW_GROUP_SIZE = 10_000
+
 # GeoJSON pushed to the browser: decimals kept per coordinate. DuckDB's ST_AsGeoJSON writes
 # full double precision (~17 significant digits, e.g. 103.75156194104312); 6 decimals is
 # ~0.1 m on the ground - finer than a pixel at any zoom MapLibre renders - and cuts the

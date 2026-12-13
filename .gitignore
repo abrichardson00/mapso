@@ -27,3 +27,5 @@ examples/public/
 site/
 docs/demos/*/
 docs/studio/
+docs/shinylive/
+docs/jupyterlite/

@@ -8,7 +8,7 @@ from duckdb import DuckDBPyRelation
 from mapso.config import CLICK_TOLERANCE_PX
 from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
-from mapso.map.sources import ParquetSource
+from mapso.map.sources import DataFrameSource, ParquetSource
 
 # metres per degree at the equator; used to convert a click pick radius (metres) into the
 # planar (degree) radius that ST_DWithin on lon/lat geometries uses.
@@ -37,6 +37,13 @@ class SelectionMixin:
                    "polygon": self.polygon_selectable_sources,
                    "click": self.click_selectable_sources}
         return [mode for mode, need in SELECTION_MODES.items() if source_name in enabled[need]]
+
+    def feature_count(self, source_name: str) -> int:
+        """How many features the source holds (every row, no filters), from the stats
+        its build or tile set already scanned: no query."""
+        if source_name not in self.sources:
+            raise KeyError(f"no source named {source_name!r}")
+        return int(sum(self.sources[source_name].geometry_types.values()))
 
     def selection_scope(self, source_name: str, mode: str | None = None) -> str:
         """
@@ -145,7 +152,9 @@ class SelectionMixin:
 
     def _selection_source(self, source_name: str) -> ParquetSource:
         source = self.sources[source_name]
-        if not isinstance(source, ParquetSource):
+        # a built source, a tile set, or a dynamic source (all offer selection_sql +
+        # table_to_fetch)
+        if not hasattr(source, "selection_sql"):
             raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
         return source
 
@@ -447,12 +456,13 @@ class SelectionMixin:
         if source_name not in self.bound_selectable_sources:
             raise ValueError(f'{source_name} was not set as a bound-selectable source.')
 
-        if not full_resolution:
+        source = self.sources[source_name]
+        if not full_resolution and not isinstance(source, DataFrameSource):
             return self.data_in_bounds[source_name]
 
         bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
-        # a full-resolution bounds selection honours every active filter (incl. client-side)
-        source = self.sources[source_name]
+        # a full-resolution bounds selection honours every active filter (incl. client-side).
+        # A dynamic source has one resolution, so both kinds of bounds selection read it.
         filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True)
         if hasattr(source, "get_full_resolution_data"):
             # every feature in view, not a render: no feature budget stepping it coarser
