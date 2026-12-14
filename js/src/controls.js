@@ -209,8 +209,10 @@ function renderRange({ model, el: root }) {
       // as the filter decides; a bin spans its width, so touching the brush is enough
       const out = sel !== null && (bins.per_value ? x < sel[0] || x > sel[1]
                                                   : x + width < sel[0] || x > sel[1]);
+      // with no counts for the current state to draw over them (synced_range, or
+      // crossfilter off), the bars ARE the data: drawn in the accent, not grey
       svg("rect", {
-        class: `bar base${out ? " out" : ""}`,
+        class: `bar base${curByBin.size ? "" : " solo"}${out ? " out" : ""}`,
         x: px, y: g.plotH - h, width: w, height: h,
       }, barsG);
       if (curByBin.size) {
@@ -358,20 +360,25 @@ function renderRange({ model, el: root }) {
     const [lo, hi] = domain();
     const px = clamp(localX(e), g.left, g.right);
     if (Math.abs(px - startPx) >= 1) drag.moved = true;
+    // with a `snap` step the edges land on multiples of it from the domain's start: a new
+    // brush widens out to whole steps (a short drag picks the step under it), a dragged
+    // edge or a moved brush goes to the nearest one
+    const step = Number(model.get("snap")) || 0;
+    const snap = (v, how) => (step > 0 ? clamp(lo + how((v - lo) / step) * step, lo, hi) : v);
     if (mode === "new") {
-      const a = s.v(Math.min(px, startPx));
-      const b = s.v(Math.max(px, startPx));
+      const a = snap(s.v(Math.min(px, startPx)), Math.floor);
+      const b = snap(s.v(Math.max(px, startPx)), Math.ceil);
       live = [a, b];
     } else if (mode === "move") {
       const w = start[1] - start[0];
-      let a = s.v(s.x(start[0]) + (px - startPx));
+      let a = snap(s.v(s.x(start[0]) + (px - startPx)), Math.round);
       a = clamp(a, lo, hi - w);
       live = [a, a + w];
     } else if (mode === "left") {
-      const v = s.v(px);
+      const v = snap(s.v(px), Math.round);
       live = v <= start[1] ? [v, start[1]] : [start[1], v];
     } else {
-      const v = s.v(px);
+      const v = snap(s.v(px), Math.round);
       live = v >= start[0] ? [start[0], v] : [v, start[0]];
     }
     const sel = live;

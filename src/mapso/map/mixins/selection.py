@@ -1,6 +1,9 @@
 """SelectionMixin: selection methods for Map (see map.py). Mixed into Map; relies on the
 shared instance state set up in Map.__init__."""
 import math
+import traceback
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import polars as pl
 from duckdb import DuckDBPyRelation
@@ -23,7 +26,27 @@ SELECTION_MODE_LABELS = {
     "click": "Clicked point",
 }
 # There is no "auto" mode (a polygon, else a click, else the viewport) any more: one stray
-# click pinned the selection to that click until a polygon was drawn. The reader picks.
+# click pinned the selection to that click until a polygon was drawn. The reader picks -
+# or, with "latest", the selection follows whichever of a click or the drawn polygons the
+# reader used last (see latest_selection_mode).
+LATEST = "latest"
+# the older names for modes, still accepted
+MODE_ALIASES = {"bounds": "viewport", "polygon": "polygons"}
+
+
+class Selection(NamedTuple):
+    """A selection as it was when it changed (see on_selection, and MarimoMap's
+    selection_state): ``mode`` is the mode it was read in ('viewport', 'polygons',
+    'click', or None for a "latest" selection with nothing selected) and ``data`` the
+    selected features, a lazy DuckDB relation."""
+    mode: str | None
+    data: DuckDBPyRelation
+
+
+def mode_value(mode):
+    """A mode name from a name, None, or a selection-mode control (its ``.value``)."""
+    value = getattr(mode, "value", mode)
+    return MODE_ALIASES.get(value, value) if isinstance(value, str) else value
 
 
 class SelectionMixin:
@@ -65,6 +88,36 @@ class SelectionMixin:
                              f"{SELECTION_MODES[mode]!r} to its add_data(selected_by=...)")
         return mode
 
+    def latest_selection_mode(self, source_name: str) -> str | None:
+        """
+        'click' or 'polygons': whichever of the two the reader selected with last, among
+        the modes ``source_name`` supports - the mode ``get_selection(source_name,
+        "latest")`` reads. None before either, and once the last drawn polygon is deleted
+        (deleting it is the latest gesture, and it leaves nothing selected).
+        """
+        modes = [m for m in self.selection_modes(source_name) if m in ("click", "polygons")]
+        if not modes:
+            raise ValueError(f"{source_name!r} has no click or polygon selection to follow: "
+                             "add it with selected_by=['click', 'polygon'] (or one of them)")
+        latest = max(modes, key=lambda m: self._gesture_order[m])
+        if self._gesture_order[latest] == 0:
+            return None
+        if latest == "polygons" and not self.drawn_polygons:
+            return None
+        return latest
+
+    def _stamp_gesture(self, mode: str) -> None:
+        """Record that the reader just selected by `mode` ('click' or 'polygons')."""
+        self._gesture_order[mode] = max(self._gesture_order.values()) + 1
+
+    def resolve_selection_mode(self, source_name: str, mode: str | None = None) -> str | None:
+        """``selection_scope``, with "latest" resolved to ``latest_selection_mode`` (which
+        may be None: nothing selected)."""
+        mode = mode_value(mode)
+        if mode == LATEST:
+            return self.latest_selection_mode(source_name)
+        return self.selection_scope(source_name, mode)
+
     def get_selection(self, source_name: str, mode: str | None = None,
                       full_resolution: bool = True) -> DuckDBPyRelation:
         """
@@ -72,13 +125,24 @@ class SelectionMixin:
         .pl()/.df()): in view, inside the drawn polygons, or at the last click, with every
         filter of the map applied. ``mode`` is 'viewport', 'polygons' or 'click' (None:
         the source's first mode, see selection_scope) - e.g. the value of
-        selection_mode_control().
+        selection_mode_control() - or 'latest': the click or the drawn polygons,
+        whichever the reader used last (see latest_selection_mode; no rows while there is
+        neither).
 
         ``full_resolution`` (default True) returns the source's raw features in every
         mode - right for any count or per-category breakdown. False returns the
         current-zoom aggregation (one row per drawn bin) instead.
         """
-        scope = self.selection_scope(source_name, mode)
+        if mode_value(mode) == LATEST:
+            scope = self.latest_selection_mode(source_name)
+            if scope is None:  # nothing selected: no rows, with the selection's columns
+                modes = self.selection_modes(source_name)
+                if "click" in modes:
+                    return self.get_clicked_data(source_name, full_resolution).limit(0)
+                return self.get_data_in_polygons(source_name, polygon_ids=[],
+                                                 full_resolution=full_resolution)
+        else:
+            scope = self.selection_scope(source_name, mode_value(mode))
         if scope == "polygons":
             return self.get_data_in_polygons(source_name, full_resolution=full_resolution)
         if scope == "click":
@@ -117,6 +181,78 @@ class SelectionMixin:
         for (src, _), binding in getattr(self, "_control_bindings", {}).items():
             if src == source_name:
                 binding.refresh()
+
+    def on_selection(self, source_name: str, callback: Callable[[DuckDBPyRelation], None],
+                     mode: Any = None, full_resolution: bool = True,
+                     run_now: bool = True) -> Callable[[], None]:
+        """
+        Call ``callback(relation)`` with ``get_selection(source_name, mode,
+        full_resolution)`` - a lazy DuckDB relation; ``.pl()``/``.df()`` it - whenever
+        that selection changes: the viewport moves ('viewport'), a polygon is drawn,
+        edited or deleted ('polygons'), the map is clicked ('click'), either of those
+        ('latest'), or a filter changes. Interactions that cannot change it (a pan, for a
+        polygon selection) don't call it. (``resolve_selection_mode`` says which mode a
+        'latest' selection was read in.)
+
+        ``mode`` is a mode name, None (the source's first mode), or a
+        ``selection_mode_control()``: then the callback follows the control, and also
+        runs when the reader switches mode. ``run_now`` calls it once straight away.
+        Returns a function that unregisters the callback.
+
+        An error in the callback is printed (stderr, like any widget callback's: where
+        it shows depends on the frontend), not raised into the map's event handling.
+        """
+        self.resolve_selection_mode(source_name, mode)  # a bad mode fails here
+        last = [object()]
+
+        def fire(*_):
+            current = mode_value(mode)
+            key = self._selection_key(source_name, current)
+            if key == last[0]:
+                return
+            last[0] = key
+            try:
+                callback(self.get_selection(source_name, current, full_resolution))
+            except Exception:
+                traceback.print_exc()
+
+        self._update_callbacks.append(fire)
+        self._filter_listeners.append(fire)
+        if hasattr(mode, "observe"):
+            mode.observe(fire, names="value")
+        if run_now:
+            fire()
+        else:  # from now on: only a change calls it
+            last[0] = self._selection_key(source_name, mode_value(mode))
+
+        def remove():
+            for registry in (self._update_callbacks, self._filter_listeners):
+                if fire in registry:
+                    registry.remove(fire)
+            if hasattr(mode, "unobserve"):
+                mode.unobserve(fire, names="value")
+        return remove
+
+    def current_selection(self, source_name: str, mode: Any = None,
+                          full_resolution: bool = True) -> Selection:
+        """The selection now, as a :class:`Selection` (its mode, and get_selection)."""
+        mode = mode_value(mode)
+        return Selection(self.resolve_selection_mode(source_name, mode),
+                         self.get_selection(source_name, mode, full_resolution))
+
+    def _selection_key(self, source_name: str, mode: str | None):
+        """What a selection depends on: when this is unchanged, so is the selection."""
+        mode = self.resolve_selection_mode(source_name, mode)
+        if mode is None:  # "latest", with nothing selected
+            state = None
+        elif mode == "polygons":
+            state = tuple(sorted(self.drawn_polygons.items()))
+        elif mode == "click":
+            click = self.new_click
+            state = None if click is None else (float(click[0]), float(click[1]), self.click_zoom)
+        else:
+            state = (self.bounds_wkt, self.current_zoom)
+        return mode, state, self._filter_version
 
     def _selection_query(self, source_name: str, shape_wkt: str, full_resolution: bool) -> DuckDBPyRelation:
         """

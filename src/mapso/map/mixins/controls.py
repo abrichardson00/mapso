@@ -84,6 +84,7 @@ class ControlsMixin:
                 binding.sync()
             elif self.crossfilter:
                 binding.refresh()
+        self._filter_version += 1
         for callback in self._filter_listeners:
             callback(self, source_name, filter_name)
 
@@ -195,6 +196,15 @@ class ControlsMixin:
             zoom = max(levels)
             path, is_raw = source.layout.parquet_files[zoom], False
         if static:
+            column = self.filters[source_name][filter_name].column
+            levels = source.layout.zoom_levels
+            if levels and column in source.layout.dimensions:
+                # a dimension is a group key of every tile, so the coarsest tile's counts
+                # per value are exact - and that tile is the small one the first render
+                # already read (a remote full resolution cost a whole extra file to count,
+                # since range reads fetch blocks wider than its column chunks)
+                coarsest = source.layout.parquet_files[min(levels)]
+                return source._read_sql(coarsest), "WHERE TRUE", "1.0", True
             return source._read_sql(path, bbox), f"WHERE {bbox}", "1.0", not is_raw
         filter_zoom = _FULL_RES_ZOOM if is_raw else zoom
         flt = self._build_source_filter_sql(source_name, filter_zoom, exclude=filter_name)

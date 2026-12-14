@@ -5,10 +5,10 @@ from typing import Any
 
 from mapso.logs import LOGGER
 from mapso.map import Map
+from mapso.map.mixins.selection import MODE_ALIASES, mode_value
 
-# selection_output's kinds: the get_selection modes, plus the two older names
-_KIND_ALIASES = {"bounds": "viewport", "polygon": "polygons"}
-_KINDS = ("viewport", "polygons", "selected_polygons", "click")
+# selection_output's kinds: the get_selection modes (the older names too, MODE_ALIASES)
+_KINDS = ("viewport", "polygons", "selected_polygons", "click", "latest")
 
 
 class JupyterMap(Map):
@@ -39,13 +39,8 @@ class JupyterMap(Map):
     def __init__(self, globe: bool = True, theme="auto", **kwargs):
         # the same options as Map (height, bounds, render, map_options, ...)
         super().__init__(globe=globe, theme=theme, **kwargs)
-        self._filter_version = 0
-        self.on_filter_change(self._bump_filter_version)
         self._create_maplibre_shell()  # empty widget: projection, controls, draw
         self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
-
-    def _bump_filter_version(self, *_):
-        self._filter_version += 1
 
     # ---- the widget --------------------------------------------------------------------
 
@@ -76,68 +71,6 @@ class JupyterMap(Map):
 
     # ---- selections --------------------------------------------------------------------
 
-    def on_selection(self, source_name: str, callback: Callable[[Any], None],
-                     mode: Any = None, full_resolution: bool = True,
-                     run_now: bool = True) -> Callable[[], None]:
-        """
-        Call ``callback(relation)`` with ``get_selection(source_name, mode,
-        full_resolution)`` - a lazy DuckDB relation; ``.pl()``/``.df()`` it - whenever
-        that selection changes: the viewport moves ('viewport'), a polygon is drawn,
-        edited or deleted ('polygons'), the map is clicked ('click'), or a filter
-        changes. Interactions that cannot change it (a pan, for a polygon selection)
-        don't call it.
-
-        ``mode`` is a mode name, None (the source's first mode), or a
-        ``selection_mode_control()``: then the callback follows the control, and also
-        runs when the reader switches mode. ``run_now`` calls it once straight away.
-        Returns a function that unregisters the callback.
-
-        An error in the callback is printed (stderr, like any widget callback's: where
-        it shows depends on the frontend), not raised into the map's event handling.
-        """
-        self.selection_scope(source_name, _mode_value(mode))  # a bad mode fails here
-        last = [object()]
-
-        def fire(*_):
-            current = _mode_value(mode)
-            key = self._selection_key(source_name, current)
-            if key == last[0]:
-                return
-            last[0] = key
-            try:
-                callback(self.get_selection(source_name, current, full_resolution))
-            except Exception:
-                traceback.print_exc()
-
-        self._update_callbacks.append(fire)
-        self._filter_listeners.append(fire)
-        if hasattr(mode, "observe"):
-            mode.observe(fire, names="value")
-        if run_now:
-            fire()
-        else:  # from now on: only a change calls it
-            last[0] = self._selection_key(source_name, _mode_value(mode))
-
-        def remove():
-            for registry in (self._update_callbacks, self._filter_listeners):
-                if fire in registry:
-                    registry.remove(fire)
-            if hasattr(mode, "unobserve"):
-                mode.unobserve(fire, names="value")
-        return remove
-
-    def _selection_key(self, source_name: str, mode: str | None):
-        """What a selection depends on: when this is unchanged, so is the selection."""
-        mode = self.selection_scope(source_name, mode)
-        if mode == "polygons":
-            state = tuple(sorted(self.drawn_polygons.items()))
-        elif mode == "click":
-            click = self.new_click
-            state = None if click is None else (float(click[0]), float(click[1]), self.click_zoom)
-        else:
-            state = (self.bounds_wkt, self.current_zoom)
-        return mode, state, self._filter_version
-
     def selection_output(self, source_name: str, kind: Any = "polygons",
                          full_resolution: bool = True, max_rows: int = 10,
                          render: Callable[[Any], Any] | None = None):
@@ -149,6 +82,7 @@ class JupyterMap(Map):
         - 'polygons': inside any drawn polygon
         - 'selected_polygons': inside the drawn polygons that are selected
         - 'click': at the last click
+        - 'latest': the click or the drawn polygons, whichever the reader used last
         - a ``selection_mode_control()``: whichever of those the reader picked
 
         By default it shows the row count and the first ``max_rows`` rows.
@@ -164,7 +98,7 @@ class JupyterMap(Map):
         from ipywidgets import Output
 
         if isinstance(kind, str):
-            kind = _KIND_ALIASES.get(kind, kind)
+            kind = MODE_ALIASES.get(kind, kind)
             if kind not in _KINDS:
                 raise ValueError(f"unknown selection kind {kind!r}; expected one of {_KINDS}")
 
@@ -199,17 +133,17 @@ class JupyterMap(Map):
                 current = ("selected", tuple(sorted(self.selected_polygon_ids)),
                            self._selection_key(source_name, "polygons"))
             else:
-                current = self._selection_key(source_name, _mode_value(kind))
+                current = self._selection_key(source_name, mode_value(kind))
             if force or current != last[0]:
                 last[0] = current
                 if kind == "selected_polygons":
                     show(lambda: self.get_data_in_selected_polygons(source_name, full_resolution))
                 else:
-                    show(lambda: self.get_selection(source_name, _mode_value(kind),
+                    show(lambda: self.get_selection(source_name, mode_value(kind),
                                                     full_resolution))
 
-        self.selection_scope(source_name, "polygons" if kind == "selected_polygons"
-                             else _mode_value(kind))  # a mode the source lacks fails here
+        self.resolve_selection_mode(source_name, "polygons" if kind == "selected_polygons"
+                                    else mode_value(kind))  # a mode the source lacks fails here
         self._update_callbacks.append(refresh)
         self._filter_listeners.append(refresh)
         if hasattr(kind, "observe"):
@@ -240,12 +174,6 @@ class JupyterMap(Map):
             width=sidebar_width, flex="0 0 auto", overflow="auto", grid_gap="12px"))],
             layout=Layout(width="100%", align_items="flex-start", grid_gap="12px"))
         return VBox([row, *below], layout=Layout(width="100%")) if below else row
-
-
-def _mode_value(mode):
-    """A mode name from a name, None, or a selection-mode control."""
-    value = getattr(mode, "value", mode)
-    return _KIND_ALIASES.get(value, value) if isinstance(value, str) else value
 
 
 def _summary(relation, max_rows: int):

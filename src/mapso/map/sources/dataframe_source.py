@@ -26,6 +26,11 @@ from mapso.map.sources.source import Source
 from mapso.map.sources.tileset import WKB_TO_GEOJSON
 
 EMPTY_GEOM = "POLYGON EMPTY"
+# columns the source derives itself (the table's geometry, the pushed frame's extras): an
+# input column of one of these names is dropped when the data is empty (with rows, the
+# geometry resolver consumes the geometry column)
+_DERIVED = ("geom", "centroid", "geometry", "centroid_lng", "centroid_lat",
+            "n_geoms_aggregated", "area", "geom_type")
 
 
 class DataFrameSource(Source):
@@ -49,18 +54,22 @@ class DataFrameSource(Source):
         self.maplibre_centroid_source = GeoJSONSource(data=dict(empty))
 
     def _set_data(self, data, geometry=None, crs=None):
-        """Replace the source's data with `data` (anything add_data accepts). Only
-        DynamicDataFrameSource exposes this publicly."""
+        """Replace the source's data with `data` (anything add_data accepts), or empty it
+        with None - keeping its columns, so layers styled or labelled by one keep working.
+        Only DynamicDataFrameSource exposes this publicly."""
         con = self.con
-        data_input = resolve(data, con)
-        from_sql = data_input.from_sql(con)
-        try:
-            if self.spatial:
-                self._create_table_spatial(data_input, from_sql, geometry, crs)
-            else:
-                self._create_table_shapely(data_input, from_sql, geometry, crs)
-        finally:
-            data_input.release(con)
+        if data is None:
+            self._empty_table()
+        else:
+            data_input = resolve(data, con)
+            from_sql = data_input.from_sql(con)
+            try:
+                if self.spatial:
+                    self._create_table_spatial(data_input, from_sql, geometry, crs)
+                else:
+                    self._create_table_shapely(data_input, from_sql, geometry, crs)
+            finally:
+                data_input.release(con)
         if self.spatial:
             frame_sql = f"""
                 SELECT
@@ -111,15 +120,41 @@ class DataFrameSource(Source):
         return "* EXCLUDE (" + ", ".join('"' + c.replace('"', '""') + '"' for c in names) + ")" \
             if names else "*"
 
+    def _empty_geometry_sql(self) -> str:
+        """An empty geometry, as this source's geometry path writes it."""
+        if self.spatial:
+            return f"ST_GeomFromText('{EMPTY_GEOM}')"
+        from mapso.map.shapely_geometry import register_geometry_functions
+
+        register_geometry_functions(self.con)
+        return f"ST_GeomFromWKB(mapso_wkt_to_wkb('{EMPTY_GEOM}'))"
+
+    def _empty_table(self, from_sql: str | None = None, columns=()):
+        """Make the table empty, with the columns of `from_sql` (an empty input: there is
+        no sample to detect its geometry from, so every column is kept but the derived
+        names), or - with no `from_sql` - the columns it has now."""
+        con = self.con
+        exists = con.sql(f"SELECT count(*) FROM duckdb_tables() "
+                         f"WHERE table_name = '{self.table}'").fetchone()[0]
+        if from_sql is None and exists:
+            con.execute(f"CREATE OR REPLACE TABLE {self.table} AS "
+                        f"SELECT * FROM {self.table} LIMIT 0")
+            return
+        star = self._star(columns, _DERIVED) if from_sql is not None else None
+        geom = self._empty_geometry_sql()
+        select = (f"SELECT {star}, {geom} AS geom, {geom} AS centroid FROM {from_sql}"
+                  if from_sql is not None else f"SELECT {geom} AS geom, {geom} AS centroid")
+        con.execute(f"CREATE OR REPLACE TABLE {self.table} AS {select} LIMIT 0")
+
     def _create_table_spatial(self, data_input, from_sql, geometry, crs):
         con = self.con
         if data_input.row_count(con) == 0:
-            relation = con.sql(f"SELECT ST_GeomFromText('{EMPTY_GEOM}') AS geom")
-        else:
-            schema = data_input.schema(con)
-            spec = resolve_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
-            star = self._star([c for c, _ in schema], spec.consumed)
-            relation = con.sql(f"SELECT {star}, {spec.expr} AS geom FROM {from_sql}")
+            self._empty_table(from_sql, [c for c, _ in data_input.schema(con)])
+            return
+        schema = data_input.schema(con)
+        spec = resolve_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
+        star = self._star([c for c, _ in schema], spec.consumed)
+        relation = con.sql(f"SELECT {star}, {spec.expr} AS geom FROM {from_sql}")
         con.execute(f"""
             CREATE OR REPLACE TABLE {self.table} AS
             SELECT {self._star(relation.columns, ("geom", "centroid"))},
@@ -136,12 +171,12 @@ class DataFrameSource(Source):
         con = self.con
         register_geometry_functions(con)
         if data_input.row_count(con) == 0:
-            relation = con.sql(f"SELECT mapso_wkt_to_wkb('{EMPTY_GEOM}') AS __wkb")
-        else:
-            schema = data_input.schema(con)
-            spec = detect_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
-            star = self._star([c for c, _ in schema], spec.consumed)
-            relation = con.sql(f"SELECT {star}, {wkb_sql(spec, dict(schema))} AS __wkb FROM {from_sql}")
+            self._empty_table(from_sql, [c for c, _ in data_input.schema(con)])
+            return
+        schema = data_input.schema(con)
+        spec = detect_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
+        star = self._star([c for c, _ in schema], spec.consumed)
+        relation = con.sql(f"SELECT {star}, {wkb_sql(spec, dict(schema))} AS __wkb FROM {from_sql}")
         con.execute(f"""
             CREATE OR REPLACE TABLE {self.table} AS
             SELECT {self._star(relation.columns, ("__wkb", "geom", "centroid"))},

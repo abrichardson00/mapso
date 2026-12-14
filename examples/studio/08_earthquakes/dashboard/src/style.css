@@ -201,7 +201,7 @@ body {
    notebook's Map(height=...). The side panel takes the same height (plus the card's
    border), so the two columns end together. */
 .explorer {
-  --mapso-map-height: 600px;
+  --mapso-map-height: 640px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 22rem;
   gap: 1rem;

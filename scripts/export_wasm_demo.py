@@ -80,7 +80,8 @@ DEMOS = {
                            "64k California earthquakes: filter, select, compare",
                            studio_view="dashboard"),
     "17_vessel_trajectories": Demo("17_vessel_trajectories.py", _remote_data,
-                              "Click a vessel, follow its day: AIS over HTTP, dynamic layers"),
+                              "Click a vessel, follow its day: AIS over HTTP, dynamic layers",
+                              studio_view="dashboard"),
 }
 
 

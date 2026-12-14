@@ -83,10 +83,11 @@ Real data:
   GeoJSON, side by side.
 - **15_wasm_tiles.py** — a pre-built tile set read back with no spatial extension, as
   exported to a WebAssembly page by `scripts/export_wasm_demo.py`.
-- **17_vessel_trajectories.py** — dynamic layers: click a vessel's trajectory and two layers are
-  refilled from Python - its every position that day, and every vessel that came within
-  ~1 km of it (a spatio-temporal join over the 8.8M AIS positions, run on the click).
-  Draw a polygon to list the positions inside it.
+- **17_vessel_trajectories.py** — dynamic layers: every vessel's last 2 hours as a tile set,
+  fading back in time; click one and Python fills a layer with its five days of trajectory
+  and a labelled dot at its latest position, for a time window brushed on a histogram,
+  with a vessel type filter and a layer control. The data is read over HTTP from a git
+  repository.
 - **18_live_remote.py** — no local data: USGS's live feed of the past 30 days of
   earthquakes, read from its URL by a SQL query, with a refresh button that rebuilds
   only when the feed changed.

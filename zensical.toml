@@ -39,6 +39,7 @@ nav = [
       { "App (Shiny)" = "examples/earthquakes/shiny.md" },
     ] },
     { "Vessel trajectories" = [
+      { "Dashboard (marimo Studio)" = "examples/vessels/dashboard.md" },
       { "Notebook (marimo)" = "examples/vessels/marimo.md" },
     ] },
     "examples/notebooks.md",

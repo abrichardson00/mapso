@@ -29,6 +29,39 @@ def _normalise_selected_by(selected_by) -> list[str]:
     return modes
 
 
+class DynamicData:
+    """
+    A handle on one dynamic source, as :meth:`DataSourcesMixin.add_dynamic_data` returns
+    it: ``set_data`` / ``clear`` without going through the map object.
+
+    That matters in marimo, which re-runs every cell that NAMES a UI element when its
+    value changes - and a ``MarimoMap``'s value changes on every pan. A cell that only
+    writes to a dynamic layer can hold this handle instead of the map, and re-runs only
+    when what it computes from changes::
+
+        trajectory = m.add_dynamic_data("trajectory")   # in the map's cell
+        ...
+        trajectory.set_data(selected_rows)              # elsewhere: no `m` in sight
+    """
+
+    def __init__(self, map, name: str):
+        self._map = map
+        self.name = name
+
+    def set_data(self, data, geometry=None, crs=None) -> "DynamicData":
+        """Replace the source's data (anything add_data accepts), or empty it with None;
+        see :meth:`DataSourcesMixin.set_data`."""
+        self._map.set_data(self.name, data, geometry=geometry, crs=crs)
+        return self
+
+    def clear(self) -> "DynamicData":
+        """Empty the source, keeping its columns: ``set_data(None)``."""
+        return self.set_data(None)
+
+    def __repr__(self) -> str:
+        return f"DynamicData({self.name!r})"
+
+
 class DataSourcesMixin:
 
     def add_data(
@@ -496,7 +529,7 @@ class DataSourcesMixin:
         selected_by: Literal["bounds", "polygon", "click"] | list[Literal["bounds", "polygon", "click"]] | None = None,
         geometry=None,
         crs=None,
-    ):
+    ) -> DynamicData:
         """
         Create a 'dynamic' data source, whose data can be replaced at any time with
         ``set_data(name, data)`` - e.g. the result of a query on another source, re-run
@@ -510,11 +543,14 @@ class DataSourcesMixin:
         :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list
         :param geometry: as for add_data, for ``data``
         :param crs: as for add_data, for ``data``
+        :returns: a :class:`DynamicData` handle (``.set_data`` / ``.clear``), for code
+            that should update the source without referencing the map (see its docs)
         """
         self.sources[name] = DynamicDataFrameSource(name, self.duckdb_con)
         self._register_source(name, selected_by)
         if data is not None:
             self.set_data(name, data, geometry=geometry, crs=crs)
+        return DynamicData(self, name)
 
     def set_data(self, name: str, data, geometry=None, crs=None):
         """
@@ -522,7 +558,9 @@ class DataSourcesMixin:
 
         :param name: name of dynamic data source
         :type name: str
-        :param data: The data to set the source to - anything add_data accepts.
+        :param data: The data to set the source to - anything add_data accepts - or None
+            to empty it. Empty data (None, or an input with no rows) keeps the source's
+            columns, so a layer coloured, sized or labelled by one keeps working.
         :param geometry: as for add_data.
         :param crs: as for add_data.
         """
@@ -541,6 +579,10 @@ class DataSourcesMixin:
         # the layer control offers the source's columns to colour/size by: new data, new
         # columns (a dynamic source has none until its first set_data)
         self._sync_layer_control()
+
+    def clear_data(self, name: str):
+        """Empty a dynamic source, keeping its columns: ``set_data(name, None)``."""
+        self.set_data(name, None)
 
     def _push_source_data(self, name: str, world: bool = False):
         """Push a source's current (or cached whole-world) GeoJSON to every layer on it and

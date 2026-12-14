@@ -128,6 +128,30 @@ def filters_changed(map: Map):
     return state[0]
 
 
+def selection_state(map: Map, source_name: str, mode: Any = "latest",
+                    full_resolution: bool = True):
+    """A marimo state getter whose value is ``source_name``'s selection, a
+    ``Selection(mode, data)``, set each time it changes (``Map.on_selection``). Created
+    once per (source, mode, full_resolution)."""
+    from mapso.map.mixins.selection import Selection
+
+    # a SyncedElement (MarimoMap.selection_mode_control) follows its widget
+    mode = mode.widget if isinstance(mode, SyncedElement) else mode
+    cache = map.__dict__.setdefault("_selection_states", {})
+    key = (source_name, mode if isinstance(mode, str) or mode is None else id(mode),
+           full_resolution)
+    if key not in cache:
+        get_selection, set_selection = mo.state(
+            map.current_selection(source_name, mode, full_resolution))
+        map.on_selection(
+            source_name,
+            lambda data: set_selection(
+                Selection(map.resolve_selection_mode(source_name, mode), data)),
+            mode=mode, full_resolution=full_resolution, run_now=False)
+        cache[key] = get_selection
+    return cache[key]
+
+
 def filter_controls(map: Map, source_name: str | None = None):
     """
     One synced control per filter on a map, without any layout around them. Returns
@@ -199,6 +223,11 @@ class SyncedRange(SyncedElement):
         is_time = widget.kind == "time"
         widget.set_value(None if value is None else [to_wire(v, is_time) for v in value])
 
+    @property
+    def brushed(self) -> bool:
+        """Whether a brush is drawn (``.value`` is the whole axis when not)."""
+        return self.widget.selection is not None
+
     def set_bars(self, counts, current=None, label: str | None = None) -> None:
         """New bar heights, one per bin of the axis the element was made with (the axis
         and the brush stay). ``current``, if given, is drawn over them on the same scale,
@@ -213,7 +242,7 @@ class SyncedRange(SyncedElement):
 
 
 def synced_range(x, counts, *, width=None, value=None, label: str = "",
-                 height: int = 64) -> SyncedRange:
+                 height: int = 64, snap: bool = False) -> SyncedRange:
     """
     A brushable histogram whose brush lives in the kernel and shows the same in every
     view - :func:`synced_select`'s counterpart for a range that is not a map filter (a
@@ -224,7 +253,9 @@ def synced_range(x, counts, *, width=None, value=None, label: str = "",
     width in ``x``'s units (a ``timedelta`` on a time axis; default: the spacing of
     ``x``). ``value`` is an initial ``(lo, hi)``. The element's ``.value`` is ``(lo, hi)``
     in ``x``'s units - the whole axis while nothing is brushed - and a cell referencing
-    the element re-runs when the brush changes in any view.
+    the element re-runs when the brush changes in any view. ``snap=True`` makes the
+    brush's edges snap to the bins' edges as it is dragged (a window of whole hours over
+    hourly bins, say).
     """
     x = list(x)
     if not x:
@@ -239,7 +270,7 @@ def synced_range(x, counts, *, width=None, value=None, label: str = "",
         kind="time" if is_time else "number",
         domain=[xs[0], xs[-1] + step],
         bins={"x": xs, "count": [float(c) for c in counts], "width": step},
-        label=label, height=height)
+        label=label, height=height, snap=step if snap else None)
     control._like = x[0] if is_time else 0.0
     element = SyncedRange(control)
     if value is not None:

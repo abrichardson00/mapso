@@ -17,6 +17,8 @@ class Filter(ABC):
         # only client-side via a maplibre set_filter (instant, no refetch, but can't
         # re-aggregate - correct only at full-resolution zoom). Set by Map.add_data/add_filter.
         self.client_side = False
+        # the heading of the filter's control (Map.controls); None: "{source} · {column}"
+        self.label: str | None = None
 
     def is_noop(self) -> bool:
         """True when the filter, as currently set, keeps every row - e.g. a range spanning the

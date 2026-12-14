@@ -29,7 +29,7 @@ uv run python scripts/check_pyodide.py --serve             # the same, as a page
 uv run python scripts/export_wasm_demo.py                  # examples/08 as WASM page + Studio view
 uv run --with playwright python scripts/check_pyodide_range_reads.py temp/roads/z12.parquet  # range reads in Pyodide
 (cd ../mapso-example-data && uv run --project ../mapso python ais/build.py)  # example 17's data
-uv run --with playwright python scripts/check_vessel_trajectories.py [--shots DIR]  # 17 in WASM: click, polygon, brush
+uv run --with playwright python scripts/check_vessel_trajectories.py [--shots DIR] [--view]  # 17 in WASM: click, type filter, brush (--view: its dashboard)
 uv run --extra jupyter jupyter lab examples/jupyter/earthquakes.ipynb    # the Jupyter example
 uv run --with playwright python scripts/check_jupyter.py [shots_dir]     # drive it in JupyterLab
 uv run --with playwright python scripts/check_static_embed.py            # PMTiles page renders
@@ -165,6 +165,13 @@ polygon selections are rebuilt on `set_data`. Filters are not supported on it.
 `set_data` before `show()` only stores the data: `_populate_maplibre_map` pushes it when
 the widget is built (it used to raise on the missing `self.m`). An empty source's
 GeoJSON is an empty FeatureCollection, not `{}` (MapLibre rejects `{}`).
+`add_dynamic_data` returns a `DynamicData` handle (`.set_data`, `.clear`; mixins/data.py)
+so a marimo cell can write a layer without naming `m` (see **Reactivity in marimo**).
+Empty data KEEPS ITS COLUMNS: an input with no rows becomes an empty table with the
+input's columns (geometry can't be detected from zero rows, so every column is kept
+but the names the source derives, `_DERIVED`), and `set_data(name, None)` /
+`clear_data` / `handle.clear()` empties the table keeping the columns it has. It used to
+become a bare `geom`, which dropped every column a layer was styled or labelled by.
 
 **Without spatial (Pyodide)** a dynamic source runs on shapely (`source.spatial` is
 `helpers.spatial_available()` at construction): `detect_geometry` (the resolver's
@@ -188,19 +195,49 @@ list of files works too (a web server can't glob), with `hive_partitioning=True`
 layer is a URL tile set of every vessel's last 2 hours of trajectory (lines, a pyramid, teal
 fading and thinning back in time by `opacity_by`/`width_by="minutes"`; the selection
 draws on top in solid pink - faded too, five days were mostly invisible);
-click a trajectory (the nearest one) or draw a polygon (the 15 that sailed furthest in those
-2 hours, ranked by the polygon's full-resolution pieces' `distance_km`), look the vessels up in a
-small mmsi-sorted `vessels.parquet`, fetch their five days of trajectories once into a TEMP TABLE, and refill a trajectory line layer and a
-label layer (`add_text_layer(offset=, halo=)`) from it for a time window brushed on a
-`synced_range` histogram (a dynamic source has no `add_filter`; the bars switch to the
-selection's km per hour with `set_bars`, and the notebook snaps the brush to whole
-hours), with `m.layer_control()` beside the map. `set_data` re-syncs the layer control
+click a trajectory (selection is click only - the map has `draw=False`, so no polygon
+tool), take the nearest vessel, look it up in a small mmsi-sorted `vessels.parquet`, fetch
+its five days of trajectory once into a TEMP TABLE, and refill a trajectory line layer and
+a dot + label layer (`add_text_layer(offset=, halo=)`) from it for a time window brushed on
+a `synced_range` histogram (a dynamic source has no `add_filter`; the bars switch to the
+vessel's km per hour with `set_bars`, and `synced_range(snap=True)` snaps the brush to
+whole hours), and `m.layer_control()`. The notebook shows its controls above the map and
+the clicked vessel's cells below it. Each widget (the map, the type
+filter, the histogram, the layer control) is shown by a cell of its own (`map_view`,
+`type_filter`, `time_window`, `layer_style`), so its marimo-studio dashboard
+(examples/studio/17_vessel_trajectories/dashboard, laid out like 08's) can place each;
+the dashboard's header tiles read `vessel_overview`, a JSON-safe dict the card cell
+returns. The click comes from
+`m.selection_state("recent", "click")` and the layers are written through the
+`add_dynamic_data` handles, so no cell but the map's and the layout's names `m`: each
+re-runs only on what it reads (a click, the brush), with no hand-kept caches. The
+notebook is meant for readers who aren't fluent in Python: its files are named views
+(`m.read_parquet(...).create_view("vessels")`) and every data step is plain SQL on them
+(no `.project()`/`.filter()`/`.sql_query()` chains); keep it that way. The click cell
+both finds the vessel and copies its five days into `vessel_trajectory`, so the draw
+cell (which depends on `vessel`) always runs after the table exists. A
+`vessel_group` multi-select filter (`add_filter(label=)`) sits above the layer control;
+selections honour filters and a filter change bumps the selection key, so the click is
+re-resolved among the ticked types (widening the filter can switch to a nearer vessel of
+another type). `set_data` re-syncs the layer control
 (the source's columns changed), and `layer_state` keeps a column a layer grades or
 labels by in its options even when the current data's stats lack it (an empty first
-frame). A text layer's `text_by` is always
-`["get", col]`, even when the source's stats lack the column: a dynamic source's first
-`set_data` may be empty, and a null `text-field` made MapLibre reject the layer for good
-("Cannot style non-existing layer" on every later update).
+frame: a source added with no data has no columns until its first `set_data`). A text
+layer's `text_by` is always `["get", col]`, even when the source's stats lack the column
+(the same never-set source), since a null `text-field` made MapLibre reject the layer for
+good ("Cannot style non-existing layer" on every later update).
+
+**The "latest" selection** (mixins/selection.py): `Map` stamps each selecting gesture
+from one counter (`_gesture_order`: a click; drawing, editing or deleting a polygon, in
+`handle_update`), and `latest_selection_mode(source)` is the source's mode with the
+highest stamp - None before either, and after the last polygon is deleted (that delete is
+the latest gesture and leaves nothing selected, even with an earlier click).
+`get_selection(source, "latest")` reads it (no rows when None). `on_selection` and
+`_selection_key` (the selection's change key: mode + click point/polygons/viewport +
+`_filter_version`, which `_after_filter_change` bumps) live on Map, shared by JupyterMap
+(`selection_output`) and `MarimoMap.selection_state` (ui/marimo/filter_options.py: a
+`mo.state` of `Selection(mode, data)`, set by an `on_selection` callback; created once
+per source/mode/resolution). The callback still receives a relation, not a `Selection`.
 
 ## Architecture: the build cache
 
@@ -493,6 +530,8 @@ marimo-studio views do both of those things.
   `webglcontextrestored` so they load again. It uses MapLibre internals
   (`style.sourceCaches`, `clearTiles`, `_update`): re-check after an upgrade by losing
   the context with `WEBGL_lose_context` in a page.
+- `Map(draw=False)` leaves out the polygon draw tool (mapbox-gl-draw), for a map whose
+  sources aren't `selected_by="polygon"` (17). The JS already handles a map without it.
 - `Map(map_options={...})` passes extra MapLibre options straight to `new
   maplibregl.Map` (camelCase, over mapso's style/bounds). `{"cooperativeGestures":
   True}` makes a map in a scrolling page let a plain scroll pass to the page (zoom on
@@ -643,16 +682,17 @@ docs' header switches the theme). Each iframe boots its
 - **The Examples tab** (zensical.toml nav): `examples/index.md` (cards, by topic), then
   one nav SECTION per example topic (California earthquakes: dashboard, marimo
   notebook, Jupyter notebook, Shiny app - each a full-screen iframe page under
-  docs/examples/earthquakes/; Vessel trajectories: the marimo notebook so far, under
+  docs/examples/earthquakes/; Vessel trajectories: dashboard and marimo notebook, under
   docs/examples/vessels/), then the notebooks list.
 - **Vessel trajectories reads its data from ANOTHER repository**, not the site: a public git
   repo (`abrichardson00/mapso-example-data`, cloned next to this one, folder `ais/`)
   holding what its `ais/build.py` writes (it imports mapso and examples/example_data.py
   from the sibling checkout, or MAPSO_REPO) - the `recent/` tile set (every vessel's last
   2 hours of trajectory that moved: ~128k 5-minute pieces, cut straight from the positions by
-  `ais_tracks_sql(..., piece="5 minutes")`, with their `minutes` since the window's start,
-  z4-z7 + full, ~24 MB; `minutes` is a dimension, so each tile keeps the steps apart -
-  adding vessel type as a second dimension doubled the coarse tiles, so it's left out.
+  `ais_tracks_sql(..., piece="5 minutes")`, with their `minutes` since the window's start
+  and `vessel_group`, z4-z7 + full, ~27 MB; both are dimensions: `minutes` so each tile
+  keeps the fade's steps apart, `vessel_group` (10 values) so the notebook's vessel type
+  filter is exact at every zoom (~12% more, 23.9 -> 26.8 MB, all in the coarse tiles).
   It was 12 hours in hourly pieces: a 12-step fade, and a vessel's silences over 12
   hours left many trajectories starting mid-fade),
   `vessels.parquet` (one row per vessel, sorted by mmsi in 2048-row groups) and five days of
@@ -735,7 +775,9 @@ server thread deadlocks httpfs.
 one-of-many choice with the same mechanics for things that are not map filters (08's
 selection mode), and `synced_range(x, counts, width=)` a RangeControl over bars you
 supply (`SyncedRange.value` is `(lo, hi)` in x's units, datetimes on a time axis;
-`set_bars` redraws them under the brush; 17's time window). A range control's axis has
+`set_bars` redraws them under the brush; `snap=True` sets the control's `snap` trait to
+the bin width, and the JS snaps the brush's edges to it while dragging - a new brush
+widens out to whole bins, a moved edge rounds; 17's time window). A range control's axis has
 round ticks between its end labels (js/src/controls.js `axisTicks`: UTC-aligned
 hours/days/months/years, 1-2-5 numbers, ~60 px apart; a label that would collide with
 an end label, a neighbour or the no-brush hint is dropped). They exist because of a marimo fact:
@@ -787,6 +829,12 @@ So the controls are built like `MapWidget`:
   `geom_read_expr`, behind the selection's bbox - the same rows `get_selection` returns.
   Re-counted on a mode change, a draw/edit/delete and a click (`handle_update`); an empty
   selection (no polygon yet) counts 0.
+- **Static category counts** (a CategoryControl's bars before crossfilter, `static=True`):
+  for a column that is a tile dimension they are read from the COARSEST tile, where a
+  dimension's per-value counts are exact (it is a group key) and which the first render
+  has already read; other columns count full resolution. Counting a remote full
+  resolution cost a whole extra file in Pyodide (range_fs reads 128 KB blocks, wider than
+  a small file's column chunks).
 - **Per-value bars**: a numeric/timestamp column with at most `HISTOGRAM_BINS` (100)
   distinct values is scanned as one bar per value (`histogram_per_value`, stats.py), like
   a partition column; 24 hourly values in 101 even bins drew a comb too. The control then
@@ -812,7 +860,12 @@ So the controls are built like `MapWidget`:
   `filter_controls`/`filter_options`) is for cells that reference only the map - bound to
   a GLOBAL name (`filters_changed = m.filters_changed`), since marimo tracks state by the
   names a cell references: `m.filters_changed()` inside the cell never re-runs it
-  (verified in examples/15_wasm_tiles.py). A widget
+  (verified in examples/15_wasm_tiles.py). The flip side: a cell naming `m` at all re-runs
+  on every pan (the map's value is its whole widget state). Work that should follow only
+  a selection reads `m.selection_state(...)` (also bound to a global name) and writes
+  through `add_dynamic_data`'s handles and `con = m.duckdb_con`, keeping `m` out of the
+  cell; likewise a bound method (`set_bars = window.set_bars`) lets a cell update an
+  element without re-running when it changes. A widget
   is wrapped exactly once (`synced_element` caches on the map): two elements sharing one
   comm would only re-run the last one's cells.
 - **Browser verification**: `scripts/check_synced_controls.py` drives the notebook and the

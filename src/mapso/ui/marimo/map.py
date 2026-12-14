@@ -9,6 +9,7 @@ from mapso.ui.marimo.filter_options import (
     SyncedElement,
     current_cell_id,
     filters_changed,
+    selection_state,
     synced_element,
 )
 
@@ -55,7 +56,8 @@ class MarimoMap(Map, mo.ui.anywidget):
                  memory_limit: str | float | None = None,
                  render: Literal["geojson", "mvt"] | None = None,
                  map_options: dict | None = None,
-                 tooltip_style: dict | str | None = None):
+                 tooltip_style: dict | str | None = None,
+                 draw: bool = True):
         if theme is None:
             # "auto" follows the page's scheme LIVE in every view (the notebook's theme, a
             # Studio view's toggle); this was app_meta().theme, fixed when the map was made
@@ -65,7 +67,7 @@ class MarimoMap(Map, mo.ui.anywidget):
                      render_buffer_fraction=render_buffer_fraction,
                      zoom_hysteresis=zoom_hysteresis, bounds=bounds,
                      memory_limit=memory_limit, render=render, map_options=map_options,
-                     tooltip_style=tooltip_style)
+                     tooltip_style=tooltip_style, draw=draw)
         # the cell this map is built in: its synced controls' comms are bound to it (they
         # are created later, from whichever cell first asks for them - see
         # filter_options.bind_widget_to_cell)
@@ -125,6 +127,28 @@ class MarimoMap(Map, mo.ui.anywidget):
         map's cell (``filters_changed = m.filters_changed``) and call ``filters_changed()``
         in the other cell; ``m.filters_changed()`` there is not seen."""
         return filters_changed(self)
+
+    def selection_state(self, source_name: str, mode="latest", full_resolution: bool = True):
+        """
+        A marimo state getter holding ``source_name``'s selection: call it for a
+        ``Selection(mode, data)`` - ``data`` is ``get_selection(source_name, mode,
+        full_resolution)``, a lazy relation, and ``mode`` the mode it was read in (None
+        when a "latest" selection has nothing selected). It is set only when the
+        selection changes, so a cell that calls it re-runs on a new click or polygon, not
+        on every pan - as long as the cell does not ALSO name ``m`` (any cell naming the
+        map re-runs on every pan; write to dynamic layers through the handles
+        ``add_dynamic_data`` returns). Bind it to a global name in the map's cell, as
+        marimo tracks state by name::
+
+            selection = m.selection_state("ships")          # the map's cell
+            ...
+            picked = selection()                            # another cell
+            picked.data.limit(10).pl()
+
+        ``mode``: "latest" (default: the click or the drawn polygons, whichever the reader
+        used last), "click", "polygons", "viewport", or a selection_mode_control().
+        """
+        return selection_state(self, source_name, mode, full_resolution)
 
     def _mime_(self):
         t = time.perf_counter()

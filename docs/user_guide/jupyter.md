@@ -64,7 +64,8 @@ m.selection_output("quakes", "viewport", render=strongest)
 For anything else, `on_selection` calls a function with the selection - a lazy DuckDB
 relation of the raw features, filters applied (`.pl()` / `.df()` it) - each time it
 changes: a pan or zoom for `"viewport"`, a drawn, edited or deleted polygon for
-`"polygons"`, a click for `"click"`, and any filter change for all of them.
+`"polygons"`, a click for `"click"`, either of those for `"latest"` (whichever the reader
+used last), and any filter change for all of them.
 Interactions that can't change it (a pan, for a polygon selection) don't call it.
 
 ```python

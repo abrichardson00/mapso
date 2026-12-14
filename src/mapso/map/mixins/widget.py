@@ -48,7 +48,8 @@ class WidgetMixin:
         # to cover the curve: a zoomed-in AIS view slowed to a crawl on globe only.
         self.m.set_projection(type="globe" if self.globe else "mercator")
         self.m.add_control("FullscreenControl")
-        self.m.add_mapbox_draw()
+        if getattr(self, "draw", True):
+            self.m.add_mapbox_draw()
         LOGGER.info("map: widget shell created %.3fs", time.perf_counter() - t)
 
     def _populate_maplibre_map(self):

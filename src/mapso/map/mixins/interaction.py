@@ -249,6 +249,7 @@ class InteractionMixin:
             self._handle_view_update(change["new"]["zoom"], bounds_wkt, maplibre_bounds_to_numbers(bounds))
 
         if change["type"] == "change" and name == "clicked":
+            self._stamp_gesture("click")
             self.new_click = np.array([change["new"]["lng"], change["new"]["lat"]])
             # the view doesn't change on a click, so this is exactly the click's zoom -
             # the click selection's default pick radius is a screen-pixel count at THIS zoom
@@ -286,6 +287,10 @@ class InteractionMixin:
             for polygon_id in self.drawn_polygons:
                 if polygon_id not in self.selected_polygon_ids:
                     self.not_selected_polygon_ids.add(polygon_id)
+
+        if change["type"] == "change" and name in ("draw_features_created", "draw_features_updated",
+                                                   "draw_features_deleted"):
+            self._stamp_gesture("polygons")
 
         # filter controls counting a polygon or click selection follow it (crossfilter)
         if change["type"] == "change" and name == "clicked":

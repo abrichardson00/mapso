@@ -79,14 +79,24 @@ real features rather than aggregates.
 | `get_data_in_bounds(name, full_resolution=True)` | every raw feature in the viewport |
 | `get_data_in_polygons(name)` | raw features inside the drawn polygons |
 | `get_clicked_data(name)` | features under the last click, nearest first |
-| `get_selection(name, mode)` | any of the above, by mode |
+| `get_selection(name, mode)` | any of the above, by mode; `"latest"`: the click or the polygons, whichever came last |
 
 Each is a lazy DuckDB relation, with every active filter applied: chain more SQL
 (`.filter()`, `.aggregate()`), then `.pl()` or `.df()`. The source must name the
 selection kinds it allows in `add_data(selected_by=...)`.
 
 In marimo, a cell that references the map re-runs on every pan, zoom, draw and click,
-so `m.get_selection(...)` in a cell is a live query.
+so `m.get_selection(...)` in a cell is a live query. For work that should run only when
+the selection changes (a click, a polygon drawn, edited or deleted), read it from
+`m.selection_state(name)` instead: a marimo state holding a `Selection(mode, data)`.
+Bind it to a name in the map's cell and keep `m` out of the cell that reads it:
+
+```python
+selection = m.selection_state("ships")   # the cell that builds the map
+
+picked = selection()                      # re-runs on a new selection, not on a pan
+picked.data.limit(10).pl()
+```
 
 ## Dynamic layers
 
@@ -94,15 +104,20 @@ A dynamic source holds data you replace from Python. Use it for results: a query
 another source, a model's output, the neighbours of a clicked feature.
 
 ```python
-m.add_dynamic_data("vessel", selected_by="polygon")
+vessel = m.add_dynamic_data("vessel", selected_by="polygon")
 m.add_circle_layer("vessel", color_by="speed_knots")
 
-m.set_data("vessel", f"SELECT * FROM 'positions.parquet' WHERE mmsi = {mmsi}")
+vessel.set_data(f"SELECT * FROM 'positions.parquet' WHERE mmsi = {mmsi}")
+vessel.clear()
 ```
 
 `set_data` accepts anything `add_data` does. Its data goes to the browser whole on each
-call, so keep it to thousands of features. Dynamic sources support selections but not
-filters. `examples/17_vessel_trajectories.py` follows a vessel clicked on the map.
+call, so keep it to thousands of features. `clear()` (or `set_data(None)`) empties the
+source; empty data keeps its columns, so a layer coloured or labelled by one keeps
+working. `m.set_data(name, ...)` does the same as the handle; in marimo the handle lets a
+cell update the layer without naming `m`, so it doesn't re-run on every pan. Dynamic
+sources support selections but not filters. `examples/17_vessel_trajectories.py` follows
+a vessel clicked on the map.
 
 ## Caching builds
 

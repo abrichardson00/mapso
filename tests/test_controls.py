@@ -372,7 +372,20 @@ def test_synced_range_is_a_time_brush_without_a_filter():
     assert t.label == "km" and t.bins["count"][0] == 1 and t.current["x"] == t.bins["x"]
     assert window.value == (hours[2], hours[5])  # the brush survives new bars
     window.value = None
-    assert t.selection is None
+    assert t.selection is None and not window.brushed
+    assert t.snap is None  # free brushing unless asked
+
+
+def test_synced_range_snaps_to_its_bins():
+    from datetime import timedelta
+
+    from mapso.ui.marimo import synced_range
+
+    hours = [datetime(2023, 6, 1) + timedelta(hours=h) for h in range(24)]
+    window = synced_range(hours, range(24), width=timedelta(hours=1), snap=True)
+    assert window.widget.snap == 3600e3  # the bin width, in wire units (ms)
+    window.value = (hours[1], hours[3])
+    assert window.brushed
 
 
 def test_wire_round_trips():
@@ -380,3 +393,31 @@ def test_wire_round_trips():
     assert from_wire(to_wire(date(2021, 5, 6), True), date(2020, 1, 1)) == date(2021, 5, 6)
     assert from_wire(to_wire(12, False), 0) == 12.0
     assert to_wire(datetime(1970, 1, 2), True) == 86400e3
+
+
+def test_add_filter_label_heads_the_control(countries_df):
+    m = Map()
+    m.add_data("countries", countries_df)
+    m.add_filter("countries", "continent", filter_type="multiselect", label="Continent")
+    assert m.controls()[("countries", "continent")].label == "Continent"
+
+
+def test_category_totals_of_a_dimension_come_exact_from_the_coarsest_tile(m):
+    """A dimension's whole-dataset counts are read from the coarsest tile (the small file the
+    first render already read) and equal the full-resolution counts."""
+    source = m.sources["ev"]
+    assert "category" in source.layout.dimensions and source.layout.zoom_levels
+    read, *_ = m._crossfilter_read("ev", "ev_category_multiselect", static=True)
+    assert source.layout.parquet_files[min(source.layout.zoom_levels)] in read
+    c = m.controls()[("ev", "category")]
+    full = dict(m.duckdb_con.sql(
+        f"SELECT category, count(*) FROM read_parquet('{source._parquet_files['full']}') "
+        "GROUP BY 1").fetchall())
+    assert {o["value"]: o["count"] for o in c.options} == full
+
+
+def test_add_filter_names_a_missing_column(countries_df):
+    m = Map()
+    m.add_data("countries", countries_df)
+    with pytest.raises(KeyError, match="no column 'nope'.*continent"):
+        m.add_filter("countries", "nope", filter_type="multiselect")

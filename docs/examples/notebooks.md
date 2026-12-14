@@ -30,5 +30,5 @@ uv run marimo edit examples/17_vessel_trajectories.py
 | `12_overture.py` | Overture buildings and places streamed from S3, no extract |
 | `14_vector_tiles.py` | vector tiles and GeoJSON rendering side by side |
 | `15_wasm_tiles.py` | a pre-built tile set shown without the spatial extension, as in WebAssembly |
-| `17_vessel_trajectories.py` | **dynamic layers**: every vessel's last 2 hours as a tile set, fading back in time; click a trajectory, or draw a polygon for up to fifteen, to expand it to five days in a time window brushed on a histogram, with a layer control; data read over HTTP from a git repository ([in the browser](vessels/marimo.md)) |
+| `17_vessel_trajectories.py` | **dynamic layers**: every vessel's last 2 hours as a tile set, fading back in time; click a trajectory to expand it to five days in a time window brushed on a histogram, with a vessel type filter and a layer control; data read over HTTP from a git repository ([in the browser](vessels/marimo.md)) |
 | `18_live_remote.py` | **remote data**: USGS's live earthquake feed read from its URL, with refresh |

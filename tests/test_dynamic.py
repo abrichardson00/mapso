@@ -204,3 +204,89 @@ def test_read_parquet_file_list_with_hive_partitions(tmp_path):
                          hive_partitioning=True)
     assert sorted(rel.filter("k = 'b'").pl()["v"]) == [11, 12, 13]
     assert rel.aggregate("count(*)").fetchone()[0] == 6
+
+
+def test_empty_data_keeps_its_columns():
+    """An empty input keeps its columns, so a layer styled or labelled by one keeps
+    working; None empties the source and keeps the columns it has."""
+    m = Map()
+    trips = m.add_dynamic_data("d", selected_by="bounds")
+    m.set_data("d", "SELECT 0 AS v, '' AS label, 0.0 AS lon, 0.0 AS lat LIMIT 0")
+    assert {"v", "label"} <= set(m.sources["d"].columns)
+    m.set_data("d", _points())
+    trips.clear()
+    assert "v" in m.sources["d"].columns
+    m.bounds_wkt = BOX
+    assert m.get_data_in_bounds("d").pl().height == 0
+    assert m.sources["d"].data_geojson["features"] == []
+    # clearing a source that never had data is fine too
+    m.add_dynamic_data("e").clear()
+
+
+def test_add_dynamic_data_returns_a_handle():
+    m = Map()
+    handle = m.add_dynamic_data("d", selected_by="bounds")
+    assert handle.name == "d"
+    assert handle.set_data(_points()) is handle
+    m.bounds_wkt = BOX
+    assert sorted(m.get_data_in_bounds("d").pl()["v"]) == [1, 2]
+
+
+def _drawn(m, pid, change="draw_features_created"):
+    m.handle_update({"type": "change", "name": change, "new": [{"id": pid, "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[0, 49], [2.5, 49], [2.5, 51.5], [0, 51.5], [0, 49]]]}}]})
+
+
+def test_latest_selection_follows_the_last_gesture():
+    m = Map()
+    m.add_dynamic_data("d", _points(), selected_by=["click", "polygon"])
+    m.current_zoom = 10
+    seen = []
+    m.on_selection("d", lambda rel: seen.append(
+        (m.resolve_selection_mode("d", "latest"), sorted(rel.pl()["v"]))), mode="latest")
+    # nothing selected yet: no rows
+    assert m.latest_selection_mode("d") is None
+    assert seen == [(None, [])]
+
+    _click(m, 3.0, 52.0)
+    _drawn(m, "p1")
+    _click(m, 2.0, 51.0)
+    assert seen[1:] == [("click", [3]), ("polygons", [1, 2]), ("click", [2])]
+
+    # a pan changes neither: no call
+    m.handle_update({"type": "change", "name": "view_state", "new": {
+        "zoom": 4, "bounds": {"_sw": {"lng": -10, "lat": 40}, "_ne": {"lng": 10, "lat": 60}}}})
+    assert len(seen) == 4
+
+    # editing the polygon selects by it again; deleting the last one leaves nothing
+    # selected, even with an earlier click
+    _drawn(m, "p1", "draw_features_updated")
+    assert seen[-1] == ("polygons", [1, 2])
+    _drawn(m, "p1", "draw_features_deleted")
+    assert seen[-1] == (None, [])
+    assert m.get_selection("d", "latest").pl().height == 0
+
+
+def test_latest_needs_a_click_or_polygon_mode():
+    m = Map()
+    m.add_dynamic_data("d", _points(), selected_by="bounds")
+    with pytest.raises(ValueError, match="no click or polygon"):
+        m.get_selection("d", "latest")
+
+
+def test_marimo_selection_state():
+    from mapso.ui.marimo import MarimoMap
+
+    m = MarimoMap()
+    m.add_dynamic_data("d", _points(), selected_by=["click", "polygon"])
+    m.current_zoom = 10
+    selection = m.selection_state("d")
+    assert m.selection_state("d") is selection  # one per source and mode
+    assert selection().mode is None and selection().data.pl().height == 0
+    _click(m, 2.0, 51.0)
+    assert selection().mode == "click"
+    assert selection().data.pl()["v"].to_list() == [2]
+    _drawn(m, "p1")
+    assert selection().mode == "polygons"
+    assert sorted(selection().data.pl()["v"]) == [1, 2]

@@ -99,7 +99,8 @@ class RangeControl(SyncedControl):
     taken as UTC). ``domain`` is ``[min, max]``; ``bins`` is ``{"x": [bin starts],
     "count": [...], "width": bin width}``; ``current`` holds the same shape re-counted for
     the current map state (crossfilter) or None; ``selection`` is ``[lo, hi]`` or None
-    (no brush = the whole domain).
+    (no brush = the whole domain). ``snap``, when set, is a step (wire units) the brush's
+    edges snap to while it is dragged, counted from the domain's start.
     """
 
     control = traitlets.Unicode("range").tag(sync=True)
@@ -109,6 +110,7 @@ class RangeControl(SyncedControl):
     current = traitlets.Dict(allow_none=True, default_value=None).tag(sync=True)
     selection = traitlets.List(allow_none=True, default_value=None).tag(sync=True)
     height = traitlets.Int(64).tag(sync=True)
+    snap = traitlets.Float(allow_none=True, default_value=None).tag(sync=True)
 
     VALUE_TRAIT = "selection"
 

@@ -92,7 +92,7 @@ class FilterBinding:
         self.filter = map.filters[source_name][filter_name]
         self.source = map.sources[source_name]
         self.column = self.filter.column
-        self.label = f"{source_name} · {self.column}"
+        self.label = self.filter.label or f"{source_name} · {self.column}"
 
     def sync(self) -> None:
         raise NotImplementedError

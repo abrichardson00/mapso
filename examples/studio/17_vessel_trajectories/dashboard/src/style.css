@@ -1,0 +1,369 @@
+/* Colours and fonts come from tokens.css, a copy of docs/stylesheets/tokens.css (the
+   docs build refreshes it; tests/test_docs_assets.py checks it), so this view and the
+   docs site look like one site. Light/dark follows the docs: see lib/theme.ts. */
+@import "./tokens.css";
+
+/* marimo-studio's cell theme: inside every <marimo-cell> marimo's own tokens are set
+   from these, so native output (markdown, the select) AND mapso's widgets - controls,
+   hover tooltips, which read marimo's tokens - follow the site. (marimo's tokens set
+   here directly would not reach a cell: Studio re-declares them on each cell's root.) */
+:root {
+  --marimo-cell-font: var(--brand-font-text);
+  --marimo-cell-heading-font: var(--brand-font-text);
+  --marimo-cell-monospace-font: var(--brand-font-code);
+  --marimo-cell-foreground: var(--brand-fg);
+  --marimo-cell-surface: var(--brand-bg);
+  --marimo-cell-muted: var(--brand-bg-subtle);
+  --marimo-cell-muted-foreground: var(--brand-fg-muted);
+  --marimo-cell-border-color: var(--brand-border);
+  --marimo-cell-accent: var(--brand-accent);
+  --marimo-cell-radius: var(--brand-radius);
+}
+
+/* the scrollbar's space is always reserved, so a page that grows past the window (or
+   shrinks back) doesn't shift everything sideways */
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0;
+  background: var(--brand-bg);
+  color: var(--brand-fg);
+  font-family: var(--brand-font-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  width: min(100% - 2.5rem, 96rem);
+  margin-inline: auto;
+  padding-block: 1.5rem 3rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+/* ---- header ---------------------------------------------------------------------------- */
+
+/* the title and its text on the left, the selection tiles to their right; one column on
+   narrower screens (see the media queries at the end) */
+.page-header {
+  display: grid;
+  grid-template-columns: minmax(20rem, 30rem) minmax(0, 1fr);
+  align-items: end;
+  gap: 1rem 2rem;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.lede a {
+  color: var(--brand-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.lede a:hover,
+.lede a:focus-visible {
+  text-decoration-thickness: 2px;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.lede {
+  margin: 0.5rem 0 0;
+  max-width: 46rem;
+  color: var(--brand-fg-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+  background: var(--brand-bg);
+  color: var(--brand-fg);
+  font: 500 0.875rem var(--brand-font-text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.button.small {
+  height: 1.85rem;
+  padding: 0 0.7rem;
+  font-size: 0.8rem;
+}
+
+.button:hover,
+.button:focus-visible {
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
+}
+
+/* ---- KPI tiles ------------------------------------------------------------------------- */
+
+/* the first tile holds the vessel's name: wider than the three numbers */
+.kpis {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.kpi {
+  display: grid;
+  align-content: start;
+  gap: 0.15rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+}
+
+.kpi.lead {
+  border-color: var(--brand-accent);
+  background: var(--brand-accent-light);
+}
+
+.kpi-label {
+  color: var(--brand-fg-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.kpi strong {
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the vessel's name, a date, a prompt: text, not a number */
+.kpi strong.name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kpi strong.small {
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.kpi strong.muted {
+  color: var(--brand-fg-muted);
+  font-size: 1.1rem;
+  line-height: 1.5;
+}
+
+.kpi.wide {
+  grid-column: span 2;
+}
+
+.kpi strong small {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--brand-fg-muted);
+}
+
+.kpi-note {
+  color: var(--brand-fg-faint);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+/* ---- cards ----------------------------------------------------------------------------- */
+
+.card {
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--brand-radius);
+  background: var(--brand-bg);
+}
+
+.card h2 {
+  margin: 0 0 0.75rem;
+  color: var(--brand-fg-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hint,
+.empty {
+  margin: 0.6rem 0 0;
+  color: var(--brand-fg-faint);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+/* ---- map + side panel ------------------------------------------------------------------ */
+
+/* the map's height is set HERE, for this layout: --mapso-map-height overrides the
+   notebook's Map(height=...). The side panel takes the same height (plus the card's
+   border), so the two columns end together. */
+.explorer {
+  --mapso-map-height: 720px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: 1rem;
+  align-items: start;
+}
+
+.map-card {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ---- loading overlay (components/Booting.tsx): over the map until the notebook ran ---- */
+
+.booting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.6rem;
+  padding: 2rem;
+  text-align: center;
+  background: var(--brand-bg-subtle);
+}
+
+.booting-title {
+  margin: 0.4rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.booting-note {
+  max-width: 28rem;
+  margin: 0.4rem 0 0;
+  color: var(--brand-fg-faint);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.booting .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brand-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.spinner {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 3px solid var(--brand-border);
+  border-top-color: var(--brand-accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.5s;
+  }
+}
+
+/* the same value reserves the map's space while Python loads */
+.map-host {
+  display: block;
+  min-height: var(--mapso-map-height);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: calc(var(--mapso-map-height) + 2px);
+}
+
+/* the type list and the hours histogram take what they need (mapso's range control
+   reads --mapso-range-height) */
+.filter-card,
+.time-card {
+  flex: none;
+}
+
+.time-card {
+  --mapso-range-height: 64px;
+}
+
+/* the style card takes what is left of the map's height, scrolling if it needs more */
+.style-card {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---- narrow screens -------------------------------------------------------------------- */
+
+@media (max-width: 85rem) {
+  .page-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 70rem) {
+  .explorer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    height: auto;
+  }
+
+  .style-card {
+    overflow: visible;
+  }
+
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .style-card {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 40rem) {
+  .side,
+  .kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -91,6 +91,13 @@
 .mapso-range .bar.out {
   fill-opacity: 0.1;
 }
+.mapso-range .bar.base.solo {
+  fill: var(--mapso-accent);
+  fill-opacity: 0.85;
+}
+.mapso-range .bar.base.solo.out {
+  fill-opacity: 0.25;
+}
 .mapso-range .brush .body {
   fill: var(--mapso-accent);
   fill-opacity: 0.16;

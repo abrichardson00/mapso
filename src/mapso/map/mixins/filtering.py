@@ -15,7 +15,7 @@ from mapso.map.sources import DynamicDataFrameSource, ParquetSource
 class FilteringMixin:
 
     def add_filter(self, source_name: str, col: str, filter_name: str | None = None, filter_type: str | None = None,
-                   client_side: bool = False):
+                   client_side: bool = False, label: str | None = None):
         """
         Add a filter to a (non-dynamic) data source. All layers on that source are filtered.
 
@@ -35,8 +35,13 @@ class FilteringMixin:
             re-fetches the re-aggregated data, so aggregated styling stays correct. True
             applies it as an instant client-side maplibre filter (no refetch, can't
             re-aggregate) - correct only at full-resolution zoom.
+        :param label: the heading of the filter's control (``controls()``); default
+            "{source_name} · {col}".
         """
 
+        if col not in self.sources[source_name].columns:
+            raise KeyError(f"{source_name!r} has no column {col!r} to filter on (its columns: "
+                           f"{sorted(self.sources[source_name].columns)})")
         if filter_type is None: 
             if 'default_filter_type' in self.sources[source_name].columns[col]:
                 filter_type = self.sources[source_name].columns[col]['default_filter_type']
@@ -55,6 +60,7 @@ class FilteringMixin:
 
         filter = FILTER_TYPES_DICT[filter_type](self.sources[source_name], col, filter_name)
         filter.client_side = client_side
+        filter.label = label
         self.filters[source_name][filter_name] = filter
         return filter
 

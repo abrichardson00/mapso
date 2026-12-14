@@ -134,3 +134,12 @@ def test_map_options_reach_maplibre_over_mapsos_own():
     opts = m.m.map_options
     assert opts["cooperativeGestures"] is True and opts["maxZoom"] == 14
     assert opts["bounds"] == [-125, 32, -114, 42] and "style" in opts
+
+
+def test_draw_tool_can_be_left_out():
+    from mapso.map import Map
+    from mapso.ui.marimo import MarimoMap
+
+    assert Map().show().snapshot()["draw"] is not None  # on by default
+    assert Map(draw=False).show().snapshot()["draw"] is None
+    assert MarimoMap(draw=False).m.snapshot()["draw"] is None

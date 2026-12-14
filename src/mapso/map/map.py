@@ -64,6 +64,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         render: Literal["geojson", "mvt"] | None = None,
         map_options: dict | None = None,
         tooltip_style: dict | str | None = None,
+        draw: bool = True,
     ):
         """
         :param theme: the basemap: a style name (fixed); ``"auto"`` to follow the host
@@ -91,6 +92,9 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
             ``"var(--brand-bg, #fff)"`` follows the host page's theme; or a string of raw
             CSS for the ``.mapso-tooltip`` popup. See ``mapso.widget.widget.tooltip_css``.
             A host page can also set the ``--mapso-tooltip-*`` variables itself.
+        :param draw: show the polygon draw tool (default True). Turn it off for a map whose
+            sources aren't selected by polygon (``selected_by``), so its buttons aren't
+            offered with nothing to do.
         """
 
         self.globe = globe
@@ -105,6 +109,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         self.map_options = dict(map_options or {})
         tooltip_css(tooltip_style)  # a wrong key fails here, not when the map is shown
         self.tooltip_style = tooltip_style
+        self.draw = draw
 
         # dynamic-regime render hysteresis: each viewport fetch reads a BUFFERED superset
         # of the bounds (this fraction of the viewport size, per side), and a refetch
@@ -174,6 +179,12 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         self.click_zoom = None  # the zoom when the last click happened (for pick radius)
         self.drawn_polygons = {}
         self.old_drawn_polygons = {}
+        # the order of the reader's selecting gestures, for get_selection(mode="latest"):
+        # each is stamped from one counter when it happens (a click; drawing, editing or
+        # deleting a polygon), and the highest stamp is the latest
+        self._gesture_order = {"click": 0, "polygons": 0}
+        # ticks on every filter change: part of every selection's change key
+        self._filter_version = 0
         self.selected_polygon_ids = set()
         self.old_selected_polygon_ids = set()
         self.not_selected_polygon_ids = set()
