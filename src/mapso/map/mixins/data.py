@@ -1,6 +1,7 @@
 """DataSourcesMixin: data methods for Map (see map.py). Mixed into Map; relies on the
 shared instance state set up in Map.__init__."""
 
+import os
 import time
 from typing import Literal
 
@@ -466,6 +467,28 @@ class DataSourcesMixin:
         self._register_source(name, selected_by)
         LOGGER.info("add_tiles %r: %.3fs total", name, time.perf_counter() - t_start)
 
+    def read_parquet(self, path, hive_partitioning: bool = False) -> DuckDBPyRelation:
+        """
+        A lazy DuckDB relation over parquet file(s) - a local path or glob, a URL, or a list
+        of them - on the map's connection: for the queries whose results you hand to
+        :meth:`set_data` (``m.set_data("trajectory", trajectories.filter(f"mmsi = {mmsi}"))``).
+
+        A URL is read with HTTP range requests (DuckDB's httpfs natively, mapso's range
+        filesystem in Pyodide, where httpfs has no build), so a filter on a column the
+        file is sorted by fetches the footer and the matching row groups, not the file.
+        A plain HTTP server can't list a directory, so give a partitioned dataset there as
+        the list of its files, with ``hive_partitioning=True``: the ``{col}={value}``
+        directory names become columns, and a filter on them skips the other files
+        without opening them.
+        """
+        from mapso.map.remote import readable_path
+
+        paths = [path] if isinstance(path, (str, os.PathLike)) else list(path)
+        files = ", ".join("'" + readable_path(self.duckdb_con, str(p)).replace("'", "''") + "'"
+                          for p in paths)
+        options = ", hive_partitioning = true" if hive_partitioning else ""
+        return self.duckdb_con.sql(f"SELECT * FROM read_parquet([{files}]{options})")
+
     def add_dynamic_data(
         self,
         name: str,
@@ -515,6 +538,9 @@ class DataSourcesMixin:
         # relations over the source's table, which still read the new rows
         for polygon_id in list(getattr(self, "drawn_polygons", {})):
             self._update_selection_data(name, polygon_id)
+        # the layer control offers the source's columns to colour/size by: new data, new
+        # columns (a dynamic source has none until its first set_data)
+        self._sync_layer_control()
 
     def _push_source_data(self, name: str, world: bool = False):
         """Push a source's current (or cached whole-world) GeoJSON to every layer on it and

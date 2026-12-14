@@ -62,6 +62,11 @@ def _earthquakes(public: Path) -> None:
     builder.export_tiles("quakes", public / "tiles" / "quakes")
 
 
+def _remote_data(public: Path) -> None:
+    """Nothing to build: the notebook reads its data from a git repository over HTTP
+    (github.com/abrichardson00/mapso-example-data: its ais/build.py makes it)."""
+
+
 @dataclass(frozen=True)
 class Demo:
     notebook: str  # file name in examples/
@@ -74,6 +79,8 @@ DEMOS = {
     "08_earthquakes": Demo("08_earthquakes.py", _earthquakes,
                            "64k California earthquakes: filter, select, compare",
                            studio_view="dashboard"),
+    "17_vessel_trajectories": Demo("17_vessel_trajectories.py", _remote_data,
+                              "Click a vessel, follow its day: AIS over HTTP, dynamic layers"),
 }
 
 

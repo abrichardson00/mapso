@@ -28,6 +28,8 @@ uv run --with playwright python scripts/check_pyodide.py   # run mapso in Pyodid
 uv run python scripts/check_pyodide.py --serve             # the same, as a page in your browser
 uv run python scripts/export_wasm_demo.py                  # examples/08 as WASM page + Studio view
 uv run --with playwright python scripts/check_pyodide_range_reads.py temp/roads/z12.parquet  # range reads in Pyodide
+(cd ../mapso-example-data && uv run --project ../mapso python ais/build.py)  # example 17's data
+uv run --with playwright python scripts/check_vessel_trajectories.py [--shots DIR]  # 17 in WASM: click, polygon, brush
 uv run --extra jupyter jupyter lab examples/jupyter/earthquakes.ipynb    # the Jupyter example
 uv run --with playwright python scripts/check_jupyter.py [shots_dir]     # drive it in JupyterLab
 uv run --with playwright python scripts/check_static_embed.py            # PMTiles page renders
@@ -163,8 +165,42 @@ polygon selections are rebuilt on `set_data`. Filters are not supported on it.
 `set_data` before `show()` only stores the data: `_populate_maplibre_map` pushes it when
 the widget is built (it used to raise on the missing `self.m`). An empty source's
 GeoJSON is an empty FeatureCollection, not `{}` (MapLibre rejects `{}`).
-examples/17_click_to_track.py is the worked example (AIS: click a track, refill two
-dynamic layers from queries).
+
+**Without spatial (Pyodide)** a dynamic source runs on shapely (`source.spatial` is
+`helpers.spatial_available()` at construction): `detect_geometry` (the resolver's
+detection, which reads only plain sample values - `resolve_geometry` is it plus
+`ensure_spatial`) picks the geometry, `shapely_geometry.wkb_sql(spec)` turns the spec into
+a WKB expression over arrow UDFs (`mapso_wkt_to_wkb`, `mapso_point_wkb`, ...), and the
+table stores core DuckDB `GEOMETRY` (`ST_GeomFromWKB` is core), so `selection_sql()`
+returns `ShapelySelectionSQL` and selections work as on a tile set. H3, `crs=` and custom
+expressions raise there. `area` is NULL on that path (no geodesic area).
+tests/test_dynamic.py runs every test both ways (`spatial_available` monkeypatched).
+The column stats scan a TEMP TABLE, never a polars frame registered back: in Pyodide
+polars' `to_arrow()` panics ("capacity overflow", polars-arrow mutable_values.rs) - so
+`con.register(name, polars_frame)` is a WASM bug waiting to happen anywhere.
+
+`Map.read_parquet(path_or_url)` is a lazy relation on the map's connection for the
+queries you `set_data` (`trajectories.filter(f"mmsi = {x}")`); a URL goes through
+`remote.readable_path` (httpfs natively, range_fs in Pyodide - FileInput uses it too),
+so a filter on the column the file is sorted by fetches the footer and one row group. A
+list of files works too (a web server can't glob), with `hive_partitioning=True` for
+`{col}={value}/` paths. examples/17_vessel_trajectories.py is the worked example: its base
+layer is a URL tile set of every vessel's last 2 hours of trajectory (lines, a pyramid, teal
+fading and thinning back in time by `opacity_by`/`width_by="minutes"`; the selection
+draws on top in solid pink - faded too, five days were mostly invisible);
+click a trajectory (the nearest one) or draw a polygon (the 15 that sailed furthest in those
+2 hours, ranked by the polygon's full-resolution pieces' `distance_km`), look the vessels up in a
+small mmsi-sorted `vessels.parquet`, fetch their five days of trajectories once into a TEMP TABLE, and refill a trajectory line layer and a
+label layer (`add_text_layer(offset=, halo=)`) from it for a time window brushed on a
+`synced_range` histogram (a dynamic source has no `add_filter`; the bars switch to the
+selection's km per hour with `set_bars`, and the notebook snaps the brush to whole
+hours), with `m.layer_control()` beside the map. `set_data` re-syncs the layer control
+(the source's columns changed), and `layer_state` keeps a column a layer grades or
+labels by in its options even when the current data's stats lack it (an empty first
+frame). A text layer's `text_by` is always
+`["get", col]`, even when the source's stats lack the column: a dynamic source's first
+`set_data` may be empty, and a null `text-field` made MapLibre reject the layer for good
+("Cannot style non-existing layer" on every later update).
 
 ## Architecture: the build cache
 
@@ -462,6 +498,9 @@ marimo-studio views do both of those things.
   True}` makes a map in a scrolling page let a plain scroll pass to the page (zoom on
   Ctrl/Cmd + scroll or a pinch). 08 deliberately does NOT set it: the map captures the
   scroll.
+- A map click is sent as `clicked` only when mapbox-gl-draw is idle (`simple_select`)
+  and the click is not on a drawn shape: every vertex of a polygon being drawn used to
+  arrive as a click too, so a notebook selecting on clicks re-selected at each vertex.
 - mapbox-gl-draw is pinned to 1.4.3: 1.5's styles use a data expression in
   `line-dasharray` that MapLibre 5.3 rejects.
 - Tooltips are `{{ column }}` templates (values HTML-escaped). There is no mustache.
@@ -604,7 +643,34 @@ docs' header switches the theme). Each iframe boots its
 - **The Examples tab** (zensical.toml nav): `examples/index.md` (cards, by topic), then
   one nav SECTION per example topic (California earthquakes: dashboard, marimo
   notebook, Jupyter notebook, Shiny app - each a full-screen iframe page under
-  docs/examples/earthquakes/), then the notebooks list. The hover menu lists topics, each
+  docs/examples/earthquakes/; Vessel trajectories: the marimo notebook so far, under
+  docs/examples/vessels/), then the notebooks list.
+- **Vessel trajectories reads its data from ANOTHER repository**, not the site: a public git
+  repo (`abrichardson00/mapso-example-data`, cloned next to this one, folder `ais/`)
+  holding what its `ais/build.py` writes (it imports mapso and examples/example_data.py
+  from the sibling checkout, or MAPSO_REPO) - the `recent/` tile set (every vessel's last
+  2 hours of trajectory that moved: ~128k 5-minute pieces, cut straight from the positions by
+  `ais_tracks_sql(..., piece="5 minutes")`, with their `minutes` since the window's start,
+  z4-z7 + full, ~24 MB; `minutes` is a dimension, so each tile keeps the steps apart -
+  adding vessel type as a second dimension doubled the coarse tiles, so it's left out.
+  It was 12 hours in hourly pieces: a 12-step fade, and a vessel's silences over 12
+  hours left many trajectories starting mid-fade),
+  `vessels.parquet` (one row per vessel, sorted by mmsi in 2048-row groups) and five days of
+  trajectories in `trajectories/trajectories_{0-4}.parquet`: split BY VESSEL (consecutive mmsi ranges),
+  sorted by mmsi, 2048-row groups, ~15 MB each. Split by day, the 10 vessels a selection
+  loads cost 2.5x the requests and bytes (each vessel in five places), and a
+  `PARTITION_BY` COPY lost the ORDER BY (each file is written by its own ordered COPY).
+  scripts/check_vessel_trajectories.py prints the range-read MB per step (a click on 10
+  vessels ~4 MB), plus `activity.parquet` (vessels broadcasting per hour, 120 rows: the
+  time histogram's bars, which in the browser would cost a column read across every row
+  group of the trajectory files). The notebook
+  reads `https://raw.githubusercontent.com/.../ais` (MAPSO_AIS_DATA overrides it) natively
+  and in WASM alike: raw.githubusercontent.com answers Range requests with
+  `Access-Control-Allow-Origin: *`. Keep files under GitHub's 50 MB warning and out of
+  LFS (raw serves an LFS pointer, not the file). Its DEMOS entry builds nothing;
+  scripts/check_vessel_trajectories.py rewrites the page's data URL (it is in index.html
+  twice: as text and URL-encoded) to the sibling checkout's `ais/`, so it checks a build
+  before a push. Rebuild and push the data when the tile set format or the build changes. The hover menu lists topics, each
   with a fly-out submenu of its pages (tab-menus.js `menuOf`, one level deep).
   `docs/javascripts/tab-menus.js` builds the
   menu from the nav tree every page carries (the mobile drawer), re-run on `document$`
@@ -644,7 +710,7 @@ set with HTTP range requests, so a viewport fetches the parquet footer and the r
 its bbox overlaps, never a whole file: natively through DuckDB's httpfs
 (`remote.ensure_remote_extension`), in Pyodide through `map/range_fs.py` - an fsspec
 filesystem doing synchronous-XHR range requests, `con.register_filesystem`ed, URLs
-rewritten to `mapsorange://{scheme}/{host}/{path}`, with a shared 64 MB LRU of 512 KB
+rewritten to `mapsorange://{scheme}/{host}/{path}`, with a shared 64 MB LRU of 128 KB
 blocks so a re-render costs no requests. That needs `fsspec`, a dependency of mapso in Pyodide only
 (`sys_platform == 'emscripten'`; the marimo WASM notebooks install with deps=False, so
 they still name it). Without it, if httpfs can't load, or if
@@ -667,7 +733,12 @@ server thread deadlocks httpfs.
 `(source, column)`: a `RangeControl` (histogram + x brush) for a `RangeFilter`, a
 `CategoryControl` (clickable value list) for a `MultiSelectFilter`. `synced_select` is a
 one-of-many choice with the same mechanics for things that are not map filters (08's
-selection mode). They exist because of a marimo fact:
+selection mode), and `synced_range(x, counts, width=)` a RangeControl over bars you
+supply (`SyncedRange.value` is `(lo, hi)` in x's units, datetimes on a time axis;
+`set_bars` redraws them under the brush; 17's time window). A range control's axis has
+round ticks between its end labels (js/src/controls.js `axisTicks`: UTC-aligned
+hours/days/months/years, 1-2-5 numbers, ~60 px apart; a label that would collide with
+an end label, a neighbour or the no-brush hint is dropped). They exist because of a marimo fact:
 
 - **marimo keeps an input element's value in the browser that set it.** The kernel
   receives it and stores it (`session_view.ui_values`), but only replays it to a view that
@@ -758,6 +829,17 @@ So the controls are built like `MapWidget`:
   but a text layer's font size). It validates every argument before it changes anything.
   The property setters default to the `KEEP` sentinel (layers/layer.py), so `by=None`
   CLEARS a graded property (`size_by=None`). A None value still means "keep".
+  `opacity_by` (circle, line, fill, text: MapLibre can't grade a heatmap's or an
+  extrusion's opacity) fades a layer by a numeric column, from `Layer.OPACITY_FLOOR`
+  (0.1) x opacity at the column's min to opacity at its max, easing in (an exponential
+  interpolation whose base is scaled to the column's range so halfway is
+  `OPACITY_FADE_MIDPOINT`, 0.25, of the way up: a linear fade looked nearly solid, the
+  upper half of the range all reading as opaque); 17 fades each vessel's 2
+  hours by `minutes`, so a trajectory shows its direction. Vector tiles can't carry a
+  per-vertex `line-gradient` (it needs a GeoJSON source with lineMetrics), so a fade is
+  as fine as the pieces it is drawn in (17: 5 minutes). The layer control has it as a
+  "faded by" column under Opacity (state `opacity_by`/`opacity_by_options`, absent for
+  heatmaps and extrusions).
 - **A colormap is a pypalettes NAME or a BLEND**: a list of two or more colours,
   interpolated in order (`colormap=["#00796b", "orange"]`, stored as hex).
   `helpers.resolve_cmap` is the one place either becomes a matplotlib colormap; every
@@ -779,7 +861,11 @@ So the controls are built like `MapWidget`:
   graded column, and swatches - the host's accent first (`--mapso-accent`), then any
   colours the host lists in `--mapso-control-swatches`, then fixed map-safe defaults.
   The top layer escapes overflow-hidden/scrolling ancestors, so it overlays instead of
-  resizing the card. `MarimoMap.layer_control()` / `ui.marimo.layer_options()` wrap it once
+  resizing the card. `layout` (trait and `layer_control(layout=)`): "dropdown" (default)
+  puts a layer picker above ONE layer's card - every card is built, the others are
+  `hidden`, and which layer is picked is each view's own (like an open accordion), so it
+  is not synced; "list" stacks every card; one layer shows no picker.
+  `MarimoMap.layer_control()` / `ui.marimo.layer_options()` wrap it once
   as a `SyncedElement`. The old marimo dropdown/slider/table version is gone (its values
   stayed in one browser).
 - **Layer type switching** (`Map.set_layer_type(name, type)`): `Map._layer_variants`

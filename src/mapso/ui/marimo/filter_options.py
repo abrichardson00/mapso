@@ -18,13 +18,15 @@ should refresh when a filter changes, e.g. one computing ``m.get_data_in_bounds(
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import marimo as mo
 from marimo._runtime.context import ContextNotInitializedError, get_context
 
 from mapso.map import Map
-from mapso.widget.controls import SelectControl, SyncedControl
+from mapso.map.controls import from_wire, to_wire
+from mapso.widget.controls import RangeControl, SelectControl, SyncedControl
 
 
 class SyncedElement(mo.ui.anywidget):
@@ -178,3 +180,68 @@ def synced_select(options, value: Any = None, label: str = "") -> SyncedElement:
     updates every view.
     """
     return SyncedElement(SelectControl(options, value=value, label=label))
+
+
+class SyncedRange(SyncedElement):
+    """The element :func:`synced_range` returns. ``.value`` is the brushed ``(lo, hi)`` in
+    the axis' own units (datetimes on a time axis), or the whole axis when there is no
+    brush; ``set_bars`` redraws the histogram under the brush."""
+
+    @property
+    def value(self) -> tuple:
+        widget = self.widget
+        wire = widget.selection or widget.domain
+        return tuple(from_wire(v, widget._like) for v in wire)
+
+    @value.setter
+    def value(self, value) -> None:
+        widget = self.widget
+        is_time = widget.kind == "time"
+        widget.set_value(None if value is None else [to_wire(v, is_time) for v in value])
+
+    def set_bars(self, counts, current=None, label: str | None = None) -> None:
+        """New bar heights, one per bin of the axis the element was made with (the axis
+        and the brush stay). ``current``, if given, is drawn over them on the same scale,
+        like a crossfilter count; ``label`` replaces the label."""
+        widget = self.widget
+        with widget.hold_sync():
+            widget.bins = {**widget.bins, "count": [float(c) for c in counts]}
+            widget.current = (None if current is None else
+                              {"x": widget.bins["x"], "count": [float(c) for c in current]})
+            if label is not None:
+                widget.label = label
+
+
+def synced_range(x, counts, *, width=None, value=None, label: str = "",
+                 height: int = 64) -> SyncedRange:
+    """
+    A brushable histogram whose brush lives in the kernel and shows the same in every
+    view - :func:`synced_select`'s counterpart for a range that is not a map filter (a
+    time window over data you query yourself, say).
+
+    ``x`` are the bin starts (numbers, or datetimes/dates for a time axis, which then
+    labels its ticks with dates and times), ``counts`` the bar heights, ``width`` the bin
+    width in ``x``'s units (a ``timedelta`` on a time axis; default: the spacing of
+    ``x``). ``value`` is an initial ``(lo, hi)``. The element's ``.value`` is ``(lo, hi)``
+    in ``x``'s units - the whole axis while nothing is brushed - and a cell referencing
+    the element re-runs when the brush changes in any view.
+    """
+    x = list(x)
+    if not x:
+        raise ValueError("synced_range needs at least one bin")
+    is_time = isinstance(x[0], date)
+    xs = [to_wire(v, is_time) for v in x]
+    if width is None:
+        step = (xs[1] - xs[0]) if len(xs) > 1 else 1.0
+    else:
+        step = width.total_seconds() * 1000.0 if is_time else float(width)
+    control = RangeControl(
+        kind="time" if is_time else "number",
+        domain=[xs[0], xs[-1] + step],
+        bins={"x": xs, "count": [float(c) for c in counts], "width": step},
+        label=label, height=height)
+    control._like = x[0] if is_time else 0.0
+    element = SyncedRange(control)
+    if value is not None:
+        element.value = value
+    return element

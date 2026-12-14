@@ -30,6 +30,34 @@ class TextLayer(Layer):
             'is_layout_property' : True
         }
 
+        # where the label sits relative to its point (ems; +y is down, so (0, 1) puts it
+        # below), and an outline that keeps it readable over any basemap
+        self.properties['offset'] = {
+            'value' : [0, 0],
+            'by' : None,
+            'to_maplibre_property' : lambda offset, _by: [float(v) for v in offset],
+            'is_layout_property' : True
+        }
+
+        self.properties['anchor'] = {
+            'value' : 'center',
+            'by' : None,
+            'to_maplibre_property' : lambda anchor, _by: anchor,
+            'is_layout_property' : True
+        }
+
+        self.properties['halo-color'] = {
+            'value' : 'rgba(0, 0, 0, 0)',
+            'by' : None,
+            'to_maplibre_property' : lambda color, _by: color,
+        }
+
+        self.properties['halo-width'] = {
+            'value' : 0,
+            'by' : None,
+            'to_maplibre_property' : lambda width, _by: width,
+        }
+
         self.properties['max-width'] = {
             'value' : 10,
             'by' : None, 
@@ -37,10 +65,15 @@ class TextLayer(Layer):
             'is_layout_property' : True
         }
 
-    def make_maplibre_text_field_property(self, text, text_by_col) -> list:
-        if text_by_col not in self.source.columns:
-            return text
-        return ['get', text_by_col]
+    def make_maplibre_text_field_property(self, text, text_by_col) -> list | str:
+        # label by the column even when the source's stats don't list it (a dynamic
+        # source's first set_data may be empty, and an empty frame's scan skips columns
+        # without values): a feature lacking it just draws no label, while a null
+        # text-field makes MapLibre reject the whole layer - and every later update of it
+        # then fails with "non-existing layer"
+        if text_by_col is not None:
+            return ['get', text_by_col]
+        return "" if text is None else text
     
     def make_maplibre_text_size_property(self, size, size_by_col) -> list:
         

@@ -165,6 +165,9 @@ class LayerControl(SyncedControl):
     control = traitlets.Unicode("layers").tag(sync=True)
     layers = traitlets.List().tag(sync=True)
     colormaps = traitlets.List().tag(sync=True)
+    #: "dropdown": pick a layer, edit that one (each view picks its own); "list": every
+    #: layer's controls, stacked. One layer shows no picker either way.
+    layout = traitlets.Enum(["dropdown", "list"], default_value="dropdown").tag(sync=True)
 
     VALUE_TRAIT = "layers"
 

@@ -1,12 +1,24 @@
 """Dynamic sources (add_dynamic_data / set_data): data replaced at any time, before or
-after the map is shown, and selectable like a built source."""
+after the map is shown, and selectable like a built source - with DuckDB's spatial
+extension, and without it (shapely, as in Pyodide), which every test runs both ways."""
+
+import json
 
 import polars as pl
 import pytest
 
+import mapso.map.helpers as helpers
 from mapso.map import Map
 
 BOX = "POLYGON ((0 49, 2.5 49, 2.5 51.5, 0 51.5, 0 49))"
+
+
+@pytest.fixture(autouse=True, params=["spatial", "shapely"])
+def spatial(request, monkeypatch):
+    """Run each test with the spatial extension and as if it had none (Pyodide)."""
+    if request.param == "shapely":
+        monkeypatch.setattr(helpers, "spatial_available", lambda: False)
+    return request.param == "spatial"
 
 
 def _points(n0=0):
@@ -81,3 +93,114 @@ def test_empty_data():
     m.set_data("d", _points().head(0))
     m.bounds_wkt = BOX
     assert m.get_data_in_bounds("d").pl().height == 0
+
+
+def test_runs_on_the_requested_path(spatial):
+    m = Map()
+    m.add_dynamic_data("d", _points())
+    assert m.sources["d"].spatial is spatial
+
+
+@pytest.mark.parametrize("kind", ["wkt", "geometry", "line"])
+def test_geometry_inputs(kind, tmp_path):
+    """WKT text, a GeoParquet GEOMETRY column and start/end pairs, on both paths."""
+    m = Map()
+    if kind == "wkt":
+        data = pl.DataFrame({"geometry": ["POINT (1 50)", "LINESTRING (0 0, 1 1)"], "v": [1, 2]})
+    elif kind == "geometry":
+        path = tmp_path / "g.parquet"
+        con = Map().duckdb_con
+        helpers.ensure_spatial(con)
+        con.execute(f"""COPY (SELECT 1 AS v, ST_GeomFromText('POINT (1 50)') AS geometry
+                             UNION ALL SELECT 2, ST_GeomFromText('POLYGON ((0 0, 1 0, 1 1, 0 0))'))
+                        TO '{path}' (FORMAT parquet)""")
+        data = str(path)
+    else:
+        data = pl.DataFrame({"start_lat": [50.0], "start_lon": [1.0], "end_lat": [51.0],
+                             "end_lon": [2.0], "v": [1]})
+    m.add_dynamic_data("d", data)
+    features = m.sources["d"].data_geojson["features"]
+    types = sorted(f["geometry"]["type"] for f in features)
+    expected = {"wkt": ["LineString", "Point"], "geometry": ["Point", "Polygon"],
+                "line": ["LineString"]}[kind]
+    assert types == expected
+    assert sorted(f["properties"]["v"] for f in features) == list(range(1, len(expected) + 1))
+
+
+def test_both_paths_send_the_same_geojson(monkeypatch):
+    def geojson():
+        m = Map()
+        m.add_dynamic_data("d", _points())
+        src = m.sources["d"]
+        drop = {"area"}  # the shapely path has no geodesic area
+        strip = lambda fc: [  # noqa: E731
+            {**f, "properties": {k: v for k, v in f["properties"].items() if k not in drop}}
+            for f in fc["features"]]
+        return json.dumps(strip(src.data_geojson)), json.dumps(strip(src.data_centroid_geojson))
+
+    monkeypatch.setattr(helpers, "spatial_available", lambda: True)
+    with_spatial = geojson()
+    monkeypatch.setattr(helpers, "spatial_available", lambda: False)
+    assert geojson() == with_spatial
+
+
+def test_read_parquet_relation_feeds_set_data(tmp_path):
+    path = tmp_path / "p.parquet"
+    _points().write_parquet(path)
+    m = Map()
+    m.add_dynamic_data("d")
+    rel = m.read_parquet(str(path))
+    m.set_data("d", rel.filter("v >= 2"))
+    assert sorted(f["properties"]["v"] for f in m.sources["d"].data_geojson["features"]) == [2, 3]
+
+
+def test_text_layer_offset_and_halo():
+    m = Map(render="geojson")
+    m.add_dynamic_data("d", _points().with_columns(label=pl.lit("a")))
+    layer = m.add_text_layer("d", text_by="label", offset=(0, 1.2), halo="rgba(0, 0, 0, 0.8)")
+    widget = m.show()
+    spec = next(lay for lay in widget.snapshot()["layers"] if lay["id"] == layer.name)
+    assert spec["layout"]["text-offset"] == [0.0, 1.2]
+    assert spec["layout"]["text-anchor"] == "top"
+    assert spec["paint"]["text-halo-color"] == "rgba(0, 0, 0, 0.8)"
+
+
+def test_text_layer_on_an_empty_first_frame():
+    # the widget exists (and a view may be showing it) before the first set_data: the
+    # label must already read the column, or MapLibre rejects the layer for good
+    m = Map(render="geojson")
+    m.add_dynamic_data("d")
+    layer = m.add_text_layer("d", text_by="label")
+    widget = m.show()
+    # an empty first frame (a selection that is empty yet): its scan lists no `label`
+    m.set_data("d", "SELECT 0 AS mmsi, '' AS label, 0.0 AS longitude, 0.0 AS latitude LIMIT 0")
+    spec = next(lay for lay in widget.snapshot()["layers"] if lay["id"] == layer.name)
+    assert spec["layout"]["text-field"] == ["get", "label"]
+
+
+def test_layer_control_follows_set_data():
+    # a dynamic source has no columns until data arrives: the layer control must then
+    # offer them (and show the column a layer is already coloured by)
+    m = Map(render="geojson")
+    m.add_dynamic_data("d")
+    m.add_circle_layer("d", color_by="v", name="dots")
+    m.show()
+    control = m.layer_control()
+    # no data yet: the layer is still shown graded by its column
+    assert control.layers[0]["color"]["by"] == "v"
+    assert [o["value"] for o in control.layers[0]["color"]["by_options"]] == ["v"]
+    m.set_data("d", _points())
+    color = control.layers[0]["color"]
+    assert color["by"] == "v"
+    assert "v" in [o["value"] for o in color["by_options"]]
+
+
+def test_read_parquet_file_list_with_hive_partitions(tmp_path):
+    for part in ("a", "b"):
+        (tmp_path / f"k={part}").mkdir()
+        _points(10 if part == "b" else 0).write_parquet(tmp_path / f"k={part}" / "p.parquet")
+    m = Map()
+    rel = m.read_parquet([str(tmp_path / f"k={p}" / "p.parquet") for p in ("a", "b")],
+                         hive_partitioning=True)
+    assert sorted(rel.filter("k = 'b'").pl()["v"]) == [11, 12, 13]
+    assert rel.aggregate("count(*)").fetchone()[0] == 6

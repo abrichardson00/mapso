@@ -14,7 +14,9 @@ A map **built** with the full library can be **shown** in the browser with no se
 reads it back, in a marimo notebook exported to WebAssembly or a marimo-studio dashboard.
 The [earthquakes demo](examples/earthquakes/dashboard.md) runs this way: zooming, synced filter
 controls, crossfilter counts, and viewport, polygon and click selections all run in
-the page.
+the page. Dynamic layers (`add_dynamic_data` / `set_data`) work there too, on shapely
+instead of the spatial extension: the [vessel trajectories demo](examples/vessels/marimo.md)
+fills two of them on each click, from a parquet file read over HTTP.
 
 What doesn't work in the browser yet, and why:
 

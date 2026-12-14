@@ -66,8 +66,17 @@ TODOS:
 
 
 - DONE 2026-12-11: dynamic sources work (and are selectable, settable before show());
-  examples/17_click_to_track.py uses them. Still open: moving the notebooks into
+  examples/17_vessel_trajectories.py uses them. Still open: moving the notebooks into
   examples/marimo/ (examples/shiny/ and examples/jupyter/ now sit beside them).
+- Vessel trajectories (examples/17_vessel_trajectories.py, 2026-12-14): the marimo notebook runs in
+  WASM on the docs site (docs/examples/vessels/marimo.md), reading its data over HTTP from
+  the public repo abrichardson00/mapso-example-data (ais/, built by its ais/build.py):
+  five days; the base layer is every vessel's last 2 hours (a tile set); a click
+  expands one trajectory to five days, a polygon up to 15; a time-window histogram brush
+  (synced_range); the layer control (dropdown layout). Still
+  to do, like the earthquakes topic: a Studio view, the Jupyter notebook (JupyterLite)
+  and the Shiny app (shinylive). Filters on a dynamic source (add_filter raises) would
+  let the time window be a synced control instead of a query in the notebook.
 - PyPI: pyproject is ready (name `mapso`, MIT, extras). Publishing needs the account
   owner: `uv build && uv publish`. Then WASM notebooks can micropip.install("mapso") and
   the wheel in public/ (export_wasm_demo.py WHEEL) can go.

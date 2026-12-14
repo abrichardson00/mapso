@@ -355,6 +355,26 @@ def test_marimo_wrappers_keep_their_shapes(m):
     assert mode.value == "b" and mode.widget.value == "b"
 
 
+def test_synced_range_is_a_time_brush_without_a_filter():
+    from datetime import timedelta
+
+    from mapso.ui.marimo import synced_range
+
+    t0 = datetime(2023, 6, 1)
+    hours = [t0 + timedelta(hours=h) for h in range(48)]
+    window = synced_range(hours, range(48), width=timedelta(hours=1), label="per hour")
+    t = window.widget
+    assert t.kind == "time" and t.domain[1] - t.domain[0] == 48 * 3600e3
+    assert window.value == (t0, t0 + timedelta(hours=48))  # no brush: the whole axis
+    _view_writes(t, selection=[to_wire(hours[2], True), to_wire(hours[5], True)])
+    assert window.value == (hours[2], hours[5])
+    window.set_bars([1] * 48, current=[0] * 48, label="km")
+    assert t.label == "km" and t.bins["count"][0] == 1 and t.current["x"] == t.bins["x"]
+    assert window.value == (hours[2], hours[5])  # the brush survives new bars
+    window.value = None
+    assert t.selection is None
+
+
 def test_wire_round_trips():
     assert from_wire(to_wire(datetime(2021, 5, 6, 7, 8, 9), True), datetime(2020, 1, 1)) == datetime(2021, 5, 6, 7, 8, 9)
     assert from_wire(to_wire(date(2021, 5, 6), True), date(2020, 1, 1)) == date(2021, 5, 6)

@@ -71,7 +71,7 @@ SIZE_SPECS: list[tuple[type[Layer], list[SizeSpec]]] = [
 
 # every argument update_layer accepts (the control's edits are checked against this too)
 STYLE_ARGS = frozenset({
-    "visible", "opacity", "color", "colormap", "color_by", "text_by",
+    "visible", "opacity", "opacity_by", "color", "colormap", "color_by", "text_by",
     "size", "size_by", "width", "width_by", "height", "height_by", "weight", "weight_by",
 })
 
@@ -139,6 +139,12 @@ def carry_style(old: Layer, new: Layer, variants: dict[str, Layer]) -> None:
     new.visible = old.visible
 
 
+def fades_opacity(layer: Layer) -> bool:
+    """Whether the layer's opacity can be graded by a column (`opacity_by`): MapLibre's
+    heatmap-opacity and fill-extrusion-opacity are not data-driven."""
+    return not isinstance(layer, (HeatmapLayer, FillExtrusionLayer))
+
+
 def size_specs(layer: Layer) -> list[SizeSpec]:
     for cls, specs in SIZE_SPECS:
         if isinstance(layer, cls):
@@ -201,14 +207,17 @@ def property_changes(layer: Layer, changes: dict[str, Any]) -> list[tuple[str, A
         allowed.add("color_by")
     if isinstance(layer, TextLayer):
         allowed.add("text_by")
+    if fades_opacity(layer):
+        allowed.add("opacity_by")
     allowed |= set(specs) | {f"{s.arg}_by" for s in specs.values() if s.by}
     wrong = set(changes) - allowed
     if wrong:
         raise ValueError(f"update_layer: a {layer.maplibre_layer_name} layer has no "
                          f"{sorted(wrong)}; it takes {sorted(allowed)}")
 
-    if "opacity" in changes:
-        out.append(("opacity", float(changes["opacity"]), KEEP))
+    if "opacity" in changes or "opacity_by" in changes:
+        out.append(("opacity", float(changes["opacity"]) if "opacity" in changes else KEEP,
+                    changes.get("opacity_by", KEEP)))
     if {"color", "colormap", "color_by"} & set(changes):
         out.append(("color", *_color_change(layer, changes)))
     if "text_by" in changes:
@@ -299,12 +308,29 @@ def column_options(map: Map, source_name: str) -> dict[str, list[dict]]:
     return out
 
 
+def _keep_option(options: list[dict], column, source) -> None:
+    """Offer a column a layer already uses although the source's stats don't list it -
+    a dynamic source's stats follow its current data, and an empty (or one-row) frame
+    lists fewer columns: the control would otherwise show the layer as not graded."""
+    if column is not None and column not in source.columns \
+            and column not in {o["value"] for o in options}:
+        options.append({"value": column, "label": column})
+
+
 def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
     """One layer as the control shows it (plain JSON)."""
     columns = column_options(map, source_name)
-    by_values = {o["value"] for o in columns["color"]}
     color = layer.properties["color"]
     ramp_only = isinstance(layer, HeatmapLayer)
+    source = map.sources[source_name]
+    if not ramp_only and is_colormap(color["value"]):
+        _keep_option(columns["color"], color["by"], source)
+    if isinstance(layer, TextLayer):
+        _keep_option(columns["any"], layer.properties["field"]["by"], source)
+    fades = fades_opacity(layer)
+    if fades:
+        _keep_option(columns["numeric"], layer.properties["opacity"]["by"], source)
+    by_values = {o["value"] for o in columns["color"]}
     graded_by = color["by"] if (not ramp_only and color["by"] in by_values) else None
     value = color["value"]
     if is_blend(value):
@@ -368,6 +394,10 @@ def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
         "opacity": float(layer.properties["opacity"]["value"]),
         "sizes": sizes,
     }
+    if fades:  # the column the opacity fades by (None: a fixed opacity)
+        by = layer.properties["opacity"]["by"]
+        state["opacity_by"] = by if by in {o["value"] for o in columns["numeric"]} else None
+        state["opacity_by_options"] = columns["numeric"]
     if isinstance(layer, TextLayer):
         field = layer.properties["field"]["by"]
         state["text_by"] = field if field in {o["value"] for o in columns["any"]} else None

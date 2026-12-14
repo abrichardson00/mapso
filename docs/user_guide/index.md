@@ -102,7 +102,7 @@ m.set_data("vessel", f"SELECT * FROM 'positions.parquet' WHERE mmsi = {mmsi}")
 
 `set_data` accepts anything `add_data` does. Its data goes to the browser whole on each
 call, so keep it to thousands of features. Dynamic sources support selections but not
-filters. `examples/17_click_to_track.py` follows a vessel clicked on the map.
+filters. `examples/17_vessel_trajectories.py` follows a vessel clicked on the map.
 
 ## Caching builds
 

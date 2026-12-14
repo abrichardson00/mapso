@@ -38,6 +38,9 @@ nav = [
       { "Notebook (Jupyter)" = "examples/earthquakes/jupyter.md" },
       { "App (Shiny)" = "examples/earthquakes/shiny.md" },
     ] },
+    { "Vessel trajectories" = [
+      { "Notebook (marimo)" = "examples/vessels/marimo.md" },
+    ] },
     "examples/notebooks.md",
   ] },
   { "Reference" = [

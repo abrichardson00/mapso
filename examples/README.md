@@ -83,7 +83,7 @@ Real data:
   GeoJSON, side by side.
 - **15_wasm_tiles.py** — a pre-built tile set read back with no spatial extension, as
   exported to a WebAssembly page by `scripts/export_wasm_demo.py`.
-- **17_click_to_track.py** — dynamic layers: click a vessel's track and two layers are
+- **17_vessel_trajectories.py** — dynamic layers: click a vessel's trajectory and two layers are
   refilled from Python - its every position that day, and every vessel that came within
   ~1 km of it (a spatio-temporal join over the 8.8M AIS positions, run on the click).
   Draw a polygon to list the positions inside it.

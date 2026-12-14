@@ -22,7 +22,7 @@ from mapso import config
 from mapso.logs import LOGGER
 from mapso.map.inputs.base import DataInput
 from mapso.map.inputs.fingerprint import file_metadata_fingerprint, metadata_fingerprint
-from mapso.map.remote import ensure_remote_extension, is_remote
+from mapso.map.remote import is_remote, readable_path
 
 # extension -> DuckDB reader
 _READERS = {
@@ -127,11 +127,12 @@ class FileInput(DataInput):
         return [self._resolved] if os.path.exists(self._resolved) else []
 
     def from_sql(self, con: DuckDBPyConnection) -> str:
+        path = self._resolved
         if self.remote:
-            ensure_remote_extension(con, self.path)
+            path = readable_path(con, path)  # (range reads in Pyodide)
         elif not self.local_files():
             raise FileNotFoundError(f"no file matches {self.path!r}")
-        return f"{self.reader}({self._resolved!r}{_sql_kwargs(self.options)})"
+        return f"{self.reader}({path!r}{_sql_kwargs(self.options)})"
 
     # ---- freshness / size ---------------------------------------------------------
 

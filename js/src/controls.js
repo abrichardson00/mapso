@@ -59,6 +59,59 @@ const fmtCount = (v) => (Number.isFinite(v) ? Math.round(v).toLocaleString("en-G
 
 const formatter = (kind) => (v, span) => (kind === "time" ? fmtTime(v, span) : fmtNumber(v));
 
+// ---- axis ticks ----
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const HOUR_MS = 36e5;
+// steps that land on round UTC times; past a week, calendar months and years
+const TIME_STEPS = [1e3, 5e3, 15e3, 30e3, 6e4, 3e5, 9e5, 18e5, HOUR_MS, 3 * HOUR_MS,
+                    6 * HOUR_MS, 12 * HOUR_MS, DAY_MS, 2 * DAY_MS, 7 * DAY_MS];
+const MONTH_STEPS = [1, 3, 6, 12, 24, 60, 120, 240, 600, 1200];
+
+/** A tick's label: a day as "1 Jun", a time of day as "06:00", a month as "Jun 2023". */
+const timeTickLabel = (t, step) => {
+  const d = new Date(t);
+  if (step >= 12 * 30 * DAY_MS) return String(d.getUTCFullYear());
+  if (step >= 28 * DAY_MS) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const day = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  if (step >= DAY_MS || t % DAY_MS === 0) return day;
+  const hm = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return step < 6e4 ? `${hm}:${pad2(d.getUTCSeconds())}` : hm;
+};
+
+/** Ticks [{v, label}] across [lo, hi], at most `max` of them, on round values. */
+const axisTicks = (kind, lo, hi, max) => {
+  const span = hi - lo;
+  if (max < 1 || !(span > 0)) return [];
+  const out = [];
+  if (kind === "time") {
+    const step = TIME_STEPS.find((st) => span / st <= max);
+    if (step) {
+      for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) out.push({ v: t, label: timeTickLabel(t, step) });
+      return out;
+    }
+    const months = MONTH_STEPS.find((m) => span / (m * 30.44 * DAY_MS) <= max) ?? 1200;
+    const d = new Date(lo);
+    let index = d.getUTCFullYear() * 12 + d.getUTCMonth();
+    if (Date.UTC(Math.floor(index / 12), index % 12, 1) < lo) index += 1;
+    index = Math.ceil(index / months) * months;
+    for (;; index += months) {
+      const t = Date.UTC(Math.floor(index / 12), index % 12, 1);
+      if (t > hi) break;
+      out.push({ v: t, label: timeTickLabel(t, months * 30 * DAY_MS) });
+    }
+    return out;
+  }
+  const raw = span / max;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const m = raw / pow;
+  const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * pow;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    const value = Number(v.toPrecision(12));
+    out.push({ v: value, label: fmtNumber(value) });
+  }
+  return out;
+};
+
 /** The label / value / buttons strip above a control. */
 const head = (parent, label) => {
   const strip = el("div", "mapso-control-head", parent);
@@ -196,23 +249,52 @@ function renderRange({ model, el: root }) {
     hintEl = svg("text", { class: "hint", x: (g.left + g.right) / 2, y: g.height - 3,
                            "text-anchor": "middle" }, plot);
     hintEl.textContent = HINT;
-    const ends = [...axisG.querySelectorAll("text")].map((t) => t.getComputedTextLength());
+    const ends = [...axisG.querySelectorAll("text.end")].map((t) => t.getComputedTextLength());
     const room = g.right - g.left - 2 * Math.max(0, ...ends) - 16;
-    if (hintEl.getComputedTextLength() > room) {
+    const w = hintEl.getComputedTextLength();
+    if (w > room) {
       hintEl.remove();
       hintEl = null;
+      return;
+    }
+    // tick labels give way to the hint
+    const cx = (g.left + g.right) / 2;
+    for (const tick of axisG.querySelectorAll("g.tick")) {
+      const x = Number(tick.dataset.x);
+      const half = Number(tick.dataset.w) / 2;
+      if (x + half > cx - w / 2 - 8 && x - half < cx + w / 2 + 8) tick.remove();
     }
   };
 
-  const drawAxis = (g) => {
+  const drawAxis = (g, s) => {
     axisG.replaceChildren();
     const [lo, hi] = domain();
     const f = fmt();
     const y = g.height - 3;
-    const left = svg("text", { x: g.left, y, "text-anchor": "start" }, axisG);
+    const left = svg("text", { class: "end", x: g.left, y, "text-anchor": "start" }, axisG);
     left.textContent = f(lo, hi - lo);
-    const right = svg("text", { x: g.right, y, "text-anchor": "end" }, axisG);
+    const right = svg("text", { class: "end", x: g.right, y, "text-anchor": "end" }, axisG);
     right.textContent = f(hi, hi - lo);
+    // round values between the ends, wherever their labels fit
+    const GAP = 10;
+    let free = g.left + left.getComputedTextLength() + GAP; // left edge still free
+    const stop = g.right - right.getComputedTextLength() - GAP;
+    const max = Math.floor((g.right - g.left) / 60); // labels that collide are dropped
+    for (const { v, label } of axisTicks(model.get("kind"), lo, hi, max)) {
+      const x = s.x(v);
+      const tick = svg("g", { class: "tick" }, axisG);
+      const text = svg("text", { x, y, "text-anchor": "middle" }, tick);
+      text.textContent = label;
+      const w = text.getComputedTextLength();
+      if (x - w / 2 < free || x + w / 2 > stop) {
+        tick.remove();
+        continue;
+      }
+      svg("line", { x1: x, x2: x, y1: g.plotH, y2: g.plotH + 3 }, tick);
+      tick.dataset.x = String(x);
+      tick.dataset.w = String(w);
+      free = x + w / 2 + GAP;
+    }
   };
 
   const draw = () => {
@@ -227,7 +309,7 @@ function renderRange({ model, el: root }) {
     overlay.setAttribute("height", g.plotH);
     labelEl.textContent = model.get("label") ?? "";
     drawBars(g, s);
-    drawAxis(g); // before the brush: the hint is placed between the axis labels
+    drawAxis(g, s); // before the brush: the hint is placed between the axis labels
     drawBrush(g, s);
   };
 
@@ -604,7 +686,13 @@ function renderLayers({ model, el: root }) {
   const container = el("div", "mapso-control mapso-layers", root);
   const labelStrip = el("div", "mapso-control-head", container);
   const labelEl = el("span", "mapso-control-label", labelStrip);
+  // layout "dropdown": a picker of layers above ONE layer's card (which layer is picked is
+  // this view's own business, like an open accordion); "list": every card, stacked
+  const picker = el("select", "mapso-layer-select mapso-layer-picker", container);
+  picker.title = "Layer to edit";
   const list = el("div", "mapso-layers-list", container);
+  let picked = null; // the picked layer's id
+  let cards = [];
 
   const busy = new Set(); // inputs the user is working right now
   const isBusy = (input) => busy.has(input);
@@ -623,7 +711,7 @@ function renderLayers({ model, el: root }) {
   const shapeOf = (layers, colormaps) => JSON.stringify([
     colormaps.map((c) => c.name),
     layers.map((l) => [l.id, l.label, l.type, l.type_options ?? null, l.color.ramp_only,
-                       l.color.by_options, l.text_options ?? null,
+                       l.color.by_options, l.text_options ?? null, l.opacity_by_options ?? null,
                        l.sizes.map((s) => [s.arg, s.label, s.min, s.max, s.step, s.by_options ?? null])]),
   ]);
 
@@ -675,6 +763,8 @@ function renderLayers({ model, el: root }) {
   const buildLayer = (layer, colormaps) => {
     const id = layer.id;
     const card = el("section", "mapso-layer", list);
+    card.dataset.layer = id;
+    cards.push(card);
     const headRow = el("div", "mapso-layer-head", card);
     const title = el("label", "mapso-layer-title", headRow);
     const toggle = el("input", "", title);
@@ -892,8 +982,18 @@ function renderLayers({ model, el: root }) {
       if (open) place();
     };
 
-    const setOpacity = slider(row(body, "Opacity"), { min: 0, max: 1, step: 0.05 },
+    const opacityBody = row(body, "Opacity");
+    const setOpacity = slider(opacityBody, { min: 0, max: 1, step: 0.05 },
                               (v) => send(id, { opacity: v }));
+    // a fade by a column (opacity_by): from a tenth of the opacity at its min to the
+    // opacity at its max (heatmaps and extrusions can't)
+    let setOpacityBy = null;
+    if (layer.opacity_by_options) {
+      const byRow = el("div", "mapso-layer-by", opacityBody);
+      el("span", "", byRow).textContent = "faded by";
+      setOpacityBy = columnSelect(byRow, layer.opacity_by_options, "nothing (fixed)",
+                                  (v) => send(id, { opacity_by: v }));
+    }
 
     const sizeUps = layer.sizes.map((spec) => {
       const sizeBody = row(body, spec.label);
@@ -926,11 +1026,22 @@ function renderLayers({ model, el: root }) {
       colormapsNow = cmaps;
       drawColor(l);
       setOpacity(l.opacity);
+      setOpacityBy?.(l.opacity_by);
       l.sizes.forEach((s, i) => sizeUps[i]?.(s));
       setText?.(l.text_by);
     });
     return (l, cmaps) => ups.forEach((u) => u(l, cmaps));
   };
+
+  const showPicked = () => {
+    const dropdown = model.get("layout") !== "list" && cards.length > 1;
+    picker.hidden = !dropdown;
+    for (const card of cards) card.hidden = dropdown && card.dataset.layer !== picked;
+  };
+  picker.addEventListener("change", () => {
+    picked = picker.value;
+    showPicked();
+  });
 
   const draw = () => {
     const layers = model.get("layers") ?? [];
@@ -944,13 +1055,18 @@ function renderLayers({ model, el: root }) {
       for (const close of closers.splice(0)) close();
       for (const old of container.querySelectorAll(".mapso-color-pop")) old.remove();
       list.replaceChildren();
+      cards = [];
       updaters = layers.map((l) => buildLayer(l, colormaps));
       if (!layers.length) el("p", "mapso-layers-empty", list).textContent = "No layers on this map yet.";
+      optionList(picker, layers.map((l) => ({ value: l.id, label: l.label })));
+      if (!layers.some((l) => l.id === picked)) picked = layers[0]?.id ?? null;
+      if (picked !== null) picker.value = picked;
     }
+    showPicked();
     layers.forEach((l, i) => updaters[i]?.(l, colormaps));
   };
 
-  const events = ["change:layers", "change:colormaps", "change:label"];
+  const events = ["change:layers", "change:colormaps", "change:label", "change:layout"];
   for (const ev of events) model.on(ev, draw);
   draw();
   return () => {

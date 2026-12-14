@@ -60,6 +60,46 @@ def test_by_none_clears_a_graded_size_and_keep_leaves_it(m):
     assert ["get", "value"] not in radius[4:]  # the zoom scaling of a fixed 5, no column
 
 
+def test_opacity_by_fades_a_layer_by_a_column(m):
+    m.update_layer("pts_circle_layer", opacity=0.5, opacity_by="value")
+    stats = m.sources["pts"].columns["value"]
+    lo, hi = float(stats["min"]), float(stats["max"])
+    fade = _paint(m, "pts_circle_layer")["circle-opacity"]
+    assert fade[2:] == [["get", "value"], lo, pytest.approx(0.05), hi, 0.5]
+    # eases in: halfway along the column, a quarter of the way up
+    kind, base = fade[1]
+    assert kind == "exponential"
+    assert (base ** ((hi - lo) / 2) - 1) / (base ** (hi - lo) - 1) == pytest.approx(0.25)
+    m.update_layer("pts_circle_layer", opacity=0.8)  # opacity_by not passed: kept
+    assert _paint(m, "pts_circle_layer")["circle-opacity"][-1] == 0.8
+    m.update_layer("pts_circle_layer", opacity_by=None)
+    assert _paint(m, "pts_circle_layer")["circle-opacity"] == 0.8
+    with pytest.raises(ValueError, match="opacity_by"):  # not data-driven in MapLibre
+        m.update_layer("pts_heatmap_layer", opacity_by="value")
+
+
+def test_control_shows_and_edits_the_fade(m):
+    control = m.layer_control()
+    state = {layer["id"]: layer for layer in control.layers}
+    assert state["pts_circle_layer"]["opacity_by"] is None
+    assert "value" in {o["value"] for o in state["pts_circle_layer"]["opacity_by_options"]}
+    assert "opacity_by" not in state["pts_heatmap_layer"]  # not data-driven in MapLibre
+    m._on_layer_edit("pts_circle_layer", {"opacity_by": "value"})  # a view's "faded by"
+    state = {layer["id"]: layer for layer in control.layers}
+    assert state["pts_circle_layer"]["opacity_by"] == "value"
+    assert _paint(m, "pts_circle_layer")["circle-opacity"][0] == "interpolate"
+
+
+def test_add_line_layer_with_opacity_by():
+    m = Map(render="geojson")
+    m.add_data("ln", synthetic.lines(n=30), simplification=NoSimplification())
+    numeric = next(c for c, v in m.sources["ln"].columns.items()
+                   if isinstance(v.get("min"), (int, float)) and v["max"] != v["min"])
+    m.add_line_layer("ln", color="#14a89c", opacity=0.4, opacity_by=numeric)
+    m.show()
+    assert _paint(m, "ln_line_layer")["line-opacity"][2] == ["get", numeric]
+
+
 def test_colour_switches_between_graded_and_solid_and_back(m):
     layer = _layer(m, "pts_circle_layer")
     m.update_layer("pts_circle_layer", color="#ff0000")
@@ -316,3 +356,13 @@ def test_marimo_map_follows_the_page_by_default():
     from mapso.ui.marimo import MarimoMap
 
     assert "dark-matter-nolabels" in MarimoMap().m.basemaps["dark"]
+
+
+def test_layer_control_layout():
+    from mapso.map import Map
+
+    m = Map(render="geojson")
+    control = m.layer_control()
+    assert control.layout == "dropdown"  # a picker over one layer's controls
+    assert m.layer_control(layout="list") is control and control.layout == "list"
+    assert m.layer_control().layout == "list"  # None keeps it

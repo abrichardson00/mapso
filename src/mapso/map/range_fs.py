@@ -49,7 +49,11 @@ from fsspec.spec import AbstractBufferedFile, AbstractFileSystem
 LOGGER = logging.getLogger("mapso")
 
 PROTOCOL = "mapsorange"
-BLOCK_SIZE = 512 * 1024  # bytes per range request (and cache block)
+# bytes per cache block (a read's missing blocks go in ONE request, so a big read is one
+# request at any size; small blocks waste less on small reads): 512 KB fetched 29 MB to
+# read 10 vessels' trajectories (~100 scattered reads of ~34 KB), 128 KB 13.5 MB in about as
+# many requests
+BLOCK_SIZE = 128 * 1024
 CACHE_BYTES = 64 * 1024 * 1024  # the block cache's cap, across all files
 
 # (method, url, start, end_inclusive) -> (status, size for HEAD | bytes for GET)

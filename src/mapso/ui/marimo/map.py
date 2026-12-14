@@ -102,11 +102,12 @@ class MarimoMap(Map, mo.ui.anywidget):
         return {key: synced_element(self, key, widget)
                 for key, widget in Map.controls(self, source_name).items()}
 
-    def layer_control(self) -> SyncedElement:
+    def layer_control(self, layout: str | None = None) -> SyncedElement:
         """The map's layer control (``Map.layer_control``) as a reactive marimo element:
         restyle the layers from any view, and every view of the map and of the control
-        follows. ``.value`` is the layers' current style."""
-        return synced_element(self, "__layers__", Map.layer_control(self))
+        follows. ``.value`` is the layers' current style. ``layout``: "dropdown" (a layer
+        picker; the default) or "list" (every layer stacked)."""
+        return synced_element(self, "__layers__", Map.layer_control(self, layout))
 
     def selection_mode_control(self, source_name: str, value: str | None = None,
                                label: str = "Selection") -> SyncedElement:

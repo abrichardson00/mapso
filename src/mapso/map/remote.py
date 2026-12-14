@@ -13,6 +13,7 @@ require an az:// / abfss:// (or s3:// / gs://) location. The extensions are inst
 loaded lazily - only when a remote location is actually used - so local-only maps never
 touch the network for them.
 """
+import sys
 from urllib.parse import urlsplit
 
 from mapso.logs import LOGGER
@@ -63,6 +64,21 @@ def ensure_remote_extension(con, path: str) -> None:
             f"parquet tiles at {path!r}: {e}"
         ) from e
     LOGGER.debug("remote tiles: %s extension ready for %s", ext, path)
+
+
+def readable_path(con, path: str) -> str:
+    """The path DuckDB should read `path` by, ready for a read_parquet / read_csv call on
+    `con`: a local path or a URL as given (loading httpfs / azure for a URL), except an
+    http(s) URL in Pyodide - which has no httpfs - becomes a range-read path
+    (map/range_fs.py), so a filtered query still fetches only the footer and the row
+    groups it needs."""
+    if sys.platform == "emscripten" and url_scheme(path) in ("http", "https"):
+        from mapso.map.range_fs import range_url, register_range_fs
+
+        register_range_fs(con)
+        return range_url(path)
+    ensure_remote_extension(con, path)
+    return path
 
 
 def join_url(base: str, *parts: str) -> str:

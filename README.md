@@ -60,7 +60,7 @@ road segments, 8.8M AIS positions and 13M population cells:
 
 ```bash
 uv sync
-uv run marimo edit examples/17_click_to_track.py
+uv run marimo edit examples/17_vessel_trajectories.py
 ```
 
 See [examples/README.md](examples/README.md).

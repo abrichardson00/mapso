@@ -16,8 +16,9 @@ per stage:
   3. a tile set built natively (Map.export_tiles), read with Map.add_tiles from a URL - no
      spatial extension needed, so this is what works in WASM today; its files are read
      with HTTP range requests (map/range_fs.py), not downloaded whole
-  4. the spatial extension: INSTALL/LOAD - the blocker for building in WASM
-  5. Map() + add_data + a vector tile (render="mvt") - only once 4 passes
+  4. a dynamic source (add_dynamic_data / set_data): shapely in place of spatial
+  5. the spatial extension: INSTALL/LOAD - the blocker for building in WASM
+  6. Map() + add_data + a vector tile (render="mvt") - only once 5 passes
 
 So when DuckDB publishes `wasm_eh_pyodide` builds of spatial (scripts/
 check_wasm_extensions.sh reports that), this is the script that shows whether mapso
@@ -155,6 +156,25 @@ try:
            f"read: {src._remote_mode} {fetched}")
 except Exception:
     report("tile set (no spatial)", False, traceback.format_exc())
+
+# a dynamic source: set_data runs on shapely + core GEOMETRY here (shapely_geometry.py)
+try:
+    import polars as pl
+    from mapso.map import Map
+    m = Map()
+    m.add_dynamic_data("d", selected_by="click")
+    m.add_layer("d", "line")
+    m.show()
+    m.set_data("d", pl.DataFrame({"geometry": ["LINESTRING (0 0, 1 1)", "LINESTRING (1 1, 2 0)"],
+                                  "v": [1, 2]}))
+    n = len(m.sources["d"].data_geojson["features"])
+    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": 0.5, "lat": 0.5}})
+    m.current_zoom = 8
+    picked = m.get_clicked_data("d").pl()["v"].to_list()
+    report("dynamic source (no spatial)", n == 2 and picked == [1] and not m.sources["d"].spatial,
+           f"{n} features set, a click picks {picked}, spatial path: {m.sources['d'].spatial}")
+except Exception:
+    report("dynamic source (no spatial)", False, traceback.format_exc())
 
 spatial = False
 try:

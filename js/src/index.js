@@ -403,6 +403,11 @@ function render({ model, el }) {
   const wireInteractions = () => {
     map.on("moveend", sendViewState);
     map.on("click", (e) => {
+      // a click that is part of drawing (each vertex of a polygon, the double click that
+      // finishes it, editing one) or lands on a drawn shape (selecting it) is the draw
+      // tool's, not a click on the data: sending it made a click selection fire on every
+      // vertex
+      if (draw && (draw.getMode() !== "simple_select" || draw.getFeatureIdsAt(e.point).length)) return;
       model.set("clicked", { lng: e.lngLat.lng, lat: e.lngLat.lat });
       model.save_changes();
     });

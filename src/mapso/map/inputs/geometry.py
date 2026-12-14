@@ -263,11 +263,20 @@ def resolve_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[
     """
     from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
     ensure_spatial(con)
+    spec = detect_geometry(con, from_sql, schema, geometry=geometry, crs=crs, sample_rows=sample_rows)
+    if spec.kind == "h3":
+        ensure_h3(con)
+    return spec
+
+
+def detect_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[str, str]],
+                    geometry=None, crs=None, sample_rows: int = 200) -> GeometrySpec:
+    """resolve_geometry without loading spatial: the detection itself only reads a sample
+    of plain values, so a caller without the extension (a dynamic source in Pyodide,
+    shapely_geometry.wkb_sql) can still use the decision - just not ``spec.expr``."""
     types = dict(schema)
     probe = _Probe(con, from_sql, types, n=sample_rows)
     spec = _resolve(probe, types, geometry).with_crs(crs)
-    if spec.kind == "h3":
-        ensure_h3(con)
     LOGGER.info("geometry: %s", spec.describe())
     return spec
 

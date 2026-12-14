@@ -76,7 +76,7 @@ class LayerApiMixin:
         known = [name for layers in self.layers.values() for name in layers]
         raise KeyError(f"no layer {layer_name!r} on this map (layers: {known})")
 
-    def update_layer(self, layer_name: str, *, visible=KEEP, opacity=KEEP, color=KEEP,
+    def update_layer(self, layer_name: str, *, visible=KEEP, opacity=KEEP, opacity_by=KEEP, color=KEEP,
                      colormap=KEEP, color_by=KEEP, size=KEEP, size_by=KEEP, width=KEEP,
                      width_by=KEEP, height=KEEP, height_by=KEEP, weight=KEEP,
                      weight_by=KEEP, text_by=KEEP):
@@ -89,13 +89,14 @@ class LayerApiMixin:
 
         Colour: ``color_by="col"`` grades by a column with ``colormap`` (or the current
         palette); ``color="#hex"`` (or ``color_by=None``) makes the layer one colour;
-        ``colormap`` alone swaps the palette. ``*_by=None`` turns a graded size back into
-        a fixed one.
+        ``colormap`` alone swaps the palette. ``*_by=None`` turns a graded size (or a faded
+        opacity) back into a fixed one. ``opacity_by`` is for circle, line, fill and text
+        layers (MapLibre can't grade a heatmap's or an extrusion's opacity).
 
             m.update_layer("quakes_circle_layer", colormap="Tiepolo", size=5, size_by=None)
         """
         changes = {k: v for k, v in dict(
-            visible=visible, opacity=opacity, color=color, colormap=colormap,
+            visible=visible, opacity=opacity, opacity_by=opacity_by, color=color, colormap=colormap,
             color_by=color_by, size=size, size_by=size_by, width=width, width_by=width_by,
             height=height, height_by=height_by, weight=weight, weight_by=weight_by,
             text_by=text_by,
@@ -164,7 +165,7 @@ class LayerApiMixin:
         self._sync_layer_control()
         return new
 
-    def layer_control(self) -> LayerControl:
+    def layer_control(self, layout: str | None = None) -> LayerControl:
         """
         A synced widget for restyling the map's layers while it is shown: per layer,
         its type (circles, heatmap, labels, lines, fill, 3D extrusion - those that suit
@@ -176,9 +177,15 @@ class LayerApiMixin:
         Like the filter controls, its state lives in the kernel: a change in any view
         goes through ``update_layer`` and is pushed to every view of the map and of the
         control. Built once per map; layers added later appear in it.
+
+        ``layout``: ``"dropdown"`` (the default) shows a layer picker and the picked
+        layer's controls, ``"list"`` every layer's controls stacked. None keeps the
+        control's current layout.
         """
         if self._layer_control is None:
             self._layer_control = LayerControl(on_edit=self._on_layer_edit)
+        if layout is not None:
+            self._layer_control.layout = layout
         self._sync_layer_control()
         return self._layer_control
 
@@ -270,38 +277,43 @@ class LayerApiMixin:
 
 
     def add_circle_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                         opacity=None, size=None, size_by=None, tooltip=True, name: str | None = None):
+                         opacity=None, opacity_by=None, size=None, size_by=None, tooltip=True,
+                         name: str | None = None):
         """
         A circle (point) layer. `color` is a fixed solid colour; `colormap` is a colormap name
         used with `color_by` to shade by a column (categorical -> distinct colours, numeric ->
         quantile gradient). `size` is the base circle radius; `size_by` grades it by a column.
-        `tooltip` controls the hover tooltip (see add_layer).
+        `opacity_by` fades it by a column (see add_line_layer). `tooltip` controls the hover
+        tooltip (see add_layer).
         """
         return self.add_layer(source_name, "circle", name, tooltip=tooltip, properties={
             "color": self._color_cfg(color, colormap, color_by),
-            "opacity": {"value": opacity},
+            "opacity": {"value": opacity, "by": opacity_by},
             "radius": {"value": size, "by": size_by},
         })
 
 
     def add_line_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                       opacity=None, width=None, width_by=None, tooltip=True, name: str | None = None):
+                       opacity=None, opacity_by=None, width=None, width_by=None, tooltip=True,
+                       name: str | None = None):
         """A line layer. `color` is a fixed colour, `colormap` shades a `color_by` column.
-        `width` is the base line width; `width_by` grades it by a column. `tooltip`: see add_layer."""
+        `width` is the base line width; `width_by` grades it by a column. `opacity_by` fades
+        it by a numeric column, from a tenth of `opacity` at the column's min to `opacity`
+        at its max - by time, a trajectory fades out back in time. `tooltip`: see add_layer."""
         return self.add_layer(source_name, "line", name, tooltip=tooltip, properties={
             "color": self._color_cfg(color, colormap, color_by),
-            "opacity": {"value": opacity},
+            "opacity": {"value": opacity, "by": opacity_by},
             "width": {"value": width, "by": width_by},
         })
 
 
     def add_fill_layer(self, source_name: str, *, color=None, colormap=None, color_by=None,
-                       opacity=None, tooltip=True, name: str | None = None):
+                       opacity=None, opacity_by=None, tooltip=True, name: str | None = None):
         """A polygon fill layer. `color` is a fixed colour, `colormap` shades a `color_by`
-        column. `tooltip`: see add_layer."""
+        column. `opacity_by` fades it by a column (see add_line_layer). `tooltip`: see add_layer."""
         return self.add_layer(source_name, "fill", name, tooltip=tooltip, properties={
             "color": self._color_cfg(color, colormap, color_by),
-            "opacity": {"value": opacity},
+            "opacity": {"value": opacity, "by": opacity_by},
         })
 
 
@@ -318,16 +330,29 @@ class LayerApiMixin:
 
 
     def add_text_layer(self, source_name: str, *, text_by=None, color=None, colormap=None,
-                       color_by=None, opacity=None, size=None, size_by=None, tooltip=True, name: str | None = None):
+                       color_by=None, opacity=None, size=None, size_by=None, offset=None,
+                       halo=None, tooltip=True, name: str | None = None):
         """A text/symbol layer. `text_by` is the column to label each feature with; `color` is a
         fixed colour, `colormap` shades a `color_by` column; `size` is the base font size.
-        `tooltip`: see add_layer."""
-        return self.add_layer(source_name, "text", name, tooltip=tooltip, properties={
+        `offset` moves the label off its point, in ems: ``(0, 1.2)`` puts it below (anchored
+        at its top edge), ``(0, -1.2)`` above. `halo` outlines the text in a colour (e.g.
+        ``"rgba(0, 0, 0, 0.8)"``) so it reads over any basemap. `tooltip`: see add_layer."""
+        properties = {
             "field": {"by": text_by},
             "color": self._color_cfg(color, colormap, color_by),
             "opacity": {"value": opacity},
             "size": {"value": size, "by": size_by},
-        })
+        }
+        if offset is not None:
+            dx, dy = offset
+            anchor = "top" if dy > 0 else "bottom" if dy < 0 else "left" if dx > 0 \
+                else "right" if dx < 0 else "center"
+            properties["offset"] = {"value": [dx, dy]}
+            properties["anchor"] = {"value": anchor}
+        if halo is not None:
+            properties["halo-color"] = {"value": halo}
+            properties["halo-width"] = {"value": 1.5}
+        return self.add_layer(source_name, "text", name, tooltip=tooltip, properties=properties)
 
 
     def add_heatmap_layer(self, source_name: str, *, colormap=None, color=None, opacity=None,

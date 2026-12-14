@@ -197,5 +197,31 @@ class Layer(ABC):
             for val in np.linspace(lo, hi, 10)
         ]
 
+    # a fade by a column (opacity_by): the opacity at the column's min, as a fraction of
+    # the layer's opacity (reached at its max) - low enough to read as a fade, not 0 so the
+    # faintest features still show
+    OPACITY_FLOOR = 0.1
+    # ... and its curve: halfway along the column the fade is this fraction of the way up.
+    # A linear fade (0.5) looked nearly solid - the upper half of the range all reads as
+    # "opaque" - so it eases in: only the top of the range is bright
+    OPACITY_FADE_MIDPOINT = 0.25
+
     def make_maplibre_opacity_property(self, value, by=None):
-        return value
+        """A fixed opacity, or (``by`` a numeric column) a fade from OPACITY_FLOOR x
+        ``value`` at the column's min to ``value`` at its max, easing in (see
+        OPACITY_FADE_MIDPOINT) - e.g. by time, so a trajectory fades out back in time."""
+        stats = self.source.columns.get(by) if by is not None else None
+        lo, hi = (stats or {}).get("min"), (stats or {}).get("max")
+        try:
+            lo, hi = float(lo), float(hi)
+        except (TypeError, ValueError):
+            return value
+        if hi - lo < 1e-9:
+            return value
+        # MapLibre's exponential interpolation between two stops is (b^t - 1) / (b^r - 1)
+        # for t along a range r; at t = r/2 that is 1 / (b^(r/2) + 1) = MIDPOINT, so
+        # b^r = ((1 - MIDPOINT) / MIDPOINT)^2 whatever the column's units
+        m = self.OPACITY_FADE_MIDPOINT
+        base = ((1 - m) / m) ** (2 / (hi - lo))
+        return ["interpolate", ["exponential", base], ["get", by],
+                lo, float(value) * self.OPACITY_FLOOR, hi, float(value)]

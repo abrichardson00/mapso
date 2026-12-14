@@ -36,12 +36,12 @@ from mapso.map.inputs.duckdb import (
 )
 from mapso.map.inputs.files import FileInput, looks_like_path
 from mapso.map.inputs.frames import FrameInput, normalise_frame
-from mapso.map.inputs.geometry import GeometrySpec, resolve_geometry
+from mapso.map.inputs.geometry import GeometrySpec, detect_geometry, resolve_geometry
 from mapso.map.inputs.ibis import IbisInput, is_ibis_table
 
 __all__ = [
     "DataInput", "FrameInput", "FileInput", "QueryInput", "RelationInput", "IbisInput",
-    "GeometrySpec", "resolve", "resolve_geometry",
+    "GeometrySpec", "detect_geometry", "resolve", "resolve_geometry",
 ]
 
 

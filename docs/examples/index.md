@@ -49,6 +49,27 @@ viewport, drawn polygon or click.
 
 </div>
 
+## Vessel trajectories
+
+Five days of AIS in US waters: the last 2 hours of every vessel that moved, about
+12,000 trajectories fading back in time, drawn from a zoom pyramid. Click one, or draw a polygon across several (up
+to fifteen), to expand it to its full five days with a label at its latest position;
+brush a histogram of the hours to narrow the time window, and restyle the layers beside
+the map. The data is not part of this site: the notebook reads a tile
+set and parquet files from a git repository over HTTP, and a selection fetches only the
+row groups holding those vessels' trajectories.
+
+<div class="grid cards" markdown>
+
+-   :lucide-notebook-pen: __[Notebook (marimo)](vessels/marimo.md)__
+
+    ---
+
+    Dynamic layers set from Python on each click: the vessel's trajectory, coloured by hour,
+    and a label with its name and type.
+
+</div>
+
 ## More
 
 <div class="grid cards" markdown>

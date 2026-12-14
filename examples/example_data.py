@@ -341,8 +341,9 @@ def _build_land_use(out: Path):
 AIS_DAY = "2023-06-01"
 
 
-def _ais_csv() -> Path:
-    y, m, d = AIS_DAY.split("-")
+def _ais_csv(day: str = AIS_DAY) -> Path:
+    """The day's CSV (~940 MB), extracted from its zip (~340 MB) into the cache once."""
+    y, m, d = day.split("-")
     zip_path = _download(f"https://coast.noaa.gov/htdata/CMSP/AISDataHandler/{y}/AIS_{y}_{m}_{d}.zip")
     csv = CACHE_DIR / f"AIS_{y}_{m}_{d}.csv"
     if not csv.exists():
@@ -387,7 +388,7 @@ _NAV_STATUS_SQL = """
 """
 
 
-def _ais_positions_sql() -> str:
+def _ais_positions_sql(day: str = AIS_DAY) -> str:
     return f"""
         SELECT
             MMSI AS mmsi,
@@ -402,7 +403,7 @@ def _ais_positions_sql() -> str:
             {_NAV_STATUS_SQL} AS nav_status,
             CASE WHEN Length > 0 THEN Length END AS length_m,
             CASE WHEN Draft > 0 THEN Draft END AS draft_m
-        FROM read_csv('{_ais_csv()}', types = {{'MMSI': 'BIGINT', 'VesselType': 'INTEGER',
+        FROM read_csv('{_ais_csv(day)}', types = {{'MMSI': 'BIGINT', 'VesselType': 'INTEGER',
                                                'Status': 'INTEGER', 'IMO': 'VARCHAR'}})
         WHERE LAT BETWEEN -90 AND 90 AND LON BETWEEN -180 AND 180
     """
@@ -414,6 +415,26 @@ def _build_ais(out: Path):
     _copy(con, f"{_ais_positions_sql()} ORDER BY round(longitude, 1), round(latitude, 1), time", out)
 
 
+def ais_positions(days: list[str]) -> list[Path]:
+    """Every AIS position of each of `days` (ISO dates), one GeoParquet per day in
+    data/large/ais/ (built once). Each day's CSV is deleted once converted - they are
+    ~940 MB each - except AIS_DAY's, which the `ais` dataset keeps using; the zips stay."""
+    out_dir = LARGE_DIR / "ais"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for day in days:
+        out = out_dir / f"positions_{day}.parquet"
+        if not out.exists():
+            print(f"building AIS positions for {day} ...", flush=True)
+            con = _connect()
+            _copy(con, f"{_ais_positions_sql(day)} ORDER BY mmsi, time", out.with_suffix(".partial"))
+            out.with_suffix(".partial").replace(out)
+            if day != AIS_DAY:
+                _ais_csv(day).unlink()
+        paths.append(out)
+    return paths
+
+
 def _build_ais_tracks(out: Path):
     # the same day as vessel TRACKS: a vessel's positions in time order, split into voyage
     # legs wherever it went silent for over an hour, or jumped further than ~60 knots could
@@ -423,15 +444,22 @@ def _build_ais_tracks(out: Path):
     # piece's last position, so the pieces of a leg still join up on the map. `time` is the
     # piece's hour. Pieces with no movement (a moored vessel repeating one position)
     # are dropped: a line needs two distinct points.
-    positions = dataset("ais")
     con = _connect()
-    _copy(con, f"""
+    _copy(con, ais_tracks_sql(f"read_parquet('{dataset('ais')}')"), out)
+
+
+def ais_tracks_sql(positions: str, piece: str = "1 hour") -> str:
+    """The tracks query (see _build_ais_tracks) over `positions`, a FROM fragment of AIS
+    positions - one day, or several (a vessel's legs then run across midnight). `piece`
+    is the length a leg is cut into (a DuckDB interval: "1 hour", "5 minutes"); `time` is
+    each piece's start."""
+    return f"""
         WITH steps AS (
             SELECT *,
                 epoch(time - lag(time) OVER w) / 3600 AS dt_hours,
                 greatest(abs(latitude - lag(latitude) OVER w),
                          abs(longitude - lag(longitude) OVER w) * cos(radians(latitude))) AS jump_deg
-            FROM read_parquet('{positions}')
+            FROM {positions}
             WINDOW w AS (PARTITION BY mmsi ORDER BY time)
         ), ordered AS (
             SELECT *,
@@ -443,7 +471,7 @@ def _build_ais_tracks(out: Path):
         ), linked AS (
             -- the position before each one IN THE SAME LEG: a piece's first point
             SELECT *,
-                date_trunc('hour', time) AS hour,
+                time_bucket(INTERVAL '{piece}', time) AS hour,  -- the piece's start
                 lag(time) OVER l AS prev_time,
                 lag(longitude) OVER l AS prev_lon,
                 lag(latitude) OVER l AS prev_lat
@@ -486,7 +514,7 @@ def _build_ais_tracks(out: Path):
             geometry
         FROM tracks
         ORDER BY mmsi, start_time
-    """, out)
+    """
 
 
 def _build_population(out: Path):

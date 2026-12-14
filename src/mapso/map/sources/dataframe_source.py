@@ -17,12 +17,13 @@ from duckdb import DuckDBPyConnection
 from maplibre.sources import GeoJSONSource
 
 from mapso.logs import LOGGER
-from mapso.map.helpers import ensure_spatial
-from mapso.map.inputs import resolve, resolve_geometry
+from mapso.map import helpers
+from mapso.map.inputs import detect_geometry, resolve, resolve_geometry
 from mapso.map.sources.parquet.render import geojson_collections
 from mapso.map.sources.parquet.stats import scan_column_stats
 from mapso.map.sources.parquet.storage import geojson_sql
 from mapso.map.sources.source import Source
+from mapso.map.sources.tileset import WKB_TO_GEOJSON
 
 EMPTY_GEOM = "POLYGON EMPTY"
 
@@ -35,7 +36,10 @@ class DataFrameSource(Source):
         if con is None:
             con = duckdb.connect()
             con.execute("SET arrow_large_buffer_size=true;")
-        self.con = ensure_spatial(con)
+        # without the spatial extension (Pyodide), geometry is shapely behind arrow UDFs
+        # and core DuckDB's GEOMETRY type (shapely_geometry.py)
+        self.spatial = helpers.spatial_available()
+        self.con = helpers.ensure_spatial(con) if self.spatial else con
         self.table = f"_mapso_dynamic_{name}"
         self.has_data = False
         # an empty FeatureCollection, not {}: MapLibre rejects {} ("not a valid GeoJSON
@@ -51,50 +55,101 @@ class DataFrameSource(Source):
         data_input = resolve(data, con)
         from_sql = data_input.from_sql(con)
         try:
-            if data_input.row_count(con) == 0:
-                relation = con.sql(f"SELECT ST_GeomFromText('{EMPTY_GEOM}') AS geom")
+            if self.spatial:
+                self._create_table_spatial(data_input, from_sql, geometry, crs)
             else:
-                spec = resolve_geometry(con, from_sql, data_input.schema(con), geometry=geometry, crs=crs)
-                exclude = ", ".join('"' + c + '"' for c in spec.consumed)
-                star = f"* EXCLUDE ({exclude})" if exclude else "*"
-                relation = con.sql(f"SELECT {star}, {spec.expr} AS geom FROM {from_sql}")
-
-            con.execute(f"""
-                CREATE OR REPLACE TABLE {self.table} AS
-                SELECT * EXCLUDE ({"geom, centroid" if "centroid" in relation.columns else "geom"}),
-                       geom, ST_Centroid(geom) AS centroid
-                FROM ({relation.sql_query()})
-                WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-            """)
-            frame = con.sql(f"""
+                self._create_table_shapely(data_input, from_sql, geometry, crs)
+        finally:
+            data_input.release(con)
+        if self.spatial:
+            frame_sql = f"""
                 SELECT
-                    * EXCLUDE (geom),
+                    * EXCLUDE (geom, centroid),
                     {geojson_sql('geom')} AS geometry,
-                    ST_X(ST_Centroid(geom)) AS centroid_lng,
-                    ST_Y(ST_Centroid(geom)) AS centroid_lat,
+                    ST_X(centroid) AS centroid_lng,
+                    ST_Y(centroid) AS centroid_lat,
                     1 AS n_geoms_aggregated,
                     ST_Area_Spheroid(geom) AS area,
                     CAST(ST_GeometryType(geom) AS VARCHAR) AS geom_type
-                FROM ({relation.sql_query()})
-                WHERE geom IS NOT NULL
-            """).pl()
-        finally:
-            data_input.release(con)
+                FROM {self.table}
+            """
+        else:
+            frame_sql = f"""
+                SELECT
+                    * EXCLUDE (geom, centroid),
+                    {WKB_TO_GEOJSON}(ST_AsWKB(geom)) AS geometry,
+                    mapso_x(ST_AsWKB(centroid)) AS centroid_lng,
+                    mapso_y(ST_AsWKB(centroid)) AS centroid_lat,
+                    1 AS n_geoms_aggregated,
+                    NULL::DOUBLE AS area,  -- (a geodesic area needs spatial)
+                    mapso_geom_type(ST_AsWKB(geom)) AS geom_type
+                FROM {self.table}
+            """
 
+        # the stats scan reads a DuckDB table, not the polars frame registered back: in
+        # Pyodide polars' to_arrow panics ("capacity overflow") on these frames
         view = f"_mapso_dyn_{self.name}"
-        con.register(view, frame)
+        con.execute(f"CREATE OR REPLACE TEMP TABLE {view} AS {frame_sql}")
         try:
             self.columns, self.geometry_types = scan_column_stats(
                 con, view, None, f"DESCRIBE SELECT * FROM {view}",
                 {"geometry", "centroid_lng", "centroid_lat"},
             )
+            frame = con.sql(f"SELECT * FROM {view}").pl()
         finally:
-            con.unregister(view)
+            con.execute(f"DROP TABLE IF EXISTS {view}")
 
         self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
         self.data_schema = frame.schema
         self.has_data = True
         LOGGER.debug("%s: dynamic data set (%d features)", self.name, frame.height)
+
+    @staticmethod
+    def _star(columns, exclude) -> str:
+        """`* EXCLUDE (...)` for the names of `exclude` present in `columns`, else `*`."""
+        names = [c for c in exclude if c in columns]
+        return "* EXCLUDE (" + ", ".join('"' + c.replace('"', '""') + '"' for c in names) + ")" \
+            if names else "*"
+
+    def _create_table_spatial(self, data_input, from_sql, geometry, crs):
+        con = self.con
+        if data_input.row_count(con) == 0:
+            relation = con.sql(f"SELECT ST_GeomFromText('{EMPTY_GEOM}') AS geom")
+        else:
+            schema = data_input.schema(con)
+            spec = resolve_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
+            star = self._star([c for c, _ in schema], spec.consumed)
+            relation = con.sql(f"SELECT {star}, {spec.expr} AS geom FROM {from_sql}")
+        con.execute(f"""
+            CREATE OR REPLACE TABLE {self.table} AS
+            SELECT {self._star(relation.columns, ("geom", "centroid"))},
+                   geom, ST_Centroid(geom) AS centroid
+            FROM ({relation.sql_query()})
+            WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
+        """)
+
+    def _create_table_shapely(self, data_input, from_sql, geometry, crs):
+        """As _create_table_spatial, with the geometry decoded by shapely: the table holds
+        core GEOMETRY columns, which ShapelySelectionSQL reads back as WKB."""
+        from mapso.map.shapely_geometry import register_geometry_functions, wkb_sql
+
+        con = self.con
+        register_geometry_functions(con)
+        if data_input.row_count(con) == 0:
+            relation = con.sql(f"SELECT mapso_wkt_to_wkb('{EMPTY_GEOM}') AS __wkb")
+        else:
+            schema = data_input.schema(con)
+            spec = detect_geometry(con, from_sql, schema, geometry=geometry, crs=crs)
+            star = self._star([c for c, _ in schema], spec.consumed)
+            relation = con.sql(f"SELECT {star}, {wkb_sql(spec, dict(schema))} AS __wkb FROM {from_sql}")
+        con.execute(f"""
+            CREATE OR REPLACE TABLE {self.table} AS
+            SELECT {self._star(relation.columns, ("__wkb", "geom", "centroid"))},
+                   ST_GeomFromWKB(__wkb) AS geom,
+                   ST_GeomFromWKB(mapso_centroid_wkb(__wkb)) AS centroid
+            FROM ({relation.sql_query()})
+            WHERE __wkb IS NOT NULL AND NOT mapso_is_empty(__wkb)
+        """)
 
     # ---- selection (the same hooks ParquetSource offers; mixins/selection.py) ---------
 
@@ -104,10 +159,11 @@ class DataFrameSource(Source):
                              f"set_data({self.name!r}, ...) first")
 
     def selection_sql(self):
-        """Selections on a dynamic source run on DuckDB's spatial extension."""
-        from mapso.map.selection_sql import SpatialSelectionSQL
+        """Selections on a dynamic source run on DuckDB's spatial extension, or on shapely
+        where it has none (the table's GEOMETRY columns are core DuckDB's either way)."""
+        from mapso.map.selection_sql import ShapelySelectionSQL, SpatialSelectionSQL
 
-        return SpatialSelectionSQL()
+        return SpatialSelectionSQL() if self.spatial else ShapelySelectionSQL()
 
     def table_to_fetch(self, zoom=None, bbox=None) -> str:
         """The table holding the current data (there is one resolution, so `zoom` and
@@ -119,11 +175,13 @@ class DataFrameSource(Source):
         """Every feature intersecting `bounds_wkt`, as a lazy relation (geometry as WKT,
         like the other selections)."""
         self._require_data()
+        geo = self.selection_sql()
+        geo.prepare(self.con)
         return self.con.sql(f"""
             SELECT * EXCLUDE (geom, centroid),
-                   ST_AsText(geom) AS geom, ST_AsText(centroid) AS centroid
+                   {geo.as_wkt("geom")} AS geom, {geo.as_wkt("centroid")} AS centroid
             FROM {self.table}
-            WHERE ST_Intersects(geom, ST_GeomFromText('{bounds_wkt}'))
+            WHERE {geo.intersects("geom", bounds_wkt)}
             {filter_sql_string}
         """)
 
