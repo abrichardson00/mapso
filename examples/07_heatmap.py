@@ -47,6 +47,14 @@ def _(m, mo):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def _(filters_changed, m, mo):
     # events in view by type (exact, honouring the filters); re-runs on pan/zoom/filter
     filters_changed()

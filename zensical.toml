@@ -15,8 +15,9 @@ docs_dir = "docs"
 site_dir = "site"
 # tokens.css: the accent + fonts, shared with the marimo-studio views
 extra_css = ["stylesheets/tokens.css", "stylesheets/extra.css"]
-# a hover menu of its pages under a nav tab (the Examples tab): javascripts/tab-menus.js
-extra_javascript = ["javascripts/tab-menus.js"]
+# a hover menu of its pages under a nav tab (the Examples tab): javascripts/tab-menus.js;
+# the landing page's example gallery: javascripts/gallery.js (docs/gallery.toml)
+extra_javascript = ["javascripts/tab-menus.js", "javascripts/gallery.js"]
 nav = [
   { "Overview" = "index.md" },
   { "User guide" = [
@@ -77,10 +78,11 @@ features = [
   "toc.follow",
 ]
 
-# the same pair tokens.css names for the Studio views (which load them with a <link>)
+# marimo's fonts, the ones tokens.css names for the Studio views (which load them with a
+# <link>); its heading font, Lora, is loaded by stylesheets/extra.css
 [project.theme.font]
-text = "Inter"
-code = "JetBrains Mono"
+text = "PT Sans"
+code = "Fira Mono"
 
 [project.theme.icon]
 logo = "lucide/map"

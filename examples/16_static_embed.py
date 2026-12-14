@@ -51,6 +51,14 @@ def show_map(m):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def export(m, mo):
     # temp/ is gitignored. Every tile from z0 to one past the pyramid's top level is
     # encoded (MapLibre over-zooms the last one); a guard refuses exports estimated past

@@ -55,6 +55,14 @@ def _(m, mo):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def _(filters_changed, m, mo):
     # land use in view, by subtype: an exact aggregate over the real polygons in the
     # viewport, under the active filters. Re-runs on every pan/zoom and filter change.

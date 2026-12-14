@@ -504,6 +504,9 @@ function render({ model, el }) {
     basemapStyle = basemapFor(pageScheme());
     if (basemapStyle !== null) options.style = basemapStyle;
     map = new maplibregl.Map(options);
+    // for scripts driving a page (scripts/gallery_shots.py frames the docs gallery's
+    // pictures with it): the element's MapLibre map, not part of any API
+    container.mapsoMap = map;
     wireInteractions();
     map.on("error", (e) => console.error("[mapso] maplibre error", e.error?.message ?? e));
     map.on("webglcontextrestored", reloadAfterContextLoss);

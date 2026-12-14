@@ -1,0 +1,40 @@
+{
+  "examples": [
+    {
+      "id": "earthquakes",
+      "title": "California earthquakes",
+      "blurb": "64,000 earthquakes since 1990, filtered by brushing histograms of time and magnitude, and selected by viewport, drawn polygon or click - all running in your browser.",
+      "href": "examples/earthquakes/dashboard/",
+      "link_text": "Open the dashboard",
+      "external": false,
+      "images": {
+        "light": "assets/gallery/earthquakes-light.jpg",
+        "dark": "assets/gallery/earthquakes-dark.jpg"
+      }
+    },
+    {
+      "id": "vessels",
+      "title": "Vessel trajectories",
+      "blurb": "The last two hours of every vessel in US waters, fading back in time. Click one to fetch its five days of AIS from a remote parquet file and draw it on a dynamic layer.",
+      "href": "examples/vessels/dashboard/",
+      "link_text": "Open the dashboard",
+      "external": false,
+      "images": {
+        "light": "assets/gallery/vessels-light.jpg",
+        "dark": "assets/gallery/vessels-dark.jpg"
+      }
+    },
+    {
+      "id": "population",
+      "title": "Australia's population grid",
+      "blurb": "13 million population cells, built once into a zoom pyramid so every zoom stays fast. Draw a polygon to count the people inside it: an exact sum over every cell, however many millions.",
+      "href": "https://github.com/abrichardson00/mapso/blob/main/examples/10_population.py",
+      "link_text": "View the notebook",
+      "external": true,
+      "images": {
+        "light": "assets/gallery/population-light.jpg",
+        "dark": "assets/gallery/population-dark.jpg"
+      }
+    }
+  ]
+}

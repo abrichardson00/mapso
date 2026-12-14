@@ -2,6 +2,10 @@
    the marimo-studio views) in place of its indigo. Keep this file small - anything the
    views must match belongs in tokens.css. */
 
+/* marimo's heading font (tokens.css: --brand-font-heading). Zensical's theme.font loads
+   the text and code fonts only. An @import must come before every other rule. */
+@import url("https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap");
+
 :root,
 [data-md-color-scheme="default"],
 [data-md-color-scheme="slate"] {
@@ -13,33 +17,55 @@
   --md-accent-fg-color--transparent: var(--brand-accent-light);
 }
 
+/* headings in marimo's heading font, as in a notebook's markdown */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4 {
+  font-family: var(--brand-font-heading);
+}
+
 /* ---- home page hero ------------------------------------------------------------------ */
 
+/* the "mapso" title's font: any font-family list. A web font must be loaded too (an
+   @import above, like Lora's); a system font like this one needs nothing. */
+:root {
+  --mapso-title-font: "Comic Sans MS", "Comic Sans", "Chalkboard SE", "Comic Neue", cursive;
+}
+
+/* no line under the header and tabs: Zensical draws it as a 1px shadow (and a stronger
+   one once the page scrolls) */
+.md-header,
+.md-header--shadow {
+  box-shadow: none;
+}
+
+/* the site name in the header, top left, in the same font */
+.md-header__title .md-header__topic:first-child .md-ellipsis {
+  font-family: var(--mapso-title-font);
+  font-weight: 700;
+}
+
 .mapso-hero {
-  margin: 0 0 2rem;
-  padding: 2rem 2rem 1.6rem;
-  border: 1px solid var(--md-default-fg-color--lightest);
-  border-radius: var(--brand-radius);
-  background:
-    radial-gradient(120% 140% at 100% 0%, var(--brand-accent-light) 0%, transparent 60%),
-    var(--md-default-bg-color);
+  margin: 0 auto 1.5rem;
+  text-align: center;
 }
 
 .md-typeset .mapso-hero h1 {
-  margin: 0 0 0.4rem;
+  margin: 0;
+  font-family: var(--mapso-title-font);
+  font-size: 2.2rem;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   color: var(--md-default-fg-color);
 }
 
 .md-typeset .mapso-hero p {
-  max-width: 38rem;
-  font-size: 0.95rem;
+  max-width: 40rem;
+  margin: 0.2rem auto 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
   color: var(--md-default-fg-color--light);
-}
-
-.md-typeset .mapso-hero .md-button {
-  margin: 0.4rem 0.4rem 0 0;
 }
 
 /* Zensical's primary button takes --md-primary-fg-color/--md-primary-bg-color, which
@@ -48,7 +74,194 @@
   border-radius: var(--brand-radius);
 }
 
-/* ---- feature cards ------------------------------------------------------------------ */
+/* ---- example gallery (javascripts/gallery.js) ----------------------------------------
+   A stack of pictures with the front one centred and the others fanned out behind it to
+   either side (--d: a card's signed distance from the front, --ad: its absolute value),
+   and a panel on the right naming the front one. One column on narrow screens. */
+
+.mapso-gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(13rem, 1fr);
+  align-items: center;
+  gap: 1.5rem 2rem;
+  margin: 0 0 2rem;
+  /* room for the cards fanned out past the front one's edges */
+  padding: 0.5rem 0;
+}
+
+.mapso-gallery:not(.is-ready) {
+  min-height: 18rem;
+}
+
+.mapso-gallery__stage {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  /* the front card's size; the fanned ones stick out to the sides by --spread each */
+  width: 72%;
+  margin-inline: auto;
+  --spread: 14%;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.mapso-gallery__card {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  overflow: hidden;
+  background: var(--md-default-bg-color);
+  cursor: pointer;
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
+  transform: translateX(calc(var(--d, 0) * var(--spread)))
+    scale(calc(1 - var(--ad, 0) * 0.12));
+  filter: brightness(calc(1 - var(--ad, 0) * 0.18)) saturate(calc(1 - var(--ad, 0) * 0.3));
+  transition:
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 0.45s,
+    opacity 0.3s,
+    box-shadow 0.2s,
+    border-color 0.2s;
+}
+
+.mapso-gallery__card:not(.is-front):hover {
+  filter: brightness(calc(1 - var(--ad, 0) * 0.08));
+}
+
+.mapso-gallery__card.is-front:hover,
+.mapso-gallery__card:focus-visible {
+  border-color: var(--brand-accent);
+  outline: none;
+}
+
+.mapso-gallery__card.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mapso-gallery__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* the picture for the page's scheme (Zensical sets it on <body>) */
+.mapso-gallery__img--dark,
+[data-md-color-scheme="slate"] .mapso-gallery__img--light {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .mapso-gallery__img--dark {
+  display: block;
+}
+
+.mapso-gallery__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.md-typeset .mapso-gallery__title {
+  margin: 0 0 0.4rem;
+  font-family: var(--brand-font-heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .mapso-gallery__blurb {
+  margin: 0 0 0.9rem;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .mapso-gallery__link {
+  margin: 0;
+  padding: 0.35em 1.1em;
+  font-size: 0.75rem;
+}
+
+.mapso-gallery__text.is-changing {
+  animation: mapso-gallery-in 0.35s ease-out;
+}
+
+@keyframes mapso-gallery-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.3rem);
+  }
+}
+
+.mapso-gallery__nav {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.md-typeset .mapso-gallery__count {
+  margin: 0;
+  min-width: 2.5rem;
+  text-align: center;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-default-fg-color--light);
+}
+
+.mapso-gallery__arrow {
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 50%;
+  background: none;
+  color: var(--md-default-fg-color);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.mapso-gallery__arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mapso-gallery__arrow:not(:disabled):hover,
+.mapso-gallery__arrow:focus-visible {
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
+  outline: none;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .mapso-gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mapso-gallery__stage {
+    width: 80%;
+    --spread: 10%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mapso-gallery__card,
+  .mapso-gallery__text.is-changing {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* ---- feature list (the landing page) ------------------------------------------------- */
+
+.md-typeset .mapso-features li {
+  margin-bottom: 0.6em;
+}
+
+/* ---- cards (the examples page) ------------------------------------------------------- */
 
 .md-typeset .grid.cards > ul > li {
   border-radius: var(--brand-radius);

@@ -17,7 +17,10 @@ What goes where (scripts/export_wasm_demo.py: DEMOS):
   (scripts/export_shinylive.py), shown full screen by examples/earthquakes/shiny.md;
 - the Jupyter example (examples/jupyter/earthquakes.ipynb), `jupyter lite build` into
   docs/jupyterlite/ (scripts/export_jupyterlite.py), shown full screen by
-  examples/earthquakes/jupyter.md.
+  examples/earthquakes/jupyter.md;
+- the landing page's gallery (docs/gallery.toml): pictures of the examples it lists, taken
+  by scripts/gallery.py into docs/assets/gallery/ only when missing (they are committed),
+  and the gallery.json the page reads.
 
 All are gitignored and copied through by Zensical as plain static files, so the site is
 self-contained: a reader's browser runs Python (Pyodide), DuckDB and mapso itself.
@@ -46,6 +49,7 @@ from export_jupyterlite import export_jupyterlite  # noqa: E402
 from export_shinylive import NAME as SHINY_APP  # noqa: E402
 from export_shinylive import export_shinylive  # noqa: E402
 from export_wasm_demo import DEMOS, EXAMPLES, ROOT, export_demos  # noqa: E402
+from gallery import load_examples, missing, write_index  # noqa: E402
 from serve_site import free_port, serve_forever  # noqa: E402
 
 DOCS = ROOT / "docs"
@@ -73,6 +77,21 @@ def sync_tokens() -> None:
         if copy.read_bytes() != tokens:
             shutil.copyfile(TOKENS, copy)
             print(f"updated {copy.relative_to(ROOT)} from {TOKENS.relative_to(ROOT)}", flush=True)
+
+
+def gallery() -> None:
+    """Take the gallery's missing pictures (scripts/gallery.py, with Playwright) and
+    rewrite its gallery.json. A failure leaves the example out of the gallery, not the
+    build broken."""
+    examples = load_examples()
+    if todo := missing(examples):
+        print(f"gallery: taking pictures of {[e.id for e in todo]} ...", flush=True)
+        took = subprocess.run(["uv", "run", "--with", "playwright", "python",
+                               str(ROOT / "scripts" / "gallery.py")], cwd=ROOT).returncode
+        if took:
+            print("warning: gallery pictures failed (see above): run scripts/gallery.py", flush=True)
+    if skipped := write_index(examples):
+        print(f"warning: the gallery leaves out {skipped}: no pictures yet", flush=True)
 
 
 def main() -> int:
@@ -104,6 +123,7 @@ def main() -> int:
                          "`docs` extra (`uv sync`, whose dev group includes it, or "
                          "`uv sync --extra docs`)")
     sync_tokens()
+    gallery()
     if not args.no_demos:
         print(f"exporting the demos for {base}", flush=True)
         export_demos(DEMOS_DIR, STUDIO_DIR, f"{base}studio/", args.demo)

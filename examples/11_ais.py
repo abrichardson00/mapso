@@ -64,6 +64,14 @@ def _(mo, tracks):
 
 
 @app.cell
+def _(mo, tracks):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{tracks.view_bounds}`")
+    return
+
+
+@app.cell
 def _(mo, tracks, tracks_filters_changed):
     # vessels in view by type - exact, under the filters (so km sailed in the brushed
     # hours); re-runs on pan/zoom/filter

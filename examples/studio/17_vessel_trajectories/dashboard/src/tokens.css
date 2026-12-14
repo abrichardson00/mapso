@@ -24,8 +24,10 @@
  */
 :root,
 [data-md-color-scheme="default"] {
-  --brand-font-text: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --brand-font-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* marimo's own fonts (its --text-font, --heading-font, --monospace-font) */
+  --brand-font-text: "PT Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --brand-font-heading: "Lora", Georgia, serif;
+  --brand-font-code: "Fira Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --brand-radius: 0.5rem;
   --brand-hue: 225deg;
 

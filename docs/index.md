@@ -11,58 +11,33 @@ hide:
 A MapLibre map widget with its own in-process DuckDB tile engine: millions of features,
 fast at every zoom, and back out as dataframes for whatever you select.
 
-[Try the demos](examples/index.md){ .md-button .md-button--primary }
-[User guide](user_guide/index.md){ .md-button }
-
 </div>
 
-<div class="grid cards" markdown>
+<!-- the example gallery: javascripts/gallery.js renders it from
+     assets/gallery/gallery.json (scripts/gallery.py writes it from docs/gallery.toml) -->
+<div class="mapso-gallery" data-src="assets/gallery/gallery.json"></div>
 
--   :lucide-database: __Big data that needn't live on your machine__
+<div class="mapso-features" markdown>
 
-    ---
-
-    Hand it a dataframe, a file, a URL on http/s3/gs/az, a SQL query or an ibis table.
-    It is built once into a zoom pyramid of parquet tiles, and only the tiles in view
-    are sent to the browser. Partition the build to keep big inputs within
-    memory[^memory].
-
--   :lucide-mouse-pointer-click: __Query the map back__
-
-    ---
-
-    The rows under a click, inside a drawn polygon or in the viewport, as lazy DuckDB
-    relations (`.pl()`, `.df()`). In a [marimo](https://marimo.io) notebook the cells
-    using them re-run on every interaction; Jupyter and Shiny get callbacks.
-
--   :lucide-layers: __Dynamic layers__
-
-    ---
-
-    Layers whose data you replace from Python whenever you like: the result of a query
-    on another layer, recomputed on each click.
-
--   :lucide-sliders-horizontal: __Controls, Kepler.gl-style__
-
-    ---
-
-    Synced widgets to restyle layers (colour, palette, size, layer type) and filter them
-    (histogram brushes, category lists) - the same state in every view of the map.
-
--   :lucide-globe: __Exportable to WebAssembly[*](roadmap.md#webassembly)__
-
-    ---
-
-    Export a built map as a static page: Python, DuckDB and mapso run in the reader's
-    browser, with no server behind it.
-
--   :lucide-app-window: __Wherever you work__
-
-    ---
-
-    A plain [anywidget](https://anywidget.dev): marimo, [Jupyter](user_guide/jupyter.md),
-    [Shiny](user_guide/shiny.md) apps, or any website as a static
-    [PMTiles](user_guide/embedding.md) map.
+- **Big data that needn't live on your machine.** Hand it a dataframe, a file, a URL on
+  http/s3/gs/az, a SQL query or an ibis table. It is built once into a zoom pyramid of
+  parquet tiles, and only the tiles in view are sent to the browser. Partition the build
+  to keep big inputs within memory[^memory].
+- **Query the map back.** The rows under a click, inside a drawn polygon or in the
+  viewport, as lazy DuckDB relations (`.pl()`, `.df()`). In a [marimo](https://marimo.io)
+  notebook the cells using them re-run on every interaction; Jupyter and Shiny get
+  callbacks.
+- **Dynamic layers.** Layers whose data you replace from Python whenever you like: the
+  result of a query on another layer, recomputed on each click.
+- **Controls, Kepler.gl-style.** Synced widgets to restyle layers (colour, palette, size,
+  layer type) and filter them (histogram brushes, category lists) - the same state in
+  every view of the map.
+- **Exportable to WebAssembly[*](roadmap.md#webassembly).** Export a built map as a
+  static page: Python, DuckDB and mapso run in the reader's browser, with no server
+  behind it.
+- **Wherever you work.** A plain [anywidget](https://anywidget.dev): marimo,
+  [Jupyter](user_guide/jupyter.md), [Shiny](user_guide/shiny.md) apps, or any website as
+  a static [PMTiles](user_guide/embedding.md) map.
 
 </div>
 

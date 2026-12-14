@@ -24,9 +24,9 @@ def _(mo):
     million** points. The first run downloads the grid (~90 MB zip, CC BY 4.0) to
     `data/large/` and builds the pyramid (seconds).
 
-    Zoomed out, each circle is a bin of cells: its colour and size are the bin's mean
-    population per cell, and its tooltip says how many cells it holds. Brush the
-    `population_2020` histogram to keep only the denser cells.
+    Zoomed out, each circle is a bin of cells: its colour and size are how many cells it
+    holds, and it fades out where the bin's mean population per cell is low. Restyle it
+    with the layer control beside the map.
 
     Draw a polygon to **count the people inside it**: an exact sum over the cells in
     the polygon, however many millions that is.
@@ -36,33 +36,40 @@ def _(mo):
 
 @app.cell
 def _(MarimoMap, dataset):
-    AUSTRALIA = (112.0, -44.0, 154.0, -10.0)
+    AUSTRALIA = (83.6231, -47.355, 182.1624, 1.9532)
     m = MarimoMap(height=600, bounds=AUSTRALIA)
     # pass the PATH: DuckDB reads the file from disk, so it never sits in Python memory
     m.add_data("pop", dataset("population"), selected_by=["bounds", "polygon"],
                persist_parquet_files=True)
-    # quantile colour scale: handles the heavy skew (most cells hold a few people)
+    # white -> teal by how many cells a circle holds (n_geoms_aggregated: "feature count"
+    # in the layer control), sized by it too, and faded by the cells' mean population
     m.add_circle_layer(
-        "pop", colormap="Starfish", color_by="population_2020", opacity=0.6,
-        size_by="population_2020",
+        "pop", colormap=["#ffffff", "#00796b"], color_by="n_geoms_aggregated",
+        opacity=1.0, opacity_by="population_2020",
+        size=2.0, size_by="n_geoms_aggregated",
         tooltip="Mean people per cell: {{ population_2020 }}<br>Cells in bin: {{ n_geoms_aggregated }}",
     )
-    m.add_filter("pop", "population_2020", filter_type="range")
-    filters_changed = m.filters_changed
-    return filters_changed, m
+    return (m,)
 
 
 @app.cell
 def _(m, mo):
-    mo.vstack([m.controls()[("pop", "population_2020")], m])
+    mo.hstack([m.layer_control(), m], widths=[1, 3])
     return
 
 
 @app.cell
-def _(filters_changed, m, mo):
-    # people in view: an exact sum over every cell in the viewport (and in the brushed
-    # population range). Re-runs on every pan/zoom and filter change.
-    filters_changed()
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
+def _(m, mo):
+    # people in view: an exact sum over every cell in the viewport. Re-runs on every
+    # pan/zoom.
     _cells, _people_2015, _people_2020 = m.get_data_in_bounds("pop", full_resolution=True).aggregate(
         "count(*), sum(population_2015), sum(population_2020)"
     ).fetchone()

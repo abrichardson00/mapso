@@ -33,6 +33,7 @@ uv run --with playwright python scripts/check_vessel_trajectories.py [--shots DI
 uv run --extra jupyter jupyter lab examples/jupyter/earthquakes.ipynb    # the Jupyter example
 uv run --with playwright python scripts/check_jupyter.py [shots_dir]     # drive it in JupyterLab
 uv run --with playwright python scripts/check_static_embed.py            # PMTiles page renders
+uv run --with playwright python scripts/gallery.py [--only ID] [--view]  # docs gallery pictures (missing only)
 uv run --extra shiny shiny run examples/shiny/app.py                     # the Shiny example app
 uv run --with playwright python scripts/check_shiny.py [shots_dir]       # drive it headless
 uv run --extra docs python scripts/export_shinylive.py                   # it in WASM (shinylive)
@@ -659,7 +660,29 @@ name bytes. examples/16_static_embed.py, docs/user_guide/embedding.md.
 embedding one: a crammed iframe of
 the notebook read badly there. Its "Exportable to WebAssembly*" claim links to docs/roadmap.md,
 the honest list of what WASM, larger-than-memory and the integrations do and don't do
-yet: keep it current when those change.
+yet: keep it current when those change. Under its centred title and tagline (no box, no
+buttons; the "mapso" title's font is `--mapso-title-font` in extra.css, Comic Sans for
+now, and the header's site name uses it too) is the **example gallery**: a stack of
+pictures, fanned out to both sides of the front one, with a panel naming it
+(docs/javascripts/gallery.js). The stack keeps gallery.toml's order and does NOT wrap:
+earlier examples sit on the left, later on the right (a wrapped stack put the last one
+left of the first, which looked wrong). A picture behind, the arrows, arrow keys or a
+swipe bring one to the front; clicking the front opens its link. It renders `docs/assets/gallery/gallery.json`, which
+scripts/gallery.py writes from **docs/gallery.toml** (one `[[example]]` each: notebook,
+title, blurb, link, `bounds`), and the pictures beside it, `{id}-light.jpg` and
+`{id}-dark.jpg`, which it takes only when MISSING (delete them to retake): it `marimo
+run`s the notebook (which serves the Studio view instead when there is one - the map is
+found in any frame), pins the map over a 1500x1000 window, switches the page's
+`dark`/`light` class (the basemap follows), `fitBounds` on the bounds through
+`element.mapsoMap` (the widget leaves its MapLibre map there for scripts, js/src/index.js)
+and shoots once every tile has loaded, cropping `CROP` (10%) off each side to 1200x800
+(no controls or attribution in the picture). `pixel_ratio` (default 1.5) draws the map
+that many times smaller in CSS pixels and denser: the gallery shrinks a picture to
+~500 px, so small faint circles (08's radius-2 quakes) all but vanished at 1; 2 made
+them too big. build_docs runs it (`uv run --with playwright`);
+pictures and gallery.json are committed, and tests/test_docs_assets.py checks the JSON
+is current. Every example notebook has a "View bounds" cell after its map
+(`Map.view_bounds`, `(west, south, east, north)` rounded to 4 decimals) to copy from.
 
 **The docs site carries the demos** (scripts/build_docs.py, deployed to GitHub Pages by
 .github/workflows/docs.yml). `export_wasm_demo.py: DEMOS` registers each demo: a notebook,
@@ -732,7 +755,9 @@ GitHub Pages sends `*`, `scripts/serve_site.py` does too, `zensical serve` and
 **One theme** (`docs/stylesheets/tokens.css`, `--brand-*` variables, light + dark). Its
 values ARE Zensical's default palette (default/slate) plus a teal accent, so the docs
 only map the accent onto `--md-primary-*`/`--md-accent-*` (extra.css) and keep the
-default theme; fonts are Inter + JetBrains Mono (zensical.toml `theme.font`). A Studio view keeps a copy as `src/tokens.css`
+default theme; fonts are marimo's own - PT Sans text, Lora headings, Fira Mono code
+(`--brand-font-text/-heading/-code`; zensical.toml `theme.font` loads the text and code
+ones, extra.css `@import`s Lora). A Studio view keeps a copy as `src/tokens.css`
 (build_docs refreshes it, tests/test_docs_assets.py checks it - Studio's bundler can't
 import outside the view, nor follow a remote `@import`, so fonts are a `<link>` in the
 view's index.html) and maps it onto marimo's tokens (`html:root { --background ... }`,

@@ -143,3 +143,13 @@ def test_draw_tool_can_be_left_out():
     assert Map().show().snapshot()["draw"] is not None  # on by default
     assert Map(draw=False).show().snapshot()["draw"] is None
     assert MarimoMap(draw=False).m.snapshot()["draw"] is None
+
+
+def test_view_bounds_follow_the_view():
+    m = Map()
+    assert m.view_bounds is None  # no view has reported one yet
+    m.show().view_state = {
+        "center": {"lng": 4.5, "lat": 52.0}, "zoom": 8,
+        "bounds": {"_sw": {"lng": 3.123456, "lat": 51.5}, "_ne": {"lng": 5.987654, "lat": 52.5}},
+    }
+    assert m.view_bounds == (3.1235, 51.5, 5.9877, 52.5)

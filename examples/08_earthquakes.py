@@ -90,7 +90,7 @@ def layer_style(m):
         colormap=["#adb8b7", "#2c877e"],
         size_by="Magnitude",
         size=2,
-        opacity=0.2,
+        opacity=0.3,
         tooltip=["Place", "DateTime", "Magnitude", "Depth", "MagType", "n_geoms_aggregated"],
     )
     m.layer_control()
@@ -107,6 +107,14 @@ def selection_mode(m):
 @app.cell
 def map_view(m):
     m
+    return
+
+
+@app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 

@@ -92,6 +92,14 @@ def places_map(places):
 
 
 @app.cell
+def _(mo, places):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"Places view bounds: `{places.view_bounds}`")
+    return
+
+
+@app.cell
 def places_summary(category_control, pl, places):
     # JSON-friendly numbers for the view. Re-runs on pan/zoom (references places) and on a
     # category click in ANY view (references the control). The bounds relation is the
@@ -159,6 +167,14 @@ def build_buildings(MarimoMap):
 @app.cell
 def buildings_map(buildings):
     buildings
+    return
+
+
+@app.cell
+def _(buildings, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"Buildings view bounds: `{buildings.view_bounds}`")
     return
 
 

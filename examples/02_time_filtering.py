@@ -54,6 +54,14 @@ def _(filter_options, m):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def _(filters, m, mo):
     # brush the histogram to filter by time; the map refetches immediately
     mo.hstack([filters, m], widths=[1, 2])

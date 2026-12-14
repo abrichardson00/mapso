@@ -164,6 +164,14 @@ def map_view(m):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def clicked_vessel(ALL_VESSELS, activity, clicked, con, set_bars):
     # Re-runs on each click. The trajectory pieces near the click come nearest first, so
     # the first one is the vessel clicked; a click on open water finds none.

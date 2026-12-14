@@ -9,7 +9,7 @@
    here directly would not reach a cell: Studio re-declares them on each cell's root.) */
 :root {
   --marimo-cell-font: var(--brand-font-text);
-  --marimo-cell-heading-font: var(--brand-font-text);
+  --marimo-cell-heading-font: var(--brand-font-heading);
   --marimo-cell-monospace-font: var(--brand-font-code);
   --marimo-cell-foreground: var(--brand-fg);
   --marimo-cell-surface: var(--brand-bg);
@@ -74,6 +74,7 @@ body {
 
 .page-header h1 {
   margin: 0;
+  font-family: var(--brand-font-heading);
   font-size: clamp(1.6rem, 3.5vw, 2.25rem);
   font-weight: 700;
   letter-spacing: -0.025em;

@@ -305,6 +305,16 @@ class InteractionMixin:
     # -----------------------------------------------------
     # Functions for checking if bounds or drawn polygons have updated
 
+    @property
+    def view_bounds(self) -> tuple[float, float, float, float] | None:
+        """The map's current view as ``(west, south, east, north)``, rounded to 4 decimals
+        (~10 m), or None before a view has reported one. Pass it back as ``Map(bounds=...)``
+        to open on this view; the docs gallery (docs/gallery.toml) takes it too."""
+        view = getattr(getattr(self, "m", None), "view_state", None) or {}
+        if "bounds" not in view:
+            return None
+        return tuple(round(v, 4) for v in maplibre_bounds_to_numbers(view["bounds"]))
+
     def bounds_have_updated(self):
         """
         A one time check, which returns true only if the map bounds have been updated

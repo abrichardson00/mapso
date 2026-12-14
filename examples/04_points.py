@@ -54,6 +54,14 @@ def _(m, mo):
 
 
 @app.cell
+def _(m, mo):
+    # the map's view as (west, south, east, north), following every pan and zoom: an
+    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    mo.md(f"View bounds: `{m.view_bounds}`")
+    return
+
+
+@app.cell
 def _(filters_changed, m, mo):
     # re-runs on every pan/zoom (references m) and filter change (references
     # filters_changed). full_resolution=True counts the real ports in view, not the
