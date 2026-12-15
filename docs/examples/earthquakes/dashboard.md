@@ -1,5 +1,5 @@
 ---
-title: "California earthquakes: dashboard (marimo Studio)"
+title: "California earthquakes: dashboard (marimo studio)"
 hide:
   - navigation
   - toc

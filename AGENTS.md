@@ -91,10 +91,11 @@ from PyPI.
 (`mapso.__version__` reads the installed metadata). 0.x semver: a minor bump (0.2.0) for
 features or anything breaking, a patch (0.1.1) for fixes. Release: on `develop`, `uv
 version --bump minor|patch`, move CHANGELOG.md's Unreleased section under the new
-version, merge to `main`, then tag `vX.Y.Z` on main and push the tag:
-.github/workflows/release.yml checks the tag matches the version, runs the tests, builds
-and publishes to PyPI by Trusted Publishing (no token). A push to `main` also deploys the
-docs (docs.yml), so main = the latest release and the docs describe it. The tile-set
+version, merge to `main`. .github/workflows/release.yml runs on every push to main: when
+the version has no `vX.Y.Z` tag yet it runs the tests, builds, publishes to PyPI by
+Trusted Publishing (no token), then creates the tag and a GitHub release. A push that
+leaves the version alone (docs only) releases nothing. A push to `main` also deploys the
+docs (docs.yml). The tile-set
 format (`tileset.json`'s version, `BUILD_FORMAT_VERSION`) is versioned separately:
 note a change to it in the changelog, since hosted tile sets (mapso-example-data) must
 stay readable by the released version. The sdist carries `src/mapso` and the top-level

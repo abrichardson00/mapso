@@ -40,7 +40,7 @@ A map widget for python with its own in-process DuckDB tile server.
 
 ## Getting started
 
-Install mapso with the extra for where you work.
+Install mapso.
 
 ```bash
 uv add "mapso[marimo]"  # or mapso[jupyter], mapso[shiny], or pip install
@@ -57,13 +57,13 @@ m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds"])
 m.add_circle_layer("quakes")  # can add 'color', 'color_by', 'opacity_by' etc here if you want
 ```
 
-Show the layer controls, to restyle the layer from the page.
+Show the layer controls in a notebook cell (change color, size, opacity etc).
 
 ```python
 m.layer_control()
 ```
 
-Show the map from a notebook cell.
+Show the map in its own notebook cell.
 ```python
 m
 ```
@@ -72,6 +72,12 @@ Query what is in view. In marimo, this cell re-runs every time the map moves.
 
 ```python
 m.get_data_in_bounds("quakes").pl()
+```
+
+In Jupyter the reactive logic is less slick, but you can add an output that redraws itself as the map moves (see [Jupyter](user_guide/jupyter.md)).
+
+```python
+m.selection_output("quakes", "viewport")
 ```
 
 ## Further reading

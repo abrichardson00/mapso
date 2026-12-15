@@ -35,13 +35,13 @@ nav = [
   { "Examples" = [
     "examples/index.md",
     { "California earthquakes" = [
-      { "Dashboard (marimo Studio)" = "examples/earthquakes/dashboard.md" },
+      { "Dashboard (marimo studio)" = "examples/earthquakes/dashboard.md" },
       { "Notebook (marimo)" = "examples/earthquakes/marimo.md" },
       { "Notebook (Jupyter)" = "examples/earthquakes/jupyter.md" },
       { "App (Shiny)" = "examples/earthquakes/shiny.md" },
     ] },
     { "Vessel trajectories" = [
-      { "Dashboard (marimo Studio)" = "examples/vessels/dashboard.md" },
+      { "Dashboard (marimo studio)" = "examples/vessels/dashboard.md" },
       { "Notebook (marimo)" = "examples/vessels/marimo.md" },
     ] },
     "examples/notebooks.md",

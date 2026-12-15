@@ -1,5 +1,5 @@
 ---
-title: "Vessel trajectories: dashboard (marimo Studio)"
+title: "Vessel trajectories: dashboard (marimo studio)"
 hide:
   - navigation
   - toc
