@@ -33,6 +33,12 @@
   margin-inline: auto;
 }
 
+/* the landing page has no "view source" button, and no permalink on its title */
+.md-content__inner:has(.mapso-gallery) > .md-content__button,
+.mapso-hero .headerlink {
+  display: none;
+}
+
 /* headings in marimo's heading font, as in a notebook's markdown */
 .md-typeset h1,
 .md-typeset h2,

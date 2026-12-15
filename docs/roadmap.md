@@ -44,7 +44,12 @@ DuckDB's spatial extension, which has no build for Pyodide yet.
 ## Notebooks and apps
 
 - **Publish to PyPI**, so `pip install mapso` works and WASM notebooks can install it.
-- **Test in Colab and VS Code.** JupyterLab is verified.
+- **Test in VS Code and Colab notebooks.** JupyterLab is verified; both run anywidgets,
+  so the Jupyter map should work there as it is.
+- **Voilà**, to serve a Jupyter notebook as an app: the Jupyter map, checked and
+  documented there.
+- **Solara and Panel**: both can show anywidgets. Each needs a thin wrapper, like the
+  Shiny one, that turns map events into the framework's reactive state.
 - **Warn when a marimo cell that adds data to a map also displays it**: the map belongs
   in a cell of its own.
 - **Streamlit is not planned**: it has no anywidget support.

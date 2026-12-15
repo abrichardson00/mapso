@@ -23,7 +23,7 @@
 id = "earthquakes"
 notebook = "08_earthquakes.py"
 title = "California earthquakes"
-blurb = """64,000 earthquakes since 1990, filters on time and magnitude, and  \
+blurb = """64000 earthquakes, filters on time and magnitude, and  \
 selections by viewport, drawn polygon or click - all running in your \
 browser."""
 bounds = [-132.1616, 31.6618, -106.0669, 42.2362]
@@ -34,8 +34,8 @@ link_text = "Open the dashboard"
 id = "vessels"
 notebook = "17_vessel_trajectories.py"
 title = "Vessel trajectories"
-blurb = """The last two hours of every vessel in US waters, fading back in time. Click one \
-to fetch its five days of AIS from a remote parquet file and draw it on a dynamic layer."""
+blurb = """Vessel positions in US waters as of 6th June 2023. Click one \
+to fetch its five days prior of AIS from a remote parquet file and draw it on a dynamic layer."""
 bounds = [-96.6709, 27.0679, -87.7266, 31.4889]
 link = "examples/vessels/dashboard.md"
 link_text = "Open the dashboard"

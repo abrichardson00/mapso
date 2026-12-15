@@ -19,7 +19,7 @@ viewport, drawn polygon or click.
 
 <div class="grid cards" markdown>
 
--   :lucide-layout-dashboard: __[Dashboard (marimo Studio)](earthquakes/dashboard.md)__
+-   :lucide-layout-dashboard: __[Dashboard (marimo studio)](earthquakes/dashboard.md)__
 
     ---
 
@@ -61,7 +61,7 @@ vessel's trajectory.
 
 <div class="grid cards" markdown>
 
--   :lucide-layout-dashboard: __[Dashboard (marimo Studio)](vessels/dashboard.md)__
+-   :lucide-layout-dashboard: __[Dashboard (marimo studio)](vessels/dashboard.md)__
 
     ---
 

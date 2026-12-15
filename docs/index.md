@@ -19,22 +19,25 @@ A map widget for python with its own in-process DuckDB tile server.
 ## Features
 
 <div class="mapso-features" markdown>
-
+- **👍 An [anywidget](https://anywidget.dev).** Works with marimo and
+  [Jupyter](user_guide/jupyter.md) notebooks or [Shiny](user_guide/shiny.md) apps.
+  Support for VS Code, Colab, and more are in the [roadmap](roadmap.md#notebooks-and-apps).
+- **👍 Exportable to WebAssembly[*](roadmap.md#webassembly).** Export a built map as a
+  static page - Python, DuckDB and mapso can run in the reader's browser, with no server
+  behind it. 
 - **👍 Query the map.** Get the rows under a click, inside a drawn polygon or in the
   viewport, as lazy DuckDB relations (dataframes via `.pl()` / `.df()`).
 - **👍 Dynamic layers.** Layers whose data you replace from Python whenever you like, e.g. updated when certain layers are clicked.
-- **👍 Controls, Kepler.gl-style.** Synced widgets to restyle layers (colour, palette, size,
+- **👍 Controls.** Synced widgets to restyle layers (colour, palette, size,
   layer type) and filter them (histograms you drag across to pick a range, category lists) - the same state in
   every view of the map.
-- **👍 Big datasets, many formats.** Hand it a dataframe, a file (parquet, CSV, GeoJSON, anything GDAL reads), a SQL query or an ibis table. It is built once into a
+- **👍 Big datasets, many formats.** Provide a dataframe, file (parquet, CSV, GeoJSON, anything GDAL reads), SQL query or an ibis table. It is built once into a
   zoom pyramid of parquet files (live on disk, not memory), and only the tiles in view are read and sent to the browser.
   Specify extra partitions for the build if further optimization is needed.
-- **👍 Data needn't live on your machine.** Build from a URL on http or s3/gs/az blob storage. The generated tiles can be stored remotely too, like the [vessel example](examples/vessels/dashboard.md) showcases.
-- **👍 Exportable to WebAssembly[*](roadmap.md#webassembly).** Export a built map as a
-  static page: Python, DuckDB and mapso run in the reader's browser, with no server
-  behind it.
-- **👍A plain [anywidget](https://anywidget.dev).** Works with marimo and
-  [Jupyter](user_guide/jupyter.md) notebooks or [Shiny](user_guide/shiny.md) apps.
+- **👍 Data needn't live on your machine.** Build from a URL on http or s3/gs/az blob storage. The generated tiles can be stored and read 
+  remotely too, like the [vessel example](examples/vessels/dashboard.md) showcases.
+
+
 
 </div>
 

@@ -3,7 +3,7 @@
     {
       "id": "earthquakes",
       "title": "California earthquakes",
-      "blurb": "64,000 earthquakes since 1990, filters on time and magnitude, and selections by viewport, drawn polygon or click - all running in your browser.",
+      "blurb": "64000 earthquakes, filters on time and magnitude, and selections by viewport, drawn polygon or click - all running in your browser.",
       "href": "examples/earthquakes/dashboard/",
       "link_text": "Open the dashboard",
       "external": false,
@@ -15,7 +15,7 @@
     {
       "id": "vessels",
       "title": "Vessel trajectories",
-      "blurb": "The last two hours of every vessel in US waters, fading back in time. Click one to fetch its five days of AIS from a remote parquet file and draw it on a dynamic layer.",
+      "blurb": "Vessel positions in US waters as of 6th June 2023. Click one to fetch its five days prior of AIS from a remote parquet file and draw it on a dynamic layer.",
       "href": "examples/vessels/dashboard/",
       "link_text": "Open the dashboard",
       "external": false,

@@ -1,81 +1,116 @@
 # mapso
 
-A MapLibre map widget with its own in-process DuckDB tile engine: millions of features,
-fast at every zoom, and back out as dataframes for whatever you select.
+A map widget for python with its own in-process DuckDB tile server.
 
-- **Big data that needn't live on your machine.** Hand it a dataframe, a file, a URL
-  (http, s3, gs, az), a SQL query or an ibis table. It is built once into a zoom
-  pyramid of parquet tiles, and only the vector tiles in view reach the browser.
-- **Query the map back.** The rows under a click, inside a drawn polygon or in the
-  viewport, as lazy DuckDB relations. In [marimo](https://marimo.io) the cells using them
-  re-run on every interaction; Jupyter and Shiny are supported too.
-- **Dynamic layers** whose data you replace from Python, e.g. a query re-run on each click.
-- **Synced controls** to restyle and filter layers, Kepler.gl-style, the same in every
-  view of the map.
-- **Exportable to WebAssembly\*:** a built map runs in a static page, with no server.
+![Vessel trajectories on a mapso map](https://raw.githubusercontent.com/abrichardson00/mapso/main/docs/assets/gallery/vessels-dark.jpg)
 
-\* A WASM page shows pre-built tile sets; building a map in the browser waits on DuckDB's
-spatial extension for Pyodide. See the [roadmap](https://abrichardson00.github.io/mapso/roadmap/).
+**[Docs and live demos](https://abrichardson00.github.io/mapso/)**
 
-**[Docs and live demo](https://abrichardson00.github.io/mapso/)**
+## Features
 
-## Install
+- **👍 An [anywidget](https://anywidget.dev).** Works with marimo and
+  [Jupyter](https://abrichardson00.github.io/mapso/user_guide/jupyter/) notebooks or
+  [Shiny](https://abrichardson00.github.io/mapso/user_guide/shiny/) apps. Support for VS Code,
+  Colab, and more are in the [roadmap](https://abrichardson00.github.io/mapso/roadmap/#notebooks-and-apps).
+- **👍 Exportable to WebAssembly[\*](https://abrichardson00.github.io/mapso/roadmap/#webassembly).**
+  Export a built map as a static page - Python, DuckDB and mapso can run in the reader's
+  browser, with no server behind it.
+- **👍 Query the map.** Get the rows under a click, inside a drawn polygon or in the
+  viewport, as lazy DuckDB relations (dataframes via `.pl()` / `.df()`).
+- **👍 Dynamic layers.** Layers whose data you replace from Python whenever you like, e.g.
+  updated when certain layers are clicked.
+- **👍 Controls.** Synced widgets to restyle layers (colour, palette, size, layer type) and
+  filter them (histograms you drag across to pick a range, category lists) - the same state
+  in every view of the map.
+- **👍 Big datasets, many formats.** Provide a dataframe, file (parquet, CSV, GeoJSON,
+  anything GDAL reads), SQL query or an ibis table. It is built once into a zoom pyramid of
+  parquet files (live on disk, not memory), and only the tiles in view are read and sent to
+  the browser. Specify extra partitions for the build if further optimization is needed.
+- **👍 Data needn't live on your machine.** Build from a URL on http or s3/gs/az blob
+  storage. The generated tiles can be stored and read remotely too, like the
+  [vessel example](https://abrichardson00.github.io/mapso/examples/vessels/dashboard/) showcases.
+
+## Getting started
+
+Install mapso.
 
 ```bash
-uv add "mapso[marimo]"         # or mapso[jupyter], mapso[shiny]
-# pip install "mapso[marimo]"  # with pip
+uv add "mapso[marimo]"  # or mapso[jupyter], mapso[shiny], or pip install
 ```
 
-## Quickstart
+Add your data and a layer. With no options, the layer picks its own styling.
 
 ```python
-from mapso.marimo import Map
+from mapso.marimo import Map  # or mapso.jupyter / mapso.shiny
 
 m = Map()
-m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds", "polygon", "click"])
-m.add_circle_layer("quakes", color_by="depth", size_by="magnitude")
-m.add_filter("quakes", "time", filter_type="range")
-m                                                # show the map
-
-controls = m.controls()                          # per filter: a histogram to drag a range on
-m.get_data_in_polygons("quakes").pl()            # in another cell: re-runs on each draw
+# a dataframe, a path or glob, a URL (http, s3, gs, az), a SQL query, an ibis table...
+m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds"])
+m.add_circle_layer("quakes")  # can add 'color', 'color_by', 'opacity_by' etc here if you want
 ```
 
-In Jupyter import `Map` from `mapso.jupyter`, in Shiny from `mapso.shiny`; the API is
-the same. `m.export_html("quakes", "site/")` writes a static map for any website.
+Show the layer controls in a notebook cell (change color, size, opacity etc).
 
-## How it works
+```python
+m.layer_control()
+```
 
-`add_data` reads the input into DuckDB (spatial extension), finds the geometry, plans a
-range of zoom levels and aggregates each one: points become count-weighted points per
-screen bin, lines and polygons simplified unions, grouped by the low-cardinality columns
-so filters stay exact. Each level is written to parquet. The browser asks for vector
-tiles over the widget's own connection to Python (there is no HTTP server), and DuckDB
-answers each one from the pyramid with `ST_AsMVT`. Zoomed in, or under a narrow filter,
-the tiles carry the real features.
+Show the map in its own notebook cell.
+
+```python
+m
+```
+
+Query what is in view. In marimo, this cell re-runs every time the map moves.
+
+```python
+m.get_data_in_bounds("quakes").pl()
+```
+
+In Jupyter the reactive logic is less slick, but you can add an output that redraws itself
+as the map moves (see [Jupyter](https://abrichardson00.github.io/mapso/user_guide/jupyter/)).
+
+```python
+m.selection_output("quakes", "viewport")
+```
 
 ## Examples
 
-`examples/` has marimo notebooks over public data, from 12k ports up to 4.2M Overture
-road segments, 8.8M AIS positions and 13M population cells:
+`examples/` has marimo notebooks over public data, from 12k ports up to 4.2M Overture road
+segments, 8.8M AIS positions and 13M population cells:
 
 ```bash
 uv sync
 uv run marimo edit examples/17_vessel_trajectories.py
 ```
 
-See [examples/README.md](examples/README.md).
+See [examples/README.md](examples/README.md), or run them in the browser on the
+[docs site](https://abrichardson00.github.io/mapso/examples/).
 
-## Development
+## Further reading
+
+- [Why another Python map library?](https://abrichardson00.github.io/mapso/blog/why-mapso/)
+- [How it works](https://abrichardson00.github.io/mapso/user_guide/how_it_works/)
+
+## Contributing
+
+Contributions are welcome! Open pull requests against the **`develop`** branch, not `main`:
+`main` is what is released to PyPI and deployed as the docs site.
 
 ```bash
-uv sync                 # install (editable)
-uv run pytest           # tests
-uv run python scripts/build_docs.py --serve   # docs site + WASM demos
-(cd js && npm install && npm run build)        # rebuild the widget's JS bundle
+uv sync                 # installs mapso (editable) with the dev and docs dependencies
+uv run pytest           # the test suite
+uv run ruff check       # lint
+uv run python scripts/build_docs.py --serve    # the docs site, with its WASM demos
+(cd js && npm install && npm run build)         # after changing js/: rebuild the widget bundle, and commit it
 ```
 
-`AGENTS.md` describes the architecture in detail.
+- Keep a PR to one change, and add or update tests for it.
+- Add a line under **Unreleased** in `CHANGELOG.md` for anything a user would notice.
+- Don't bump the version: releases are cut from `main` by the maintainer.
+- Example data must be public (see `examples/example_data.py`).
+
+`AGENTS.md` describes how the codebase fits together.
 
 ## License
 
