@@ -8,9 +8,9 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
     from mapso import synthetic
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, mo, synthetic
+    return Map, mo, synthetic
 
 
 @app.cell
@@ -38,8 +38,8 @@ def _(synthetic):
 
 
 @app.cell
-def _(MarimoMap, data):
-    tiled = MarimoMap(render="mvt")
+def _(Map, data):
+    tiled = Map(render="mvt")
     tiled.add_data("pts", data, selected_by="bounds")
     _ = tiled.add_layer("pts", "circle")
     _ = tiled.add_filter("pts", "category", filter_type="multiselect")
@@ -48,8 +48,8 @@ def _(MarimoMap, data):
 
 
 @app.cell
-def _(MarimoMap, data):
-    geojson = MarimoMap(render="geojson")
+def _(Map, data):
+    geojson = Map(render="geojson")
     geojson.add_data("pts", data, selected_by="bounds")
     _ = geojson.add_layer("pts", "circle")
     return (geojson,)
@@ -77,13 +77,6 @@ def _(filters_changed, tiled):
     tiled.get_data_in_bounds("pts", full_resolution=True).aggregate(
         "category, count(*) AS points", "category"
     ).order("category").pl()
-    return
-
-
-@app.cell
-def _(tiled):
-    # re-runs on every pan/zoom: what the tiled map did, and how many tiles Python holds
-    tiled.debug_summary()
     return
 
 

@@ -48,7 +48,7 @@ Synthetic data (nothing to download):
 
 - **01_quickstart.py** — the whole API on one map: a category filter, the rows in view,
   the rows in a drawn polygon. Then each synthetic dataset type in its own map.
-- **02_time_filtering.py** — 6M timestamped points with a brushable time histogram;
+- **02_time_filtering.py** — 6M timestamped points with a time range histogram;
   filtering stays exact on the aggregated (zoomed-out) view.
 - **03_benchmark.py** — pick a row count / storage encoding / temporal type and measure
   build + render time as the dataset grows.
@@ -66,15 +66,15 @@ Real data:
 - **08_earthquakes.py** — one dataset styled richly (size by magnitude, colour by depth)
   with a synced time-range control (`m.controls()`), a synced selection-mode select, and
   polygon/click selection returning the underlying quakes. Has a marimo-studio dashboard
-  view (`examples/__marimo__/studio/08_earthquakes`, served at `/dashboard/`): the brush
-  and the mode show the same in the notebook and the view.
+  view (`examples/__marimo__/studio/08_earthquakes`, served at `/dashboard/`): the picked
+  range and the mode show the same in the notebook and the view.
 - **09_multi_layer.py** — several layers on one map around the Port of Rotterdam:
   separate sources (fill + line + circle), and a single mixed-geometry source via
   `add_geometry_layer`.
-- **10_population.py** — Australia's population on a 30 m grid (**13M points**); brush
-  the population histogram, count the people in view or in a drawn polygon.
+- **10_population.py** — Australia's population on a 30 m grid (**13M points**); pick a
+  range on the population histogram, count the people in view or in a drawn polygon.
 - **11_ais.py** — a day of vessel traffic in US waters (**8.8M positions** as 344k hourly
-  track pieces): brush a time window, filter by vessel type, click a track to identify the
+  track pieces): pick a time window, filter by vessel type, click a track to identify the
   vessel, draw a polygon to list who crossed it.
 - **12_overture.py** — global buildings and places straight from Overture Maps' public
   GeoParquet, no extract at all: coarse zooms render from a small local tile cache built
@@ -85,7 +85,7 @@ Real data:
   exported to a WebAssembly page by `scripts/export_wasm_demo.py`.
 - **17_vessel_trajectories.py** — dynamic layers: every vessel's last 2 hours as a tile set,
   fading back in time; click one and Python fills a layer with its five days of trajectory
-  and a labelled dot at its latest position, for a time window brushed on a histogram,
+  and a labelled dot at its latest position, for a time window picked on a histogram,
   with a vessel type filter and a layer control. The data is read over HTTP from a git
   repository.
 - **18_live_remote.py** — no local data: USGS's live feed of the past 30 days of
@@ -94,7 +94,7 @@ Real data:
 
 Jupyter:
 
-- **jupyter/earthquakes.ipynb** — the 08 dataset in JupyterLab with `JupyterMap`: the map
+- **jupyter/earthquakes.ipynb** — the 08 dataset in JupyterLab with `mapso.jupyter.Map`: the map
   and its time and magnitude histograms and layer control laid out together
   (`m.layout()`), and live tables of the quakes in view, in a drawn polygon and at a
   click (`m.selection_output`, `m.on_selection`). Run it with JupyterLab installed in the
@@ -104,14 +104,11 @@ Jupyter:
 
 Shiny:
 
-- **shiny/app.py** — the 08 dataset as a Shiny for Python app with `ShinyMap`:
-  brushable time and magnitude histograms, a selection-mode control, the layer control and a table
+- **shiny/app.py** — the 08 dataset as a Shiny for Python app with `mapso.shiny.Map`:
+  time and magnitude range histograms, a selection-mode control, the layer control and a table
   that follows the map. `uv run --extra shiny shiny run examples/shiny/app.py`. The docs
   site runs the same file in the browser with shinylive (`scripts/export_shinylive.py`),
   reading a pre-built tile set; see docs/user_guide/shiny.md.
-
-Most notebooks end with an `m.debug_summary()` cell reporting what the renderer did on
-the last view update.
 
 Simplification is automatic — just `add_data` then a layer. The default policy keys off
 geometry complexity (vertex density), so sparse points stay full while vertex-heavy

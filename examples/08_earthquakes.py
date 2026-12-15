@@ -32,9 +32,9 @@ async def imports():
 
         await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl")
 
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, WASM, mo, public
+    return Map, WASM, mo, public
 
 
 @app.cell(hide_code=True)
@@ -43,7 +43,7 @@ def intro(mo):
     # California earthquakes
 
     64,000 magnitude 2.5+ quakes since 1990 (USGS), sized by magnitude and coloured by
-    depth. Brush a histogram to filter, draw a polygon or click a quake to select, and
+    depth. Drag a range on a histogram to filter, draw a polygon or click a quake to select, and
     restyle the layer in the layer control. The summary at the bottom follows along.
 
     The controls keep their state in the kernel, so this notebook and the dashboard
@@ -53,8 +53,8 @@ def intro(mo):
 
 
 @app.cell
-def build_map(MarimoMap, WASM, public):
-    m = MarimoMap(height=560, bounds=(-125.0, 32.0, -114.0, 42.1))
+def build_map(Map, WASM, public):
+    m = Map(height=560, bounds=(-125.0, 32.0, -114.0, 42.1))
     if WASM:
         # the browser can't build tiles (no DuckDB spatial extension), so it reads the
         # ones the docs build made from the same file with m.export_tiles
@@ -120,7 +120,7 @@ def _(m, mo):
 
 @app.cell
 def selection(m, magnitude_histogram, mode, time_histogram):
-    # re-runs when the map moves (it references m), a histogram is brushed or the mode
+    # re-runs when the map moves (it references m), a histogram's range changes or the mode
     # changes. Every raw quake in the selection, with the filters applied.
     selected = m.get_selection("quakes", mode.value).pl()
     filtered = time_histogram.value is not None or magnitude_histogram.value is not None

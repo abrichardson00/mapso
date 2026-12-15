@@ -354,7 +354,7 @@ class RenderMixin:
             return
         self.set_geojson_frame(initial_data.pl())
         # snapshot the initial (whole-world) dataset for cheap re-pushes when the map
-        # returns to whole-world view (Map.push_world_cache): the coarsest-tile data is
+        # returns to whole-world view (Map._push_world_cache): the coarsest-tile data is
         # zoom-independent, so it stays valid until the source's filters change.
         self.snapshot_world_cache()
         self.maplibre_source = GeoJSONSource(data=self.data_geojson)

@@ -44,7 +44,7 @@ class ControlsMixin:
                     out[(src, f.column)] = binding.widget
         return out
 
-    def control(self, source_name: str, column: str) -> SyncedControl:
+    def _control(self, source_name: str, column: str) -> SyncedControl:
         """The synced control for one filter, by its column (or its filter name)."""
         for filter_name, f in self.filters.get(source_name, {}).items():
             if column in (f.column, filter_name):
@@ -116,7 +116,7 @@ class ControlsMixin:
         if control is None:
             return "viewport"
         try:
-            return self.selection_scope(source_name, control.value)
+            return self._selection_scope(source_name, control.value)
         except ValueError:
             return "viewport"
 

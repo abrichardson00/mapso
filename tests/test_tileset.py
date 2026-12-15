@@ -58,7 +58,7 @@ def test_a_tile_set_renders_filters_and_selects_without_spatial(tmp_path):
     assert len(src.columns["category"]["distinct_values"]) == 4  # stats rescanned from the parquet
 
     for zoom, bounds in [(2, WORLD), (5, EUROPE), (12, EUROPE)]:
-        m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": bounds}})
+        m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": bounds}})
     m._update_filter_property("pts", f.name, {"selected": [f.selected[0]]})
     in_bounds = m.get_data_in_bounds("pts", full_resolution=False).pl()
     assert set(in_bounds["category"]) <= {f.selected[0]}
@@ -96,7 +96,7 @@ def test_geojson_text_storage_and_time_columns(tmp_path):
     m.add_filter("ev", ts, filter_type="range")
     m.show()
     controls = m.controls("ev")  # synced controls + crossfilter counts read plain SQL too
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": EUROPE}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": EUROPE}})
     assert controls and all(c is not None for c in controls.values())
     assert not spatial_loaded(m)
 
@@ -245,7 +245,7 @@ def test_a_tile_set_can_still_be_vector_tiles_where_spatial_exists(tmp_path):
     m = Map()  # render="mvt" by default
     m.add_tiles("pts", out)
     m.show()
-    assert m.is_tiled("pts")
+    assert m._is_tiled("pts")
     assert len(m._serve_tile("pts_tiles", 0, 0, 0)) > 0
 
 
@@ -257,7 +257,7 @@ def _draw(m, wkt):
     import shapely
 
     geometry = json.loads(shapely.to_geojson(shapely.from_wkt(wkt)))
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": geometry}]})
 
 
@@ -273,22 +273,22 @@ def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path)
     for m in (builder, tiles):
         m.add_layer("quakes", "circle")
         m.show()
-        m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 7, "bounds": {
+        m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 7, "bounds": {
             "_sw": {"lng": -125, "lat": 32}, "_ne": {"lng": -114, "lat": 42}}}})
         _draw(m, LA)
 
     def ids(rel):
         return sorted(rel.pl()["EventID"].to_list())
 
-    exact = builder.get_data_in_polygon("quakes", "p1")
+    exact = builder._get_data_in_polygon("quakes", "p1")
     assert len(ids(exact)) > 100
-    assert ids(tiles.get_data_in_polygon("quakes", "p1")) == ids(exact)
-    tile_sel = tiles.get_data_in_polygon("quakes", "p1").pl()
+    assert ids(tiles._get_data_in_polygon("quakes", "p1")) == ids(exact)
+    tile_sel = tiles._get_data_in_polygon("quakes", "p1").pl()
     assert set(tile_sel.columns) == set(exact.pl().columns)
     assert str(tile_sel["geom"][0]).startswith("POINT") and str(tile_sel["centroid"][0]).startswith("POINT")
     # the current-zoom approximation reads the same stored tile on both
-    assert (_n(tiles.get_data_in_polygon("quakes", "p1", full_resolution=False))
-            == _n(builder.get_data_in_polygon("quakes", "p1", full_resolution=False)))
+    assert (_n(tiles._get_data_in_polygon("quakes", "p1", full_resolution=False))
+            == _n(builder._get_data_in_polygon("quakes", "p1", full_resolution=False)))
 
     for m in (builder, tiles):
         _click(m, *first)
@@ -309,7 +309,7 @@ def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path)
 
 
 def _click(m, lng, lat):
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
 
 
 def test_what_a_tile_set_cannot_do(tmp_path):

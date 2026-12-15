@@ -65,10 +65,10 @@ def tile_set(WASM, public):
     tiles = f"{public}/tiles/events"
     if not WASM and not os.path.exists(f"{tiles}/tileset.json"):
         # natively, build the tile set this page shows (the export script does the same)
-        from mapso.map import Map
+        from mapso import Map as _Map
         from mapso.synthetic import clustered_points
 
-        _builder = Map()
+        _builder = _Map()
         _builder.add_data("events", clustered_points(100_000, clusters=8))
         _builder.export_tiles("events", tiles)
     return (tiles,)
@@ -76,9 +76,9 @@ def tile_set(WASM, public):
 
 @app.cell
 def build_map(tiles):
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    m = MarimoMap()  # in WASM the render falls back to GeoJSON (no ST_AsMVT there)
+    m = Map()  # in WASM the render falls back to GeoJSON (no ST_AsMVT there)
     m.add_tiles("events", tiles, selected_by="bounds")
     _ = m.add_layer("events", "circle", properties={"color": {"value": "Hokusai1", "by": "category"}})
     _ = m.add_filter("events", "category", filter_type="multiselect")

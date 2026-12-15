@@ -21,7 +21,8 @@ class MarimoMap(Map, mo.ui.anywidget):
     MarimoMap subclasses ``mo.ui.anywidget`` and wraps its own underlying maplibre widget,
     so the ``m`` object is the single thing you both display and reference in the notebook:
 
-        m = MarimoMap()
+        from mapso.marimo import Map
+        m = Map()
         m.add_data("pts", df, selected_by=["polygon", "bounds"])
         m.add_layer("pts", "circle")
         m                                  # renders the map
@@ -74,7 +75,7 @@ class MarimoMap(Map, mo.ui.anywidget):
         self._home_cell_id = current_cell_id()
         self._create_maplibre_shell()           # empty widget: projection, controls, draw
         mo.ui.anywidget.__init__(self, self.m)  # wrap it as the marimo element (sets self.widget = self.m)
-        self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
+        self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
 
     def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
                   maplibre_filter=None, tooltip=True):
@@ -157,10 +158,10 @@ class MarimoMap(Map, mo.ui.anywidget):
                     time.perf_counter() - t)
         return result
 
-    def debug_summary(self):
-        """Like Map.debug_summary, but wrapped in mo.plain_text() so a bare
-        ``m.debug_summary()`` cell renders as monospaced plain text."""
-        return mo.plain_text(super().debug_summary())
+    def _debug_summary(self):
+        """Like Map._debug_summary, but wrapped in mo.plain_text() so a bare
+        ``m._debug_summary()`` cell renders as monospaced plain text."""
+        return mo.plain_text(super()._debug_summary())
 
     def show(self):
         """Back-compat: `m` is already the reactive widget, so this just returns `m`."""

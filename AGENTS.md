@@ -2,17 +2,51 @@
 
 ## Overview
 
-`mapso` (PyPI name `mapso`, MIT licence; the repo was once called duckdb-tile-server) is a Python map widget for rendering large geospatial
-datasets in notebooks. You hand it data — a dataframe, a file or URL, a SQL query, a DuckDB
+`mapso` (PyPI name `mapso`, MIT licence) is a Python map widget for rendering large geospatial
+datasets in notebooks (marimo, Jupyter) and apps (Shiny). You hand it data — a dataframe, a file or URL, a SQL query, a DuckDB
 relation, an ibis table — and it renders in a MapLibre map that stays fast at every zoom, and
 lets you query data back as dataframes based on viewport bounds or drawn polygons.
 
-Despite the repo name there is **no HTTP tile server**. Data path: any input → one DuckDB
+There is **no HTTP tile server**: tiles travel over the widget's own comm. Data path: any input → one DuckDB
 relation (`map/inputs/`) → in-memory DuckDB (spatial extension) → zoom pyramid spilled to
 parquet on disk → either vector tiles (MVT, DuckDB's `ST_AsMVT`) the browser requests tile
 by tile over the anywidget comm (`render="mvt"`, the default) or GeoJSON pushed over the
 same comm (`render="geojson"`; the default in Pyodide). A built pyramid can be exported as
 a tile set and shown by a map with no spatial extension at all - including in WASM.
+
+## Public API
+
+Users import one name, `Map`, from the module for their host:
+
+```python
+from mapso.marimo import Map    # ui/marimo MarimoMap: itself a reactive marimo element
+from mapso.jupyter import Map   # ui/jupyter JupyterMap
+from mapso.shiny import Map     # ui/shiny ShinyMap
+from mapso import Map           # mapso.map.Map, the plain map (lazy attribute)
+```
+
+The classes keep their real names (`MarimoMap`, ...), so reprs, errors, `isinstance`
+and the API reference still say which one you have. `mapso.ui.{marimo,jupyter,shiny}`
+still work and also export `Map`. Examples and docs use the short paths. In a marimo
+notebook that also needs the plain map (15's native tile builder), import it
+cell-private (`from mapso import Map as _Map`), or marimo sees two cells defining `Map`.
+
+**Anything a user should not call starts with `_`.** The API reference
+(docs/reference/, mkdocstrings with `inherited_members`, so every mixin method shows)
+lists exactly the public names. On Map these are: adding data (`add_data`,
+`add_dynamic_data`, `add_overture`, `add_tiles`, `read_parquet`, `set_data`,
+`refresh`), layers (`add_layer`, `add_*_layer`, `update_layer`, `set_layer_type`,
+`layer_control`, `set_tooltip_style`), filters and controls (`add_filter`, `controls`,
+`selection_mode_control`), selections (`get_selection`, `get_data_in_bounds`,
+`get_data_in_polygons`, `get_clicked_data`, `feature_count`, `on_selection`), hooks
+(`on_update`, `on_filter_change`), export (`export_tiles`, `export_pmtiles`,
+`export_html`) and `show`/`view_bounds`. Machinery the integrations or tests need
+(`_handle_update`, `_is_tiled`, `_selection_scope`, `_debug_summary`, ...) stays private
+anyway: tests may call private methods. A new public method is an API decision, so
+name it carefully. docs/reference/ui.md lists each integration's class with
+`inherited_members: false`, so only what it adds shows. Point it at functions, not
+`mapso.ui.marimo.filter_options`: that name is also a submodule, and mkdocstrings then
+renders the whole module.
 
 ## Commands
 
@@ -91,6 +125,9 @@ src/mapso/
                       filter controls (controls.py: RangeControl, CategoryControl,
                       SelectControl) + their built bundles (static/widget.js, widget.css,
                       controls.js, controls.css - built from js/, committed)
+  marimo.py, jupyter.py, shiny.py
+                      the public import paths: each re-exports its integration's map as
+                      `Map` (see **Public API**)
   ui/marimo/          MarimoMap + filter_options (controls as reactive marimo elements,
                       synced_select) / layer_options (the synced layer control)
   ui/jupyter/         JupyterMap (auto-refreshing selection output)
@@ -171,7 +208,7 @@ so a marimo cell can write a layer without naming `m` (see **Reactivity in marim
 Empty data KEEPS ITS COLUMNS: an input with no rows becomes an empty table with the
 input's columns (geometry can't be detected from zero rows, so every column is kept
 but the names the source derives, `_DERIVED`), and `set_data(name, None)` /
-`clear_data` / `handle.clear()` empties the table keeping the columns it has. It used to
+`handle.clear()` empties the table keeping the columns it has. It used to
 become a bare `geom`, which dropped every column a layer was styled or labelled by.
 
 **Without spatial (Pyodide)** a dynamic source runs on shapely (`source.spatial` is
@@ -230,7 +267,7 @@ good ("Cannot style non-existing layer" on every later update).
 
 **The "latest" selection** (mixins/selection.py): `Map` stamps each selecting gesture
 from one counter (`_gesture_order`: a click; drawing, editing or deleting a polygon, in
-`handle_update`), and `latest_selection_mode(source)` is the source's mode with the
+`_handle_update`), and `_latest_selection_mode(source)` is the source's mode with the
 highest stamp - None before either, and after the last polygon is deleted (that delete is
 the latest gesture and leaves nothing selected, even with an earlier click).
 `get_selection(source, "latest")` reads it (no rows when None). `on_selection` and
@@ -480,8 +517,8 @@ downgraded to the top tile (Overture buildings over London at z12) was held thro
 zoom-in, since the shrinking viewport never leaves the buffered bounds either.
 
 **Selection**: sources added with `selected_by=["bounds", "polygon", "click"]` return
-lazy DuckDB relations (`get_data_in_bounds()`, `get_data_in_polygon(s)`,
-`get_data_in_selected_polygons()`, `get_clicked_data()`, ...); materialize with
+lazy DuckDB relations (`get_selection(source, mode)`, or per mode `get_data_in_bounds()`,
+`get_data_in_polygons()`, `get_clicked_data()`); materialize with
 `.pl()`/`.df()`. In marimo, cells calling these re-run on every map interaction.
 `get_data_in_bounds()` streams every raw feature in view by default
 (`full_resolution=True`, like the other selections; `get_full_resolution_data`,
@@ -593,7 +630,7 @@ GeoJSON machinery (render cache, world cache, pushed payloads) pin `Map(render="
   drops tiles itself; the buffered-viewport/hysteresis/world-cache machinery is skipped,
   and no whole-world GeoJSON is built at add_data time (`_setup_render`). Only the bounds
   selection follows the viewport (zoom-matched level, lazy).
-- **A server-side filter change** (and `push_world_cache`, e.g. after `refresh()`) bumps
+- **A server-side filter change** (and `_push_world_cache`, e.g. after `refresh()`) bumps
   the source's tile version (`_invalidate_tiles`): a new URL via `set_tiles`, so every view
   drops its cached tiles and refetches. The widget's source spec carries the new URL, so a
   late view does too. Python keeps an LRU of recent tiles keyed by version
@@ -665,7 +702,7 @@ the notebook read badly there. Its "Exportable to WebAssembly*" claim links to d
 a brief list of what COULD come next (WASM, larger than memory, data and layers,
 integrations) - future work only, not a description of what works (that belongs in the
 user guide; how_it_works.md has the memory limits): keep it current as items land. Under its centred title and tagline (no box, no
-buttons; the "mapso" title's font is `--mapso-title-font` in extra.css, Comic Sans for
+buttons; the "mapso" title's font is `--mapso-title-font` in extra.css, the headings' Lora for
 now, and the header's site name uses it too) is the **example gallery**: a stack of
 pictures, fanned out to both sides of the front one, with a panel naming it
 (docs/javascripts/gallery.js). The stack keeps gallery.toml's order and does NOT wrap:
@@ -856,7 +893,7 @@ So the controls are built like `MapWidget`:
   drawn polygons or the click's pick radius, at full resolution, as a geometry predicate
   in the source's selection dialect (spatial, or shapely for a tile set) over
   `geom_read_expr`, behind the selection's bbox - the same rows `get_selection` returns.
-  Re-counted on a mode change, a draw/edit/delete and a click (`handle_update`); an empty
+  Re-counted on a mode change, a draw/edit/delete and a click (`_handle_update`); an empty
   selection (no polygon yet) counts 0.
 - **Static category counts** (a CategoryControl's bars before crossfilter, `static=True`):
   for a column that is a tile dimension they are read from the COARSEST tile, where a

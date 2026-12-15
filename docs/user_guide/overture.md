@@ -5,9 +5,9 @@ addresses and administrative boundaries as GeoParquet on public S3. `add_overtur
 directly — no download step, no data files in your repo:
 
 ```python
-from mapso.ui.marimo import MarimoMap
+from mapso.marimo import Map
 
-m = MarimoMap()
+m = Map()
 m.add_overture("buildings", theme="buildings", bbox=(-0.14, 51.49, -0.07, 51.53))
 m.add_fill_layer("buildings", color_by="height", colormap="Sunset2")
 m

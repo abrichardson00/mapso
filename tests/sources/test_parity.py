@@ -12,16 +12,16 @@ def _exercise(df, layer="circle"):
     m.add_data("src", df, selected_by=["polygon", "bounds"])
     m.add_layer("src", layer)
     m.show()
-    m.handle_update({"type": "change", "name": "view_state", "new": EUROPE_VIEW})
+    m._handle_update({"type": "change", "name": "view_state", "new": EUROPE_VIEW})
     return m, len(m.sources["src"].data_geojson["features"])
 
 
 def _select(m, wkt, poly):
     m.current_zoom = 5
     m.bounds_wkt = wkt
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": poly}]})
-    return len(m.get_data_in_polygon("src", "p1").pl())
+    return len(m._get_data_in_polygon("src", "p1").pl())
 
 
 def test_renders_and_selects(ports_df):
@@ -37,9 +37,9 @@ def test_polygon_geometry_roundtrip(country_polygons_df):
     m.add_layer("src", "fill")
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
-    assert len(m.get_data_in_polygon("src", "p1").pl()) > 0
+    assert len(m._get_data_in_polygon("src", "p1").pl()) > 0
 
 
 def test_frees_in_memory_tables(ports_df):

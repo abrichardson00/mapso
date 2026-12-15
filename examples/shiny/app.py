@@ -21,7 +21,7 @@ from pathlib import Path
 from shiny import App, render, ui
 from shinywidgets import output_widget, render_widget
 
-from mapso.ui.shiny import ShinyMap
+from mapso.shiny import Map
 
 WASM = sys.platform == "emscripten"
 # the catalogue's extent: open on California, not on the whole globe
@@ -65,7 +65,7 @@ app_ui = ui.page_sidebar(
 def server(input, output, session):
     # one map per session, built in the server function: shinywidgets opens a widget's
     # comm in the session that constructs it
-    m = ShinyMap(height=460, bounds=EXTENT)
+    m = Map(height=460, bounds=EXTENT)
     if WASM:
         m.add_tiles("quakes", tiles_url(), selected_by=["bounds", "polygon", "click"])
     else:

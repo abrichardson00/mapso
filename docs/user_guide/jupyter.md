@@ -1,7 +1,7 @@
 # Jupyter
 
 mapso's map is an [anywidget](https://anywidget.dev), so it runs in any Jupyter frontend
-that runs ipywidgets. `JupyterMap` is the Jupyter flavour of the map: it displays
+that runs ipywidgets. `mapso.jupyter.Map` is the Jupyter flavour of the map: it displays
 itself, and gives you callbacks and self-refreshing outputs for what the reader selects -
 the piece marimo's reactivity gives you for free.
 
@@ -31,12 +31,12 @@ the sync is the answer. A later plain `uv sync` removes extras again; use `uv sy
 ## A map, its controls and its selection
 
 ```python
-from mapso.ui.jupyter import JupyterMap
+from mapso.jupyter import Map
 
-m = JupyterMap(height=560)
+m = Map(height=560)
 m.add_data("quakes", "quakes.parquet", selected_by=["bounds", "polygon", "click"])
 m.add_circle_layer("quakes", color_by="Depth", size_by="Magnitude")
-m.add_filter("quakes", "DateTime")                         # a brushable histogram
+m.add_filter("quakes", "DateTime")                         # a range histogram
 m.add_filter("quakes", "MagType")                          # a clickable value list
 
 m.layout()      # the map, with every filter control and the layer control beside it
@@ -107,7 +107,7 @@ if WASM:
     import piplite  # JupyterLite's package installer
     await piplite.install("mapso")
 
-m = JupyterMap(height=560)
+m = Map(height=560)
 if WASM:
     m.add_tiles("quakes", "https://example.org/tiles/quakes", selected_by=[...])
 else:
@@ -130,23 +130,23 @@ need in your own:
 ## How it behaves
 
 - **Vector tiles by default.** The map asks Python for each tile over the widget's comm
-  (binary messages, no HTTP server), exactly as in marimo. `JupyterMap(render="geojson")`
+  (binary messages, no HTTP server), exactly as in marimo. `Map(render="geojson")`
   pushes GeoJSON instead.
-- **One widget, shown any number of times.** The widget exists from `JupyterMap()` on:
+- **One widget, shown any number of times.** The widget exists from `Map()` on:
   sources and layers can be added before or after it is shown, and a second
   `display(m)` is a second live view of the same map. `m.show()` returns that widget.
 - **The basemap follows JupyterLab's light/dark theme** (`theme="auto"`, the default);
   pass a style name (`theme="positron"`) to fix it. Controls and tooltips take
   JupyterLab's colours and font.
 - **The controls are synced**: their state is the map's filters and layer styles in the
-  kernel, so every view of a control (and of the map) shows the same brush or style.
+  kernel, so every view of a control (and of the map) shows the same range or style.
 
 ## What was verified
 
 `scripts/check_jupyter.py` runs the example notebook in a real JupyterLab 4 (headless
 Chromium) and checks, against what the kernel saw: the map renders with vector tiles; a
 pan updates the viewport table and an `on_selection` callback; drawing a polygon fills
-the polygon table; a click fills the click table; brushing the time histogram filters the map
+the polygon table; a click fills the click table; dragging a range on the time histogram filters the map
 (new tiles) and the tables; the layer control
 switches circles to a heatmap and changes opacity; a `render="geojson"` map renders and
 follows a zoom and a pan.

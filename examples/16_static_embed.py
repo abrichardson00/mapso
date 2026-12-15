@@ -9,9 +9,9 @@ def setup():
     import marimo as mo
 
     from example_data import dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, dataset, mo
+    return Map, dataset, mo
 
 
 @app.cell
@@ -32,8 +32,8 @@ def intro(mo):
 
 
 @app.cell
-def build_map(MarimoMap, dataset):
-    m = MarimoMap()
+def build_map(Map, dataset):
+    m = Map()
     m.add_data("quakes", str(dataset("earthquakes")))
     # the page draws these layers as they are styled here. The tiles carry only the
     # columns the layers and tooltips read, so a short tooltip keeps the file small.

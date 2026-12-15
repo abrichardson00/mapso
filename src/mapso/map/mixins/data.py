@@ -258,7 +258,7 @@ class DataSourcesMixin:
         # source to the widget, and it already exists there
         DataSourcesMixin.add_data(self, name, rebuild=True, **spec)
         if getattr(self, "m", None) is not None:
-            self.push_world_cache(name)
+            self._push_world_cache(name)
         LOGGER.info("refresh %r: rebuilt", name)
         return True
 
@@ -580,14 +580,10 @@ class DataSourcesMixin:
         # columns (a dynamic source has none until its first set_data)
         self._sync_layer_control()
 
-    def clear_data(self, name: str):
-        """Empty a dynamic source, keeping its columns: ``set_data(name, None)``."""
-        self.set_data(name, None)
-
     def _push_source_data(self, name: str, world: bool = False):
         """Push a source's current (or cached whole-world) GeoJSON to every layer on it and
         refresh their data-driven properties."""
-        if self.is_tiled(name):  # the browser fetches a tiled source's data itself
+        if self._is_tiled(name):  # the browser fetches a tiled source's data itself
             return
         if getattr(self, "m", None) is None:  # not shown yet: show() sends the data
             return
@@ -601,7 +597,7 @@ class DataSourcesMixin:
             for property in layer.properties:
                 self._update_layer_property(name, layer_name, property)
 
-    def update_layer_data(self, name, data: DuckDBPyRelation):
+    def _update_layer_data(self, name, data: DuckDBPyRelation):
         if name not in self.sources:
             raise ValueError(f"{name} not in self.sources...")
         if not isinstance(self.sources[name], ParquetSource):
@@ -610,23 +606,23 @@ class DataSourcesMixin:
         self.sources[name].set_geojson_frame(data.pl())
         self._push_source_data(name)
 
-    def push_world_cache(self, name):
+    def _push_world_cache(self, name):
         """
         Push the source's cached whole-world GeoJSON (snapshotted at add_data time, refreshed
-        when filters change in the world regime - see refresh_world_cache) to its layers. No
+        when filters change in the world regime - see _refresh_world_cache) to its layers. No
         query, no re-assembly: the coarsest-tile dataset is zoom-independent, so the cached
         dict can be re-pushed verbatim when the map returns to whole-world view.
         A tiled source has no GeoJSON to push: its views refetch their tiles instead.
         """
-        if self.is_tiled(name):
+        if self._is_tiled(name):
             self._invalidate_tiles(name)
             return
         self._push_source_data(name, world=True)
 
-    def refresh_world_cache(self, name):
+    def _refresh_world_cache(self, name):
         """
         Snapshot the source's current (just-pushed) GeoJSON as the whole-world cache, stamped
-        with the active server-side filter signature. Call after update_layer_data in the
+        with the active server-side filter signature. Call after _update_layer_data in the
         world regime, so a later crossing back to whole-world view can re-push without
         re-querying as long as the filters are unchanged.
         """

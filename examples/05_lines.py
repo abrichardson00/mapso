@@ -9,9 +9,9 @@ def _():
     import marimo as mo
 
     from example_data import BENELUX, dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return BENELUX, MarimoMap, dataset, mo
+    return BENELUX, Map, dataset, mo
 
 
 @app.cell(hide_code=True)
@@ -35,8 +35,8 @@ def _(mo):
 
 
 @app.cell
-def _(BENELUX, MarimoMap, dataset):
-    m = MarimoMap(height=600, bounds=BENELUX)
+def _(BENELUX, Map, dataset):
+    m = Map(height=600, bounds=BENELUX)
     m.add_data(
         "roads",
         dataset("roads"),
@@ -112,13 +112,6 @@ def _(m, mo):
               "_Draw a polygon on the map to list the roads that cross it._"),
         _roads,
     ])
-    return
-
-
-@app.cell
-def _(m):
-    # render debug: what the last view update did, per source
-    m.debug_summary()
     return
 
 

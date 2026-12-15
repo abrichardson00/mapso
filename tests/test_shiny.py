@@ -18,7 +18,7 @@ EUROPE = {"_sw": {"lng": 0, "lat": 45}, "_ne": {"lng": 10, "lat": 55}}
 
 
 def _view(m, bounds, zoom=5):
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": bounds}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": bounds}})
 
 
 @pytest.fixture
@@ -69,3 +69,9 @@ def test_selection_calc_reruns_on_interaction_and_filter(m):
     m._update_filter_property("ev", "ev_value_range", {"range_lower": 0.0, "range_upper": 100.0})
     with reactive.isolate():
         assert count() < smaller and len(runs) == 3
+
+
+def test_public_import_path():
+    import mapso.shiny
+
+    assert mapso.shiny.Map is ShinyMap

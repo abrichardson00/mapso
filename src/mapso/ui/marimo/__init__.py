@@ -10,7 +10,7 @@ from .filter_options import (
 from .layer_options import layer_options
 from .map import MarimoMap
 
-# alias so `from ui.marimo import Map` keeps working
+# alias so `from mapso.ui.marimo import Map` reads like the other integrations
 Map = MarimoMap
 
 __all__ = [

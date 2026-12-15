@@ -8,12 +8,12 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
 
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
     # USGS's live feed: every M2.5+ earthquake worldwide in the past 30 days, as
     # GeoJSON, updated every minute. https://earthquake.usgs.gov/earthquakes/feed/
     FEED = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_month.geojson"
-    return FEED, MarimoMap, mo
+    return FEED, Map, mo
 
 
 @app.cell
@@ -32,8 +32,8 @@ def _(mo):
 
 
 @app.cell
-def _(FEED, MarimoMap):
-    m = MarimoMap(height=520, bounds=(-170, -55, 170, 70), globe=False)
+def _(FEED, Map):
+    m = Map(height=520, bounds=(-170, -55, 170, 70), globe=False)
     m.add_data(
         "quakes",
         f"""
@@ -85,7 +85,7 @@ def _(m, mo):
 
 @app.cell
 def _(filters_changed, m, mo):
-    # the largest quakes in view, under the filters; re-runs on pan, zoom and brush
+    # the largest quakes in view, under the filters; re-runs on pan, zoom and filter changes
     filters_changed()
     _top = (m.get_data_in_bounds("quakes", full_resolution=True)
             .project("title, mag, depth_km, time").order("mag DESC").limit(10).pl())

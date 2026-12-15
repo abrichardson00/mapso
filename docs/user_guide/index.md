@@ -3,7 +3,8 @@
 ## Install
 
 ```bash
-pip install "mapso[marimo]"      # or: uv add "mapso[marimo]"
+uv add "mapso[marimo]"         # or mapso[jupyter], mapso[shiny]
+# pip install "mapso[marimo]"  # with pip
 ```
 
 The extras: `marimo` (the marimo wrappers), `jupyter` (JupyterLab, in the same
@@ -13,9 +14,9 @@ environment as mapso so it sees the widget extensions), `shiny` (Shiny apps), `s
 ## A first map
 
 ```python
-from mapso.ui.marimo import MarimoMap
+from mapso.marimo import Map
 
-m = MarimoMap()
+m = Map()
 m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds", "polygon", "click"])
 m.add_circle_layer("quakes", colormap="Hokusai1", color_by="depth", size_by="magnitude")
 m        # the last expression of a marimo cell shows the map

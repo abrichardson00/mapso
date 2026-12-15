@@ -16,7 +16,8 @@ class JupyterMap(Map):
     A map for Jupyter (JupyterLab, Notebook 7, VS Code): the map IS displayable, and
     selections come back as callbacks or as outputs that refresh themselves.
 
-        m = JupyterMap()
+        from mapso.jupyter import Map
+        m = Map()
         m.add_data("ports", path, selected_by=["bounds", "polygon", "click"])
         m.add_circle_layer("ports")
         m                                          # the map (or display(m))
@@ -40,7 +41,7 @@ class JupyterMap(Map):
         # the same options as Map (height, bounds, render, map_options, ...)
         super().__init__(globe=globe, theme=theme, **kwargs)
         self._create_maplibre_shell()  # empty widget: projection, controls, draw
-        self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
+        self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
 
     # ---- the widget --------------------------------------------------------------------
 
@@ -137,12 +138,12 @@ class JupyterMap(Map):
             if force or current != last[0]:
                 last[0] = current
                 if kind == "selected_polygons":
-                    show(lambda: self.get_data_in_selected_polygons(source_name, full_resolution))
+                    show(lambda: self._get_data_in_selected_polygons(source_name, full_resolution))
                 else:
                     show(lambda: self.get_selection(source_name, mode_value(kind),
                                                     full_resolution))
 
-        self.resolve_selection_mode(source_name, "polygons" if kind == "selected_polygons"
+        self._resolve_selection_mode(source_name, "polygons" if kind == "selected_polygons"
                                     else mode_value(kind))  # a mode the source lacks fails here
         self._update_callbacks.append(refresh)
         self._filter_listeners.append(refresh)

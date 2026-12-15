@@ -34,7 +34,7 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
     """
 
     # maplibre widget traits we react to; observed in show()
-    OBSERVED_TRAITS = [
+    _OBSERVED_TRAITS = [
         "view_state",
         "clicked",
         "draw_features_created",
@@ -164,12 +164,12 @@ class Map(DataSourcesMixin, LayerApiMixin, FilteringMixin, ControlsMixin, Select
         self.world_layer_active = {}
         self.world_filter_sig = {}
         # debug state: what the last widget event was, and what each source's last view
-        # update did (see _handle_view_update / debug_summary)
+        # update did (see _handle_view_update / _debug_summary)
         self.last_event = None
         self.last_source_update = {}
 
         # keeping track of map bounds / drawn selections and whether they have updated
-        # -> see self.bounds_have_updated() and self.polygons_have_updated()
+        # -> see self._bounds_have_updated() and self._polygons_have_updated()
         self.bounds_wkt = ""
         self.old_bounds_wkt = ""
         self.current_zoom = None

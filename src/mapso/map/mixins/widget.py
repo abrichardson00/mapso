@@ -120,6 +120,6 @@ class WidgetMixin:
         """
         t = time.perf_counter()
         self._create_maplibre_map()
-        self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
+        self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
         LOGGER.info("map: show() %.3fs (widget build + sources + layers)", time.perf_counter() - t)
         return self.m

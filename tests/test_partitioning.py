@@ -334,7 +334,7 @@ def test_partition_column_filter_via_map_filters(part_map):
     # and the world cache ends up holding exactly that partition's features
     m, src = part_map, part_map.sources["grid_part"]
     m.add_filter("grid_part", "category")
-    m.handle_update({"type": "change", "name": "view_state", "new": {
+    m._handle_update({"type": "change", "name": "view_state", "new": {
         "zoom": 0.5, "bounds": {"_sw": {"lng": -180, "lat": -85},
                                 "_ne": {"lng": 180, "lat": 85}}}})
     flt = next(iter(m.filters["grid_part"].values()))
@@ -392,10 +392,10 @@ def test_partitioned_selection_matches_unpartitioned():
     for m in (m1, m2):
         m.current_zoom = 5
         m.bounds_wkt = GLOBAL_WKT
-        m.handle_update({"type": "change", "name": "draw_features_created",
+        m._handle_update({"type": "change", "name": "draw_features_created",
                          "new": [{"id": "p1", "geometry": GRID_POLY}]})
-    n1 = len(m1.get_data_in_polygon("a", "p1").pl())
-    n2 = len(m2.get_data_in_polygon("b", "p1").pl())
+    n1 = len(m1._get_data_in_polygon("a", "p1").pl())
+    n2 = len(m2._get_data_in_polygon("b", "p1").pl())
     assert n1 == n2 > 0
 
 

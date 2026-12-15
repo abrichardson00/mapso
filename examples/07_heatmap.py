@@ -9,9 +9,9 @@ def _():
     import marimo as mo
 
     from example_data import dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, dataset, mo
+    return Map, dataset, mo
 
 
 @app.cell
@@ -29,9 +29,9 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, dataset):
+def _(Map, dataset):
     CALIFORNIA = (-125.0, 32.0, -114.0, 42.1)
-    m = MarimoMap(height=560, bounds=CALIFORNIA)
+    m = Map(height=560, bounds=CALIFORNIA)
     m.add_data("quakes", dataset("earthquakes"), selected_by=["bounds", "polygon"])
     m.add_heatmap_layer("quakes", colormap="Sunset2", weight_by="Magnitude", size=20)
     m.add_filter("quakes", "EventType", filter_type="multiselect")
@@ -80,13 +80,6 @@ def _(m, mo):
         _selected.project("DateTime, Magnitude, Depth, EventType, Place")
         .order("Magnitude DESC").limit(20).pl(),
     ])
-    return
-
-
-@app.cell
-def _(m):
-    # render debug: what the last view update did, per source
-    m.debug_summary()
     return
 
 

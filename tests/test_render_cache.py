@@ -54,7 +54,7 @@ class Counters:
 
 
 def view(m, zoom, west, south, east, north):
-    m.handle_update({
+    m._handle_update({
         "type": "change",
         "name": "view_state",
         "new": {"zoom": zoom, "bounds": {
@@ -260,19 +260,19 @@ def test_debug_summary_reports_state(agg_map):
     zoom = dynamic_zoom(src)
 
     view(m, zoom, -30, 30, 40, 70)
-    s = m.debug_summary()
+    s = m._debug_summary()
     assert "last event   : view_state" in s
     assert "refetched" in s and "first dynamic view" in s
     assert "fetched at zoom" in s and "buffered bounds" in s
 
     # small pan inside the buffer -> skip, and the summary says so
     view(m, zoom, -25, 35, 45, 75)
-    s = m.debug_summary()
+    s = m._debug_summary()
     assert "skipped refetch" in s and "inside buffered bounds" in s
 
     # world reentry -> cached push
     view(m, 1.0, -180, -85, 180, 85)
-    s = m.debug_summary()
+    s = m._debug_summary()
     assert "pushed cached world GeoJSON" in s
     assert "coarsest tile" in s and "cache fresh" in s
 

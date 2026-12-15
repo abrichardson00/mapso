@@ -144,7 +144,7 @@ try:
     n = sum(f["properties"]["n_geoms_aggregated"] for f in m.sources["pts"].data_geojson["features"])
     lng, lat = m.sources["pts"].data_centroid_geojson["features"][0]["geometry"]["coordinates"]
     view = {"_sw": {"lng": lng - 10, "lat": lat - 10}, "_ne": {"lng": lng + 10, "lat": lat + 10}}
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 5, "bounds": view}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 5, "bounds": view}})
     in_view = m.get_data_in_bounds("pts").aggregate("count(*)").fetchone()[0]
     spatial_used = m.duckdb_con.execute(
         "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial'").fetchone()[0]
@@ -168,7 +168,7 @@ try:
     m.set_data("d", pl.DataFrame({"geometry": ["LINESTRING (0 0, 1 1)", "LINESTRING (1 1, 2 0)"],
                                   "v": [1, 2]}))
     n = len(m.sources["d"].data_geojson["features"])
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": 0.5, "lat": 0.5}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": 0.5, "lat": 0.5}})
     m.current_zoom = 8
     picked = m.get_clicked_data("d").pl()["v"].to_list()
     report("dynamic source (no spatial)", n == 2 and picked == [1] and not m.sources["d"].spatial,

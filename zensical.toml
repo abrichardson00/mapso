@@ -144,7 +144,7 @@ paths = ["src"]
 
 [project.plugins.mkdocstrings.handlers.python.options]
 docstring_style = "sphinx"
-show_source = true
+show_source = false
 show_root_heading = true
 show_signature_annotations = true
 # Map's public API lives on its mixins (map/mixins/)

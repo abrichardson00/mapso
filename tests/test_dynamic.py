@@ -27,7 +27,7 @@ def _points(n0=0):
 
 
 def _click(m, lng, lat):
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
 
 
 @pytest.mark.parametrize("render", ["mvt", "geojson"])
@@ -67,14 +67,14 @@ def test_click_and_polygon_selection():
     assert clicked["v"].to_list() == [2]
     assert clicked["geom"][0].upper().startswith("POINT")
 
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": {
                          "type": "Polygon",
                          "coordinates": [[[0, 49], [2.5, 49], [2.5, 51.5], [0, 51.5], [0, 49]]]}}]})
-    assert sorted(m.get_data_in_polygon("d", "p1").pl()["v"]) == [1, 2]
+    assert sorted(m._get_data_in_polygon("d", "p1").pl()["v"]) == [1, 2]
     # a polygon drawn earlier sees the new data
     m.set_data("d", _points(10))
-    assert sorted(m.get_data_in_polygon("d", "p1").pl()["v"]) == [11, 12]
+    assert sorted(m._get_data_in_polygon("d", "p1").pl()["v"]) == [11, 12]
 
 
 def test_selection_before_data_raises_clearly():
@@ -233,7 +233,7 @@ def test_add_dynamic_data_returns_a_handle():
 
 
 def _drawn(m, pid, change="draw_features_created"):
-    m.handle_update({"type": "change", "name": change, "new": [{"id": pid, "geometry": {
+    m._handle_update({"type": "change", "name": change, "new": [{"id": pid, "geometry": {
         "type": "Polygon",
         "coordinates": [[[0, 49], [2.5, 49], [2.5, 51.5], [0, 51.5], [0, 49]]]}}]})
 
@@ -244,9 +244,9 @@ def test_latest_selection_follows_the_last_gesture():
     m.current_zoom = 10
     seen = []
     m.on_selection("d", lambda rel: seen.append(
-        (m.resolve_selection_mode("d", "latest"), sorted(rel.pl()["v"]))), mode="latest")
+        (m._resolve_selection_mode("d", "latest"), sorted(rel.pl()["v"]))), mode="latest")
     # nothing selected yet: no rows
-    assert m.latest_selection_mode("d") is None
+    assert m._latest_selection_mode("d") is None
     assert seen == [(None, [])]
 
     _click(m, 3.0, 52.0)
@@ -255,7 +255,7 @@ def test_latest_selection_follows_the_last_gesture():
     assert seen[1:] == [("click", [3]), ("polygons", [1, 2]), ("click", [2])]
 
     # a pan changes neither: no call
-    m.handle_update({"type": "change", "name": "view_state", "new": {
+    m._handle_update({"type": "change", "name": "view_state", "new": {
         "zoom": 4, "bounds": {"_sw": {"lng": -10, "lat": 40}, "_ne": {"lng": 10, "lat": 60}}}})
     assert len(seen) == 4
 

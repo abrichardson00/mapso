@@ -9,9 +9,9 @@ def _():
     import marimo as mo
 
     from example_data import dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, dataset, mo
+    return Map, dataset, mo
 
 
 @app.cell
@@ -35,9 +35,9 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, dataset):
+def _(Map, dataset):
     AUSTRALIA = (83.6231, -47.355, 182.1624, 1.9532)
-    m = MarimoMap(height=600, bounds=AUSTRALIA)
+    m = Map(height=600, bounds=AUSTRALIA)
     # pass the PATH: DuckDB reads the file from disk, so it never sits in Python memory
     m.add_data("pop", dataset("population"), selected_by=["bounds", "polygon"],
                persist_parquet_files=True)
@@ -84,19 +84,12 @@ def _(m, mo):
 def _(m, mo):
     # one row per drawn polygon: the people inside it
     _rows = [
-        m.get_data_in_polygon("pop", _pid).aggregate(
+        m.get_data_in_polygons("pop", polygon_ids=[_pid]).aggregate(
             f"'{_pid}' AS polygon, count(*) AS cells, round(sum(population_2020)) AS people_2020"
         ).pl()
         for _pid in m.drawn_polygons
     ]
     mo.vstack(_rows) if _rows else mo.md("_Draw a polygon on the map to count the people inside it._")
-    return
-
-
-@app.cell
-def _(m):
-    # render debug: what the last view update did and why
-    m.debug_summary()
     return
 
 

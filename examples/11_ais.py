@@ -9,10 +9,10 @@ def _():
     import marimo as mo
 
     from example_data import AIS_DAY, dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
     US_WATERS = (-128.0, 17.0, -64.0, 50.0)  # lower 48, Gulf of Mexico, Caribbean
-    return AIS_DAY, MarimoMap, US_WATERS, dataset, mo
+    return AIS_DAY, Map, US_WATERS, dataset, mo
 
 
 @app.cell
@@ -26,7 +26,7 @@ def _(AIS_DAY, mo):
     cut into hourly pieces (**344k lines**, 9M vertices). The first run downloads that day
     (~340 MB zip) to `data/large/` and builds the tracks.
 
-    - **Brush the time histogram** to see where vessels were in a window (the morning
+    - **Drag a range on the time histogram** to see where vessels were in a window (the morning
       ferries, a night at anchor), and pick vessel types in the list. Both filters are
       exact at every zoom: they are dimensions of the tile aggregation.
     - **Click a track** to identify the vessel, or **draw a polygon** (a port entrance, a
@@ -36,8 +36,8 @@ def _(AIS_DAY, mo):
 
 
 @app.cell
-def _(MarimoMap, US_WATERS, dataset):
-    tracks = MarimoMap(height=560, bounds=US_WATERS)
+def _(Map, US_WATERS, dataset):
+    tracks = Map(height=560, bounds=US_WATERS)
     tracks.add_data(
         "tracks",
         dataset("ais_tracks"),
@@ -73,7 +73,7 @@ def _(mo, tracks):
 
 @app.cell
 def _(mo, tracks, tracks_filters_changed):
-    # vessels in view by type - exact, under the filters (so km sailed in the brushed
+    # vessels in view by type - exact, under the filters (so km sailed in the picked
     # hours); re-runs on pan/zoom/filter
     tracks_filters_changed()
     _by_group = (
@@ -118,13 +118,6 @@ def _(mo, tracks):
               else "_Draw a polygon to list the vessels that crossed it._"),
         _passing,
     ])
-    return
-
-
-@app.cell
-def _(tracks):
-    # render debug
-    tracks.debug_summary()
     return
 
 

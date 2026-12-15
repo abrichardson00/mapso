@@ -156,7 +156,7 @@ def test_with_everything_in_view_every_bar_is_full():
     m.add_filter("ev", "ts")
     m.add_filter("ev", "value", filter_type="range")
     m.show()
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": WORLD}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": WORLD}})
     assert m._crossfilter_read("ev", "x")[3] is False  # not aggregated: the raw rows
     for column in ("ts", "value"):
         c = m.controls()[("ev", column)]
@@ -218,7 +218,7 @@ def test_controls_are_built_once_and_a_late_view_gets_the_current_state(m):
     # a re-run returns the same widgets (the brush is kept, nothing is reset)
     again = m.controls()
     assert again[("ev", "ts")] is t and again[("ev", "category")] is first[("ev", "category")]
-    assert m.control("ev", "ts") is t and m.control("ev", "ev_ts_range") is t
+    assert m._control("ev", "ts") is t and m._control("ev", "ev_ts_range") is t
     # a view mounting now reads the model's state - the brush is a trait, not a message
     state = t.get_state()
     assert state["selection"] == [lo, lo + (hi - lo) / 4] and state["domain"] == [lo, hi]
@@ -254,7 +254,7 @@ def test_crossfilter_counts_follow_the_viewport_and_the_other_filters(m):
     assert sum(c.current.values()) == pytest.approx(3000)
 
     # a viewport narrows both; the time control still excludes only its own filter
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
     in_view = m.get_data_in_bounds("ev", full_resolution=True).pl()  # under the category filter
     assert 0 < len(in_view) < 750
     assert sum(t.current["count"]) == pytest.approx(len(in_view))
@@ -276,7 +276,7 @@ def test_crossfilter_counts_the_selection_mode_selection():
     m.show()
     t, c = m.controls()[("ev", "ts")], m.controls()[("ev", "category")]
     mode = m.selection_mode_control("ev", value="viewport")
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
     in_view = len(m.get_selection("ev", "viewport").pl())
     assert sum(t.current["count"]) == pytest.approx(in_view)
 
@@ -284,7 +284,7 @@ def test_crossfilter_counts_the_selection_mode_selection():
     mode.value = "polygons"
     assert sum(t.current["count"]) == 0
     square = {"type": "Polygon", "coordinates": [[[-10, 35], [5, 35], [5, 50], [-10, 50], [-10, 35]]]}
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": square}]})
     in_polygon = m.get_selection("ev", "polygons").pl()
     assert 0 < len(in_polygon) != in_view
@@ -295,7 +295,7 @@ def test_crossfilter_counts_the_selection_mode_selection():
     assert sum(t.current["count"]) == pytest.approx(len(alpha))
     assert sum(c.current.values()) == pytest.approx(len(in_polygon))
     # deleting the polygon empties it again; back to the viewport on a mode change
-    m.handle_update({"type": "change", "name": "draw_features_deleted",
+    m._handle_update({"type": "change", "name": "draw_features_deleted",
                      "new": [{"id": "p1", "geometry": square}]})
     assert sum(t.current["count"]) == 0
     mode.value = "viewport"
@@ -306,7 +306,7 @@ def test_crossfilter_can_be_switched_off(m):
     m.crossfilter = False
     t = m.controls()[("ev", "ts")]
     assert t.current is None
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 6, "bounds": EUROPE}})
     assert t.current is None
 
 

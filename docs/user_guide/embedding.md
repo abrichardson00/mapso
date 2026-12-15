@@ -86,7 +86,7 @@ go into one [PMTiles](https://docs.protomaps.com/pmtiles/) file. The page is pla
 layers:
 
 ```python
-m = MarimoMap()
+m = Map()
 m.add_data("quakes", "data/california_earthquakes.parquet")
 m.add_circle_layer("quakes", color_by="Depth", size_by="Magnitude",
                    tooltip=["Place", "DateTime", "Magnitude"])

@@ -210,7 +210,7 @@ def main():
             # ---- the map renders with vector tiles
             page.locator(".mapso-map canvas.maplibregl-canvas").first.wait_for(timeout=60_000)
             lab.wait("m.current_zoom is not None", label="the map sent its view")
-            lab.wait("m.is_tiled('quakes')", label="render='mvt'")
+            lab.wait("m._is_tiled('quakes')", label="render='mvt'")
             n_tiles = lab.wait("len(m._tile_cache)", lambda n: n > 0, label="tiles served")
             print(f"map rendered: zoom {lab.val('m.current_zoom'):.2f}, {n_tiles} vector tiles served")
             for marker in ("quakes · DateTime", "quakes · Magnitude"):
@@ -309,7 +309,7 @@ def main():
 
             # ---- render="geojson": the same map, GeoJSON pushed over the comm
             lab.add_cell(
-                "g = JupyterMap(height=400, bounds=(-125.0, 32.0, -114.0, 42.1), render='geojson')\n"
+                "g = Map(height=400, bounds=(-125.0, 32.0, -114.0, 42.1), render='geojson')\n"
                 "g.add_data('quakes', str(source), selected_by=['bounds'])\n"
                 "g.add_circle_layer('quakes', color_by='Depth', size_by='Magnitude', size=2)\n"
                 "g")
@@ -317,7 +317,7 @@ def main():
             lab.wait_idle()
             page.locator(".mapso-map canvas.maplibregl-canvas").nth(1).wait_for(timeout=60_000)
             lab.wait("g.current_zoom is not None", label="geojson map sent its view")
-            assert not lab.val("g.is_tiled('quakes')")
+            assert not lab.val("g._is_tiled('quakes')")
             upd0 = lab.wait("g.last_source_update.get('quakes')", label="geojson pushed")
             box = lab.map_box(1)
             bounds0 = lab.val("g.bounds_wkt")

@@ -283,7 +283,7 @@ class StorageMixin:
 
     def describe_zoom_regime(self, zoom: int | float) -> str:
         """A human-readable description of what a render at `zoom` would read (for
-        debug_summary)."""
+        _debug_summary)."""
         levels = self.layout.zoom_levels
         if not levels:
             return "full-res parquet (no aggregated tiles)"

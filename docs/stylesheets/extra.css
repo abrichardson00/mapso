@@ -15,6 +15,14 @@
   --md-primary-bg-color: var(--brand-on-accent);
   --md-accent-fg-color: var(--brand-accent);
   --md-accent-fg-color--transparent: var(--brand-accent-light);
+  --md-typeset-a-color: var(--brand-accent);
+}
+
+/* links in dark mode: Zensical sets their colour per built-in primary colour
+   ([data-md-color-scheme=slate][data-md-color-primary=indigo] is a blue), which outranks
+   the rule above */
+[data-md-color-scheme="slate"][data-md-color-primary] {
+  --md-typeset-a-color: var(--brand-accent);
 }
 
 /* the landing page: the gallery takes the page's full width, everything else (title,
@@ -36,9 +44,9 @@
 /* ---- home page hero ------------------------------------------------------------------ */
 
 /* the "mapso" title's font: any font-family list. A web font must be loaded too (an
-   @import above, like Lora's); a system font like this one needs nothing. */
+   @import above, like Lora's). For now it is the headings' font (Lora). */
 :root {
-  --mapso-title-font: "Comic Sans MS", "Comic Sans", "Chalkboard SE", "Comic Neue", cursive;
+  --mapso-title-font: var(--brand-font-heading);
 }
 
 /* no line under the header and tabs: Zensical draws it as a 1px shadow (and a stronger

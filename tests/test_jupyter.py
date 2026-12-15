@@ -1,7 +1,7 @@
 """JupyterMap: a displayable map with selection callbacks, self-refreshing selection
 outputs and a map + controls layout. The browser side is checked by
 scripts/check_jupyter.py (a real JupyterLab); these drive the same paths through
-handle_update, as the widget does."""
+_handle_update, as the widget does."""
 import pytest
 
 pytest.importorskip("ipywidgets")
@@ -23,11 +23,11 @@ def m(countries_df):
 
 
 def _view(m, view):
-    m.handle_update({"type": "change", "name": "view_state", "new": view})
+    m._handle_update({"type": "change", "name": "view_state", "new": view})
 
 
 def _draw(m, pid, geometry=SEA_POLY):
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": pid, "geometry": geometry}]})
 
 
@@ -69,10 +69,10 @@ def test_on_selection_click_and_unregister(m):
                             run_now=False)
     _view(m, VIEW)
     assert clicks == []  # a view change does not move the click
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": 101.98, "lat": 4.21}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": 101.98, "lat": 4.21}})
     assert len(clicks) == 1
     remove()
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": 2.0, "lat": 46.0}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": 2.0, "lat": 46.0}})
     assert len(clicks) == 1
 
 
@@ -109,7 +109,7 @@ def test_selection_output_kinds(m):
                      "polygons": 0, "selected_polygons": 0, "click": 0}
     _draw(m, "p1")
     assert shown["polygons"] > 0 and shown["selected_polygons"] > 0  # created = selected
-    m.handle_update({"type": "change", "name": "draw_features_selected", "new": []})
+    m._handle_update({"type": "change", "name": "draw_features_selected", "new": []})
     assert shown["selected_polygons"] == 0 and shown["polygons"] > 0
     with pytest.raises(ValueError):
         m.selection_output("countries", "lasso")

@@ -61,7 +61,7 @@ class InteractionMixin:
                 # raw (un-widened) filter for the full-resolution / selective-fallback path
                 raw_filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM)
 
-                if self.is_tiled(source_name):  # vector tiles: the browser fetches its own
+                if self._is_tiled(source_name):  # vector tiles: the browser fetches its own
                     self._tiled_view_update(source_name, filter_sql, weight_sql, raw_filter_sql,
                                             (west, south, east, north))
                     continue
@@ -71,7 +71,7 @@ class InteractionMixin:
                     self.render_state.pop(source_name, None)
                     if not self.world_layer_active.get(source_name, True):
                         if self.world_filter_sig.get(source_name) == self._source_filter_signature(source_name):
-                            self.push_world_cache(source_name)
+                            self._push_world_cache(source_name)
                             action, reason = "pushed cached world GeoJSON", "filters unchanged"
                         else:  # filters changed since the cache was built: rebuild it
                             data = source.get_data(
@@ -82,8 +82,8 @@ class InteractionMixin:
                                 raw_filter_sql,
                                 labels=True,
                             )
-                            self.update_layer_data(source_name, data)
-                            self.refresh_world_cache(source_name)
+                            self._update_layer_data(source_name, data)
+                            self._refresh_world_cache(source_name)
                             action, reason = "rebuilt world GeoJSON", "filters changed since cache was built"
                         self.world_layer_active[source_name] = True
                     else:
@@ -143,7 +143,7 @@ class InteractionMixin:
                         plan = source.plan_render(self.current_zoom, bbox, filter_sql, raw_filter_sql)
                         data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql,
                                                      labels=True)
-                        self.update_layer_data(source_name, data)
+                        self._update_layer_data(source_name, data)
                         self.world_layer_active[source_name] = False
                         self.render_state[source_name] = {"zoom": self.current_zoom, "buf": buf, "plan": plan}
                         LOGGER.debug("refetched %s at zoom %s (buffered bounds)", source_name, self.current_zoom)
@@ -179,7 +179,7 @@ class InteractionMixin:
         self._update_callbacks.append(callback)
         return self
 
-    def debug_summary(self) -> str:
+    def _debug_summary(self) -> str:
         """
         A human-readable summary of the map's current state, for debugging what the
         view-update logic is doing: the last widget event, the current view, and per
@@ -187,7 +187,7 @@ class InteractionMixin:
         cache push, and why), the render-cache state, and the world-cache freshness.
 
         In a marimo notebook, put this in a cell that references the map (e.g. just
-        ``m.debug_summary()``) and it refreshes on every map interaction, since the
+        ``m._debug_summary()``) and it refreshes on every map interaction, since the
         map is a reactive UI element.
         """
         lines = [
@@ -209,7 +209,7 @@ class InteractionMixin:
                 continue
             zoom = self.current_zoom if self.current_zoom is not None else 0
             lines.append(f"  {name}: {source.describe_zoom_regime(zoom)}")
-            if self.is_tiled(name):
+            if self._is_tiled(name):
                 lines.append(f"    vector tiles: version {self._tile_versions.get(name, 0)}, "
                              f"{sum(1 for k in self._tile_cache if k[0] == name)} cached in Python")
             last = self.last_source_update.get(name)
@@ -234,7 +234,7 @@ class InteractionMixin:
             lines.append(f"    filters    : {n_server} server-side, {n_client} client-side")
         return "\n".join(lines)
 
-    def handle_update(self, change: dict):
+    def _handle_update(self, change: dict):
         """
         Apply a maplibre widget trait change to the map's state. Wired to the widget in
         show(); frontends may also call it from their own observers.
@@ -315,7 +315,7 @@ class InteractionMixin:
             return None
         return tuple(round(v, 4) for v in maplibre_bounds_to_numbers(view["bounds"]))
 
-    def bounds_have_updated(self):
+    def _bounds_have_updated(self):
         """
         A one time check, which returns true only if the map bounds have been updated
         since this last time this function was called. If returns true, perhaps this
@@ -326,7 +326,7 @@ class InteractionMixin:
         self.bound_updated_needed = False
         return have_updated
 
-    def polygons_have_updated(self):
+    def _polygons_have_updated(self):
         """
         A one time check, which returns true only if the drawn polygons have been updated
         since this last time this function was called. If returns true, perhaps this

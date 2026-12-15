@@ -9,9 +9,9 @@ def _():
     import marimo as mo
 
     from mapso import synthetic
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, mo, synthetic
+    return Map, mo, synthetic
 
 
 @app.cell
@@ -31,8 +31,8 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, synthetic):
-    m = MarimoMap(height=480)
+def _(Map, synthetic):
+    m = Map(height=480)
     m.add_data("points", synthetic.clustered_points(n=200_000, clusters=8),
                selected_by=["bounds", "polygon"])
     m.add_circle_layer("points", colormap="Hokusai1", color_by="category", size=3)
@@ -86,9 +86,9 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, synthetic):
+def _(Map, synthetic):
     def make_map(df, layer_type):
-        _m = MarimoMap(height=320)
+        _m = Map(height=320)
         _m.add_data("d", df, selected_by=["polygon", "bounds"])
         _m.add_layer("d", layer_type)
         return _m  # the map is itself the reactive widget

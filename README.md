@@ -22,26 +22,27 @@ spatial extension for Pyodide. See the [roadmap](https://abrichardson00.github.i
 ## Install
 
 ```bash
-pip install "mapso[marimo]"     # or mapso[jupyter], mapso[shiny]
+uv add "mapso[marimo]"         # or mapso[jupyter], mapso[shiny]
+# pip install "mapso[marimo]"  # with pip
 ```
 
 ## Quickstart
 
 ```python
-from mapso.ui.marimo import MarimoMap
+from mapso.marimo import Map
 
-m = MarimoMap()
+m = Map()
 m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds", "polygon", "click"])
 m.add_circle_layer("quakes", color_by="depth", size_by="magnitude")
 m.add_filter("quakes", "time", filter_type="range")
 m                                                # show the map
 
-controls = m.controls()                          # a brushable histogram per filter
+controls = m.controls()                          # per filter: a histogram to drag a range on
 m.get_data_in_polygons("quakes").pl()            # in another cell: re-runs on each draw
 ```
 
-In Jupyter use `mapso.ui.jupyter.JupyterMap`, in Shiny `mapso.ui.shiny.ShinyMap`; the API
-is the same. `m.export_html("quakes", "site/")` writes a static map for any website.
+In Jupyter import `Map` from `mapso.jupyter`, in Shiny from `mapso.shiny`; the API is
+the same. `m.export_html("quakes", "site/")` writes a static map for any website.
 
 ## How it works
 

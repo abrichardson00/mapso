@@ -51,14 +51,14 @@ class TilesMixin:
             raise ValueError(f"render must be one of {RENDER_MODES}, not {render!r}")
         return render
 
-    def is_tiled(self, source_name: str) -> bool:
+    def _is_tiled(self, source_name: str) -> bool:
         """Whether a source is drawn from vector tiles (add_data(render="mvt"))."""
         return getattr(self.sources.get(source_name), "render", "geojson") == "mvt"
 
     def _ensure_widget_tile_source(self, source_name: str) -> None:
         """Add a tiled source's vector source to the widget, once, before its first layer."""
         widget = getattr(self, "m", None)
-        if widget is None or not self.is_tiled(source_name):
+        if widget is None or not self._is_tiled(source_name):
             return
         source_id = tile_source_id(source_name)
         if source_id in widget._sources:
@@ -75,7 +75,7 @@ class TilesMixin:
         """The widget's tile handler: the MVT bytes of tile z/x/y of a tiled source, under
         the source's current server-side filters."""
         name = next((n for n in self.sources if tile_source_id(n) == source_id), None)
-        if name is None or not self.is_tiled(name):
+        if name is None or not self._is_tiled(name):
             raise KeyError(f"no tiled source for {source_id!r}")
         key = (name, self._tile_versions.get(name, 0), z, x, y)
         cached = self._tile_cache.get(key)

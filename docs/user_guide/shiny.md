@@ -2,9 +2,9 @@
 
 mapso's map and its controls are anywidgets, so [Shiny for Python](https://shiny.posit.co/py/)
 shows them through [shinywidgets](https://github.com/posit-dev/py-shinywidgets).
-`mapso.ui.shiny.ShinyMap` adds the Shiny half: the map's interactions and filter
+`mapso.shiny.Map` adds the Shiny half: the map's interactions and filter
 changes become reactive values, so a table or a plot re-renders when the reader pans,
-zooms, draws, clicks or brushes a histogram.
+zooms, draws, clicks or picks a range on a histogram.
 
 ```bash
 pip install mapso shiny shinywidgets
@@ -16,7 +16,7 @@ pip install mapso shiny shinywidgets
 from shiny import App, render, ui
 from shinywidgets import output_widget, render_widget
 
-from mapso.ui.shiny import ShinyMap
+from mapso.shiny import Map
 
 app_ui = ui.page_sidebar(
     ui.sidebar(output_widget("magnitude", fill=False, fillable=False),
@@ -27,7 +27,7 @@ app_ui = ui.page_sidebar(
 
 
 def server(input, output, session):
-    m = ShinyMap(height=480)
+    m = Map(height=480)
     m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds", "polygon", "click"])
     m.add_circle_layer("quakes", color_by="Depth", size_by="Magnitude")
     m.add_filter("quakes", "Magnitude", filter_type="range")
@@ -74,7 +74,7 @@ extension to build tiles with, so a shinylive app reads a tile set built beforeh
 import sys
 
 def server(input, output, session):
-    m = ShinyMap(height=460)
+    m = Map(height=460)
     if sys.platform == "emscripten":  # in the browser: the pre-built tiles, by URL
         m.add_tiles("quakes", "https://example.org/tiles/quakes",
                     selected_by=["bounds", "polygon", "click"])

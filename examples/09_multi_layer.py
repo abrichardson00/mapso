@@ -10,11 +10,11 @@ def _():
 
     from example_data import dataset
     from mapso.simplification import NoSimplification
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
     # the Port of Rotterdam and its hinterland
     ROTTERDAM = (3.95, 51.8, 4.65, 52.05)
-    return MarimoMap, NoSimplification, ROTTERDAM, dataset, mo
+    return Map, NoSimplification, ROTTERDAM, dataset, mo
 
 
 @app.cell
@@ -45,7 +45,7 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, ROTTERDAM, dataset):
+def _(Map, ROTTERDAM, dataset):
     w, s, e, n = ROTTERDAM
 
     def clip(name, where="TRUE"):
@@ -55,7 +55,7 @@ def _(MarimoMap, ROTTERDAM, dataset):
             WHERE ST_Intersects(geometry, ST_MakeEnvelope({w}, {s}, {e}, {n})) AND {where}
         """
 
-    m = MarimoMap(height=600, bounds=ROTTERDAM)
+    m = Map(height=600, bounds=ROTTERDAM)
     m.add_data("land_use", clip("land_use"), override_big_data_warning=True)
     m.add_data(
         "roads",
@@ -113,13 +113,6 @@ def _(m, mo):
 
 
 @app.cell
-def _(m):
-    # render debug (all three sources): what the last view update did and why
-    m.debug_summary()
-    return
-
-
-@app.cell
 def _(mo):
     mo.md("""
     ## 2. One mixed-geometry source, `add_geometry_layer`
@@ -138,7 +131,7 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, NoSimplification, dataset):
+def _(Map, NoSimplification, dataset):
     HARBOUR = (3.98, 51.93, 4.1, 51.99)  # Maasvlakte
     hw, hs, he, hn = HARBOUR
     box = f"ST_Intersects(geometry, ST_MakeEnvelope({hw}, {hs}, {he}, {hn}))"
@@ -155,7 +148,7 @@ def _(MarimoMap, NoSimplification, dataset):
         FROM read_parquet('{dataset("land_use")}') WHERE {box}
     """
 
-    m_geo = MarimoMap(height=520, bounds=HARBOUR)
+    m_geo = Map(height=520, bounds=HARBOUR)
     m_geo.add_data("mixed", mixed, simplification=NoSimplification(), selected_by="polygon")
     m_geo.add_geometry_layer("mixed", colormap="Tiepolo", color_by="kind",
                              width=1.5, size=4, opacity=0.6)

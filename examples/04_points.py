@@ -9,9 +9,9 @@ def _():
     import marimo as mo
 
     from example_data import dataset
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, dataset, mo
+    return Map, dataset, mo
 
 
 @app.cell
@@ -34,8 +34,8 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, dataset):
-    m = MarimoMap(height=520)
+def _(Map, dataset):
+    m = Map(height=520)
     # hand add_data the file: DuckDB reads it straight from disk (nothing in Python memory)
     m.add_data("ports", dataset("ports"), selected_by=["bounds", "polygon"])
     m.add_circle_layer("ports", colormap="Bold", color_by="connections", size=3,
@@ -112,9 +112,9 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, dataset):
+def _(Map, dataset):
     LOW_COUNTRIES = (2.5, 50.7, 7.3, 53.6)
-    m_text = MarimoMap(height=480, bounds=LOW_COUNTRIES)
+    m_text = Map(height=480, bounds=LOW_COUNTRIES)
     m_text.add_data(
         "ports_nl_be",
         f"SELECT * FROM read_parquet('{dataset('ports')}') WHERE country_code IN ('NL', 'BE')",
@@ -139,13 +139,6 @@ def _(m_text):
     m_text.get_data_in_bounds("ports_nl_be", full_resolution=True).project(
         "name, country_code, connections"
     ).order("name").pl()
-    return
-
-
-@app.cell
-def _(m):
-    # render debug: what the last view update did, per source
-    m.debug_summary()
     return
 
 

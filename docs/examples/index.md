@@ -44,7 +44,7 @@ viewport, drawn polygon or click.
 
     ---
 
-    A Shiny for Python app run by shinylive: brushable time and magnitude histograms,
+    A Shiny for Python app run by shinylive: time and magnitude range histograms,
     the layer control, and a table that follows the map.
 
 </div>
@@ -53,8 +53,8 @@ viewport, drawn polygon or click.
 
 Five days of AIS in US waters: the last 2 hours of every vessel that moved, about
 12,000 trajectories fading back in time, drawn from a zoom pyramid. Click one to expand
-it to its full five days with a label at its latest position; brush a histogram of the
-hours to narrow the time window, pick vessel types, and restyle the layers beside the
+it to its full five days with a label at its latest position; drag across a histogram of
+the hours to narrow the time window, pick vessel types, and restyle the layers beside the
 map. The data is not part of this site: the notebook reads a tile set and parquet files
 from a git repository over HTTP, and a click fetches only the row group holding that
 vessel's trajectory.

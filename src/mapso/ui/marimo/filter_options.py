@@ -142,11 +142,11 @@ def selection_state(map: Map, source_name: str, mode: Any = "latest",
            full_resolution)
     if key not in cache:
         get_selection, set_selection = mo.state(
-            map.current_selection(source_name, mode, full_resolution))
+            map._current_selection(source_name, mode, full_resolution))
         map.on_selection(
             source_name,
             lambda data: set_selection(
-                Selection(map.resolve_selection_mode(source_name, mode), data)),
+                Selection(map._resolve_selection_mode(source_name, mode), data)),
             mode=mode, full_resolution=full_resolution, run_now=False)
         cache[key] = get_selection
     return cache[key]

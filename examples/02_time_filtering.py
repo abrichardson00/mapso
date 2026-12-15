@@ -7,10 +7,10 @@ app = marimo.App(width="medium")
 @app.cell
 def _():
     import marimo as mo
-    from mapso.ui.marimo import MarimoMap, filter_options
+    from mapso.marimo import Map, filter_options
     from mapso import synthetic
 
-    return MarimoMap, filter_options, mo, synthetic
+    return Map, filter_options, mo, synthetic
 
 
 @app.cell
@@ -19,7 +19,7 @@ def _(mo):
     # Time filtering
 
     A dataset with a high-cardinality `ts` timestamp column. The timestamp is scanned
-    automatically and exposed as a **range filter** — the brushable histogram on the left,
+    automatically and exposed as a **range filter** — the histogram on the left, where you drag a range,
     a synced control whose state is the map's filter (it shows the same in every view of
     this notebook). Drag it to filter the points by time and watch them appear/disappear
     on the map; the coloured bars re-count for the current viewport.
@@ -33,8 +33,8 @@ def _(mo):
 
 
 @app.cell
-def _(MarimoMap, synthetic):
-    m = MarimoMap()
+def _(Map, synthetic):
+    m = Map()
     # a large timestamped dataset: aggregated into a zoom pyramid spilled to parquet
     m.add_data(
         "events",
@@ -63,7 +63,7 @@ def _(m, mo):
 
 @app.cell
 def _(filters, m, mo):
-    # brush the histogram to filter by time; the map refetches immediately
+    # drag a range on the histogram to filter by time; the map refetches immediately
     mo.hstack([filters, m], widths=[1, 2])
     return
 
@@ -87,17 +87,9 @@ def _(m):
 
 @app.cell
 def _(m):
-    # live preview of the POLYGON selection (full-resolution): draw + select a polygon
-    # (top-right control) to pull the underlying events inside it, first 10 rows.
-    m.get_data_in_selected_polygons("events").limit(10).pl()
-    return
-
-
-@app.cell
-def _(m):
-    # render-cache debug: per-source regime, what the last view update did (refetch /
-    # skipped / world-cache push) and why, the buffered bounds, and world-cache freshness.
-    m.debug_summary()
+    # live preview of the POLYGON selection (full-resolution): draw a polygon (top-right
+    # control) to pull the underlying events inside it, first 10 rows.
+    m.get_data_in_polygons("events").limit(10).pl()
     return
 
 

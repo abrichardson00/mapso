@@ -7,7 +7,7 @@ from testutil import AGG_POLICY, SEA_POLY, SEA_WKT
 
 def _click(m, lng, lat):
     """Feed a maplibre `clicked` trait change through the same path the widget uses."""
-    m.handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
+    m._handle_update({"type": "change", "name": "clicked", "new": {"lng": lng, "lat": lat}})
 
 
 def test_polygon_selection_centroid_is_a_point(country_polygons_df):
@@ -19,10 +19,10 @@ def test_polygon_selection_centroid_is_a_point(country_polygons_df):
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT
 
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
 
-    sel = m.get_data_in_polygon("fields", "p1").pl()
+    sel = m._get_data_in_polygon("fields", "p1").pl()
     assert len(sel) > 0
     # geometry is the clipped polygon; centroid is a real point (regression: they were
     # once both set to the clipped polygon)
@@ -39,12 +39,12 @@ def test_delete_polygon_cleans_up(country_polygons_df):
     m.current_zoom = 12
     m.bounds_wkt = SEA_WKT
 
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
     assert "p1" in m.data_in_drawn_polygons["fields"]
 
     # regression: this used to raise AttributeError (wrong method name)
-    m.handle_update({"type": "change", "name": "draw_features_deleted", "new": [{"id": "p1"}]})
+    m._handle_update({"type": "change", "name": "draw_features_deleted", "new": [{"id": "p1"}]})
     assert "p1" not in m.drawn_polygons
     assert "p1" not in m.data_in_drawn_polygons["fields"]
 
@@ -66,7 +66,7 @@ def test_get_data_in_bounds_is_always_a_relation(countries_df):
 
     # after a map move
     bounds = {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}
-    m.handle_update({"type": "change", "name": "view_state",
+    m._handle_update({"type": "change", "name": "view_state",
                      "new": {"zoom": 2.0, "bounds": bounds}})
     assert isinstance(m.get_data_in_bounds("countries"), DuckDBPyRelation)
 
@@ -98,8 +98,8 @@ def test_empty_selection_is_zero_rows_with_schema(countries_df):
     assert list(rel.df().columns) == list(pdf.columns)
 
     # selected / not-selected variants are empty relations too
-    assert len(m.get_data_in_selected_polygons("countries").pl()) == 0
-    assert len(m.get_data_in_not_selected_polygons("countries").pl()) == 0
+    assert len(m._get_data_in_selected_polygons("countries").pl()) == 0
+    assert len(m._get_data_in_not_selected_polygons("countries").pl()) == 0
 
 
 def test_getters_without_source_name_return_dicts(countries_df):
@@ -141,18 +141,18 @@ def test_polygon_selection_resolution_and_stability():
             "coordinates": [[[-180, -85], [-180, 85], [180, 85], [180, -85], [-180, -85]]]}
     m.current_zoom = src.min_zoom_simplified
     m.bounds_wkt = "POLYGON((-180 -85, -180 85, 180 85, 180 -85, -180 -85))"
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": poly}]})
 
-    full = m.get_data_in_polygon("pts", "p1").pl()                        # default: full resolution
-    approx = m.get_data_in_polygon("pts", "p1", full_resolution=False).pl()
+    full = m._get_data_in_polygon("pts", "p1").pl()                        # default: full resolution
+    approx = m._get_data_in_polygon("pts", "p1", full_resolution=False).pl()
 
     assert len(full) > len(approx)                       # full-res has more rows than binned
     assert int(full["n_geoms_aggregated"].sum()) == len(df)   # every underlying feature present
 
     # bounds-independence: panning to a tiny viewport must NOT change the polygon selection
     m.bounds_wkt = "POLYGON((0 0, 0 1, 1 1, 1 0, 0 0))"
-    assert len(m.get_data_in_polygon("pts", "p1").pl()) == len(full)
+    assert len(m._get_data_in_polygon("pts", "p1").pl()) == len(full)
 
 
 def test_bounds_selection_full_resolution_flag():
@@ -167,7 +167,7 @@ def test_bounds_selection_full_resolution_flag():
     src = m.sources["pts"]
     assert src.max_zoom_simplified > 0
 
-    m.handle_update({"type": "change", "name": "view_state",
+    m._handle_update({"type": "change", "name": "view_state",
                      "new": {"zoom": src.min_zoom_simplified,
                              "bounds": {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}}})
 
@@ -191,13 +191,13 @@ def test_filter_change_refetches_selection(countries_df):
 
     m.drawn_polygons["p1"] = "POLYGON((-180 -85, -180 85, 180 85, 180 -85, -180 -85))"
     m._update_selection_data(polygon_id="p1")
-    n_all = len(m.get_data_in_polygon("countries", "p1").pl())
+    n_all = len(m._get_data_in_polygon("countries", "p1").pl())
 
     # narrow the longitude filter to the western hemisphere and refetch
     flt = next(iter(m.filters["countries"].values()))
     flt.range_lower, flt.range_upper = -180.0, 0.0
     m._update_selection_data(source_name="countries", polygon_id="p1")
-    n_west = len(m.get_data_in_polygon("countries", "p1").pl())
+    n_west = len(m._get_data_in_polygon("countries", "p1").pl())
 
     assert 0 < n_west < n_all
 
@@ -388,11 +388,11 @@ def test_get_bounds_polygon(countries_df):
     m.add_layer("countries", "circle")
 
     # no view yet -> the whole-world bounds (the same fallback get_data_in_bounds uses)
-    assert m.get_bounds_polygon() == GLOBAL_MAP_BOUNDS_WKT
+    assert m._get_bounds_polygon() == GLOBAL_MAP_BOUNDS_WKT
 
     # once the viewport is known -> the actual viewport
     m.bounds_wkt = "POLYGON((-10 40, -10 60, 20 60, 20 40, -10 40))"
-    assert m.get_bounds_polygon() == "POLYGON((-10 40, -10 60, 20 60, 20 40, -10 40))"
+    assert m._get_bounds_polygon() == "POLYGON((-10 40, -10 60, 20 60, 20 40, -10 40))"
 
 
 def test_get_selected_polygon_and_selection_polygons(countries_df):
@@ -408,26 +408,26 @@ def test_get_selected_polygon_and_selection_polygons(countries_df):
     m.bounds_wkt = SEA_WKT
 
     # nothing drawn yet -> all three are empty
-    assert m.get_selected_polygon() == []
-    assert m.get_not_selected_polygons() == []
-    assert m.get_selection_polygons() == []
+    assert m._get_selected_polygon() == []
+    assert m._get_not_selected_polygons() == []
+    assert m._get_selection_polygons() == []
 
     # draw two polygons
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p2", "geometry": p2_poly}]})
-    assert m.get_selection_polygons() == [m.drawn_polygons["p1"], m.drawn_polygons["p2"]]
+    assert m._get_selection_polygons() == [m.drawn_polygons["p1"], m.drawn_polygons["p2"]]
 
     # select p1 -> it is the selected one, p2 the not-selected one (a partition of drawn)
-    m.handle_update({"type": "change", "name": "draw_features_selected",
+    m._handle_update({"type": "change", "name": "draw_features_selected",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
-    assert m.get_selected_polygon() == [m.drawn_polygons["p1"]]
-    assert m.get_not_selected_polygons() == [m.drawn_polygons["p2"]]
+    assert m._get_selected_polygon() == [m.drawn_polygons["p1"]]
+    assert m._get_not_selected_polygons() == [m.drawn_polygons["p2"]]
     # the returned WKT is exactly what was drawn, and a POLYGON
-    assert m.get_selected_polygon()[0].upper().startswith("POLYGON")
-    assert sorted(m.get_selected_polygon() + m.get_not_selected_polygons()) \
-        == sorted(m.get_selection_polygons())
+    assert m._get_selected_polygon()[0].upper().startswith("POLYGON")
+    assert sorted(m._get_selected_polygon() + m._get_not_selected_polygons()) \
+        == sorted(m._get_selection_polygons())
 
 
 def test_full_resolution_bounds_selection_is_never_budgeted():
@@ -442,7 +442,7 @@ def test_full_resolution_bounds_selection_is_never_budgeted():
     m.add_data("pts", df, selected_by=["bounds"], simplification=AGG_POLICY)
     m.add_layer("pts", "circle")
     m.sources["pts"].RENDER_FEATURE_BUDGET = 100
-    m.handle_update({"type": "change", "name": "view_state", "new": {
+    m._handle_update({"type": "change", "name": "view_state", "new": {
         "zoom": 4, "bounds": {"_sw": {"lng": -30, "lat": 30}, "_ne": {"lng": 40, "lat": 70}}}})
     assert len(m.get_data_in_bounds("pts", full_resolution=True).pl()) == 3000
 
@@ -464,33 +464,33 @@ def _selectable_map(countries_df, selected_by=("bounds", "polygon", "click")):
 
 def test_selection_is_the_mode_picked_never_what_was_done_last(countries_df):
     m = _selectable_map(countries_df)
-    assert m.selection_modes("countries") == ["viewport", "polygons", "click"]
-    assert m.selection_scope("countries") == "viewport"
+    assert m._selection_modes("countries") == ["viewport", "polygons", "click"]
+    assert m._selection_scope("countries") == "viewport"
     every = m.get_selection("countries").pl()
     assert len(every) == len(m.get_data_in_bounds("countries", full_resolution=True).pl()) > 0
 
     # a click or a drawn polygon does not move the selection off the viewport (there is
     # no "auto" mode: a stray click used to pin it to that click)
     _click(m, 2.35, 48.85)
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
-    assert m.selection_scope("countries") == "viewport"
-    assert m.selection_scope("countries", "polygons") == "polygons"
+    assert m._selection_scope("countries") == "viewport"
+    assert m._selection_scope("countries", "polygons") == "polygons"
     assert m.get_selection("countries", "polygons").pl().equals(
         m.get_data_in_polygons("countries").pl())
     with pytest.raises(ValueError, match="unknown selection mode"):
-        m.selection_scope("countries", "auto")
+        m._selection_scope("countries", "auto")
 
 
 def test_selection_modes_follow_selected_by(countries_df):
     m = _selectable_map(countries_df, selected_by=["bounds", "click"])
-    assert m.selection_modes("countries") == ["viewport", "click"]
+    assert m._selection_modes("countries") == ["viewport", "click"]
     m.drawn_polygons["p1"] = SEA_WKT
-    assert m.selection_scope("countries") == "viewport"  # polygons aren't on offer
+    assert m._selection_scope("countries") == "viewport"  # polygons aren't on offer
     with pytest.raises(ValueError, match="selected_by"):
         m.get_selection("countries", "polygons")
     with pytest.raises(ValueError, match="unknown selection mode"):
-        m.selection_scope("countries", "lasso")
+        m._selection_scope("countries", "lasso")
 
 
 def test_selection_mode_control_offers_the_sources_modes(countries_df):

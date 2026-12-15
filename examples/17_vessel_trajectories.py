@@ -32,7 +32,7 @@ async def imports():
 
         await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl")
 
-    from mapso.ui.marimo import MarimoMap, synced_range
+    from mapso.marimo import Map, synced_range
 
     # The data lives in a public git repository and is read from it over HTTP, here and
     # in the browser alike: range requests, so nothing is downloaded whole. Built by
@@ -43,7 +43,7 @@ async def imports():
     )
     US_WATERS = (-128.0, 17.0, -64.0, 50.0)
     TEAL, PICKED = "#14a89c", "#d0306e"  # every vessel's 2 hours; the clicked vessel's 5 days
-    return DATA_URL, MarimoMap, PICKED, TEAL, US_WATERS, mo, synced_range, timedelta
+    return DATA_URL, Map, PICKED, TEAL, US_WATERS, mo, synced_range, timedelta
 
 
 @app.cell(hide_code=True)
@@ -56,8 +56,8 @@ def intro(mo):
     (AIS from NOAA / BOEM Marine Cadastre). **Click** a trajectory to expand it to its full
     five days, with a dot and a label at its latest position. Click open water to clear.
 
-    Above the map: **pick vessel types** to show and click only those, **brush the
-    histogram** to limit the expanded trajectory to a time window (it shows vessels
+    Above the map: **pick vessel types** to show and click only those, **drag a range on
+    the histogram** to limit the expanded trajectory to a time window (it shows vessels
     broadcasting per hour, or, once you have clicked one, the kilometres it sailed each
     hour), and **restyle** any layer. Below it: the clicked vessel.
 
@@ -71,9 +71,9 @@ def intro(mo):
 
 
 @app.cell
-def build_map(DATA_URL, MarimoMap, PICKED, TEAL, US_WATERS):
+def build_map(DATA_URL, Map, PICKED, TEAL, US_WATERS):
     # (no polygon draw tool: vessels are picked by clicking)
-    m = MarimoMap(height=600, bounds=US_WATERS, draw=False)
+    m = Map(height=600, bounds=US_WATERS, draw=False)
 
     # every vessel's last 2 hours, in 5-minute pieces: a tile set (no build here, and no
     # spatial extension needed), drawn from a zoom pyramid zoomed out and from full
@@ -135,8 +135,8 @@ def type_filter(vessel_types):
 
 @app.cell
 def time_window(con, synced_range, timedelta):
-    # a brushable histogram over the five days, snapping to whole hours (the trajectories
-    # are hourly pieces); its brush lives in the kernel, so every view of the notebook
+    # a range histogram over the five days, snapping to whole hours (the trajectories
+    # are hourly pieces); its range lives in the kernel, so every view of the notebook
     # shows the same window. The bars change with the clicked vessel (set_bars).
     activity = con.sql("""
         SELECT TIMESTAMP '2023-06-01' + hours * INTERVAL 1 HOUR AS hour, vessels
@@ -145,7 +145,7 @@ def time_window(con, synced_range, timedelta):
     ALL_VESSELS = "Vessels broadcasting per hour (UTC)"
     window = synced_range(activity["hour"], activity["vessels"], width=timedelta(hours=1),
                           label=ALL_VESSELS, height=80, snap=True)
-    # for the cell that sets the bars: naming `window` there would re-run it on every brush
+    # for the cell that sets the bars: naming `window` there would re-run it on every range change
     set_bars = window.set_bars
     window
     return ALL_VESSELS, activity, set_bars, window

@@ -9,7 +9,7 @@ def _():
     import time
     import marimo as mo
     import polars as pl
-    from mapso.map import Map
+    from mapso import Map
     from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL
     from mapso import synthetic
 

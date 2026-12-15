@@ -97,7 +97,7 @@ def test_filter_change_restyles_aggregated_view():
     m.add_layer("d", "circle")
     m.show()
     z = m.sources["d"].min_zoom_simplified
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
     assert _rendered_count(m) == 2000  # all features accounted for before filtering
 
     flt = MultiSelectFilter(m.sources["d"], "category", "cat")
@@ -120,7 +120,7 @@ def test_client_side_filter_is_view_only():
     m.add_filter("d", "category", filter_name="cat", client_side=True)
     m.show()
     z = m.sources["d"].min_zoom_simplified
-    m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
+    m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": z, "bounds": WORLD}})
 
     m.filters["d"]["cat"].selected = ["alpha"]
     m._update_filter_property("d", "cat", {})

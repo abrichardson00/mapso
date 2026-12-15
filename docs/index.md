@@ -8,8 +8,7 @@ hide:
 
 # mapso
 
-A MapLibre map widget with its own in-process DuckDB tile engine: millions of features,
-fast at every zoom, and back out as dataframes for whatever you select.
+A map widget for python with its own in-process DuckDB tile server.
 
 </div>
 
@@ -22,32 +21,37 @@ fast at every zoom, and back out as dataframes for whatever you select.
 <div class="mapso-features" markdown>
 
 - **👍 Query the map.** Get the rows under a click, inside a drawn polygon or in the
-  viewport, as lazy DuckDB relations (`.pl()`, `.df()`).
-- **👍 Dynamic layers.** Layers whose data you replace from Python whenever you like, e.g. the
-  result of a queried layer, recomputed on each click.
+  viewport, as lazy DuckDB relations (dataframes via `.pl()` / `.df()`).
+- **👍 Dynamic layers.** Layers whose data you replace from Python whenever you like, e.g. updated when certain layers are clicked.
 - **👍 Controls, Kepler.gl-style.** Synced widgets to restyle layers (colour, palette, size,
-  layer type) and filter them (histogram brushes, category lists) - the same state in
+  layer type) and filter them (histograms you drag across to pick a range, category lists) - the same state in
   every view of the map.
-- **👍 Big data that needn't live on your machine.** Hand it a dataframe, a file, a URL on
-  http or s3/gs/az blob storage, a SQL query or an ibis table. It is built once into a
-  zoom pyramid of parquet files, and only the tiles in view are sent to the browser.
+- **👍 Big datasets, many formats.** Hand it a dataframe, a file (parquet, CSV, GeoJSON, anything GDAL reads), a SQL query or an ibis table. It is built once into a
+  zoom pyramid of parquet files (live on disk, not memory), and only the tiles in view are read and sent to the browser.
   Specify extra partitions for the build if further optimization is needed.
+- **👍 Data needn't live on your machine.** Build from a URL on http or s3/gs/az blob storage. The generated tiles can be stored remotely too, like the [vessel example](examples/vessels/dashboard.md) showcases.
 - **👍 Exportable to WebAssembly[*](roadmap.md#webassembly).** Export a built map as a
   static page: Python, DuckDB and mapso run in the reader's browser, with no server
   behind it.
-- **👍 Wherever you work.** A plain [anywidget](https://anywidget.dev): marimo,
-  [Jupyter](user_guide/jupyter.md) or [Shiny](user_guide/shiny.md) apps.
+- **👍A plain [anywidget](https://anywidget.dev).** Works with marimo and
+  [Jupyter](user_guide/jupyter.md) notebooks or [Shiny](user_guide/shiny.md) apps.
 
 </div>
 
 ## Getting started
 
+Install mapso with the extra for where you work.
+
+```bash
+uv add "mapso[marimo]"  # or mapso[jupyter], mapso[shiny], or pip install
+```
+
 Add your data and a layer. With no options, the layer picks its own styling.
 
 ```python
-from mapso.ui.marimo import MarimoMap   # or mapso.map.Map in Jupyter
+from mapso.marimo import Map  # or mapso.jupyter / mapso.shiny
 
-m = MarimoMap()
+m = Map()
 # a dataframe, a path or glob, a URL (http, s3, gs, az), a SQL query, an ibis table...
 m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds"])
 m.add_circle_layer("quakes")  # can add 'color', 'color_by', 'opacity_by' etc here if you want

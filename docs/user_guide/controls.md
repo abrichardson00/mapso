@@ -7,9 +7,9 @@ every view of it: the notebook, a second browser tab, a marimo-studio view.
 ## The recipe
 
 ```python
-from mapso.ui.marimo import MarimoMap
+from mapso.marimo import Map
 
-m = MarimoMap()
+m = Map()
 m.add_data("quakes", "quakes.csv", selected_by=["bounds", "polygon", "click"])
 m.add_circle_layer("quakes", color_by="Depth", size_by="Magnitude")
 m.add_filter("quakes", "DateTime")                 # a range filter on the timestamp
@@ -23,7 +23,7 @@ mode = m.selection_mode_control("quakes")          # viewport / polygons / click
 Then, in any other cell, plain Python or SQL over the map:
 
 ```python
-time_control                                       # reference it: re-run on every brush
+time_control                                       # reference it: re-run on every range change
 m.get_selection("quakes", mode.value).pl()         # -> any chart or KPI
 ```
 
@@ -34,29 +34,29 @@ controls count the same selection (crossfilter): the quakes in view, in the poly
 at the click. There is deliberately no "auto" mode: a stray click would pin the
 selection to that click.
 
-There is no linking code to write: a brush filters the map, the map's selection getters
+There is no linking code to write: picking a range filters the map, the map's selection getters
 honour the filter, and the cell re-runs because it references the control.
 
 ## What you get
 
-- **A histogram with a brush** for every range filter (numeric or timestamp). Drag to
-  select, drag the edges to resize, drag the body to move, click outside or press
+- **A range histogram** for every range filter (numeric or timestamp): drag across the
+  bars to pick a range, drag its edges to resize, drag the body to move, click outside or press
   *clear* to remove. The range shows above the chart.
 - **A category list** for every multi-select filter: click a value to toggle it, *all* /
   *none*, alt-click to keep only that value.
 - **A selection-mode select** (`m.selection_mode_control(source)`), whose value goes
   straight to `m.get_selection(source, mode)`.
-- `synced_select(options, value, label)` (from `mapso.ui.marimo`) for any other
+- `synced_select(options, value, label)` (from `mapso.marimo`) for any other
   one-of-many choice (a metric, a grouping) that must look the same in every view.
 
-The controls are plain anywidgets (`mapso.widget.controls`), so `Map.controls()` works in
-Jupyter too. `MarimoMap.controls()` wraps them as reactive marimo elements.
+The controls are plain anywidgets (`mapso.widget.controls`), so `m.controls()` works in
+Jupyter and Shiny too. In marimo, `m.controls()` wraps them as reactive marimo elements.
 
 ## Why not `mo.ui.altair_chart` / `mo.ui.dropdown`
 
 marimo keeps an input element's value in the browser that set it. The kernel receives it
-and stores it, but never sends it to the *other* open views. Brushing an altair chart in
-one view filtered the map everywhere, while the other views' charts showed no brush.
+and stores it, but never sends it to the *other* open views. Selecting a range on an altair chart
+in one view filtered the map everywhere, while the other views' charts showed no range.
 
 The rule: **anything that must look the same in every view has to come from state the
 kernel owns and pushes to the views.** mapso's controls do exactly that:
@@ -81,7 +81,7 @@ move.
 
 Controls are built once per filter and start from the filter's current state, so a cell
 that calls `m.controls()` can re-run freely (it usually does, since it references `m`):
-the same widgets come back and the brush is kept. A filter that still keeps every row is a
+the same widgets come back and the picked range is kept. A filter that still keeps every row is a
 no-op (`Filter.is_noop()`): it is left out of the render SQL, so merely displaying a
 control never triggers the full-resolution fallback.
 
@@ -137,10 +137,10 @@ m.set_layer_type("quakes_circle_layer", "heatmap")   # same name, now drawn as a
 
 ## Light and dark basemaps
 
-`MarimoMap()` defaults to `theme="auto"`, and so does `Map(theme="auto")`: every view
-shows a light basemap (voyager) or a dark one (dark-matter) to match its page, and swaps
-it when the page's scheme changes. The page is a marimo notebook's theme, or a docs
-site's toggle. Pass a `(light, dark)` pair of style names to choose the two, or one style
+The marimo, Jupyter and Shiny maps default to `theme="auto"` (the plain `mapso.Map` takes
+it too): every view shows a light basemap (voyager) or a dark one (dark-matter) to match
+its page, and swaps it when the page's scheme changes. The page is a marimo notebook's
+theme, or a docs site's toggle. Pass a `(light, dark)` pair of style names to choose the two, or one style
 name for a fixed basemap.
 
 ## Tooltip style
@@ -150,7 +150,7 @@ theme: a marimo notebook's colours and font, JupyterLab's, or a Studio view's (s
 [In a marimo-studio view](#in-a-marimo-studio-view)). To set them from Python:
 
 ```python
-m = MarimoMap(tooltip_style={
+m = Map(tooltip_style={
     "background": "var(--brand-bg, #fff)",        # any CSS value; var() follows the page
     "color": "var(--brand-fg, #222)",
     "muted": "var(--brand-fg-muted, #666)",        # the column names
@@ -170,7 +170,7 @@ own map. A host page can also set the `--mapso-tooltip-*` variables itself (and
 ## In a marimo-studio view
 
 A view places the map and the controls with `<marimo-cell name="..." />`. Everything
-else - state in every view, the brush, the layer control, light/dark - is mapso's.
+else - state in every view, the picked ranges, the layer control, light/dark - is mapso's.
 What the view decides, it decides in its own CSS:
 
 ```css

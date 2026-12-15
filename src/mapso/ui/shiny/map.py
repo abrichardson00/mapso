@@ -43,7 +43,7 @@ class ShinyMap(Map):
         from mapso.ui.shiny import ShinyMap
 
         def server(input, output, session):
-            m = ShinyMap(height=500)
+            m = Map(height=500)   # from mapso.shiny import Map
             m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds", "polygon"])
             m.add_circle_layer("quakes", color_by="Depth")
 
@@ -72,10 +72,10 @@ class ShinyMap(Map):
         self._interactions = reactive.value(0)
         self._filter_ticks = reactive.value(0)
         self._create_maplibre_shell()  # the widget, empty: sources/layers are pushed as added
-        self.m.observe(self.handle_update, names=self.OBSERVED_TRAITS)
+        self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
         #: the map's anywidget: return it from a ``@render_widget`` function
         self.widget: MapWidget = self.m
-        # handle_update runs these after it applied a view/click/draw change; a browser
+        # _handle_update runs these after it applied a view/click/draw change; a browser
         # message is handled inside a Shiny reactive effect, so setting a value here
         # invalidates whatever read it, in the same flush
         self.on_update(lambda _m: self._tick(self._interactions))

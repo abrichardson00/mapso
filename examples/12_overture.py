@@ -18,9 +18,9 @@ def imports():
     import marimo as mo
     import polars as pl
 
-    from mapso.ui.marimo import MarimoMap
+    from mapso.marimo import Map
 
-    return MarimoMap, mo, pl
+    return Map, mo, pl
 
 
 @app.cell
@@ -61,10 +61,10 @@ def places_heading(mo):
 
 
 @app.cell
-def build_places(MarimoMap):
+def build_places(Map):
     LONDON = (-0.25, 51.44, 0.0, 51.56)
 
-    places = MarimoMap(globe=False, bounds=LONDON)  # open on the extract, not the globe
+    places = Map(globe=False, bounds=LONDON)  # open on the extract, not the globe
     places.add_overture(
         "places",
         theme="places",
@@ -134,12 +134,6 @@ def places_summary(category_control, pl, places):
 
 
 @app.cell
-def places_debug(places):
-    places.debug_summary()
-    return
-
-
-@app.cell
 def buildings_heading(mo):
     mo.md("""
     ## Buildings — 2.5 billion footprints, coloured by height
@@ -151,9 +145,9 @@ def buildings_heading(mo):
 
 
 @app.cell
-def build_buildings(MarimoMap):
+def build_buildings(Map):
     CITY = (-0.14, 51.49, -0.07, 51.53)
-    buildings = MarimoMap(globe=False, bounds=CITY)
+    buildings = Map(globe=False, bounds=CITY)
     buildings.add_overture(
         "buildings",
         theme="buildings",
@@ -195,12 +189,6 @@ def buildings_info(buildings, mo):
         `{source.streaming_blocked}`.
         """
     )
-    return
-
-
-@app.cell
-def buildings_debug(buildings):
-    buildings.debug_summary()
     return
 
 

@@ -181,7 +181,7 @@ def test_vector_tiles_are_the_default_and_add_data_overrides_it():
     assert m.render == "mvt"
     m.add_data("a", clustered_points(500))
     m.add_data("b", clustered_points(500), render="geojson")
-    assert m.is_tiled("a") and not m.is_tiled("b")
+    assert m._is_tiled("a") and not m._is_tiled("b")
     assert not Map(render="geojson").render == "mvt"
     with pytest.raises(ValueError, match="render"):
         m.add_data("c", clustered_points(500), render="pbf")
@@ -213,7 +213,7 @@ def test_view_changes_push_no_data_for_a_tiled_source():
     m.show()
     sent = _capture(m.m)
     for zoom in (0, 3, 7):
-        m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": WORLD}})
+        m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": WORLD}})
         WORLD["_sw"]["lng"] += 1  # a new viewport each time
     assert not [c for c, _ in sent if c.get("op") == "setData"]
     assert m.last_source_update["pts"]["regime"] == "tiles"
@@ -291,7 +291,7 @@ def test_selections_keep_real_timestamps():
     m.add_data("q", str(Path(__file__).resolve().parents[1] / QUAKES), selected_by=["bounds"])
     m.add_circle_layer("q")
     m.show()
-    m.handle_update({"type": "change", "name": "view_state", "new": {
+    m._handle_update({"type": "change", "name": "view_state", "new": {
         "zoom": 2, "center": {"lng": -119, "lat": 37},
         "bounds": {"_sw": {"lng": -130, "lat": 30}, "_ne": {"lng": -110, "lat": 44}}}})
     shown = {f["properties"]["DateTime"] for f in m.m._sources["q_circle_layer"]["data"]["features"]}

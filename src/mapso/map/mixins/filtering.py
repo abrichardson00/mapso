@@ -145,7 +145,7 @@ class FilteringMixin:
         weight_sql = self._build_time_weight_sql(source_name, zoom)
         raw_filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM)
 
-        if self.is_tiled(source_name):
+        if self._is_tiled(source_name):
             # vector tiles: a new tile version makes every view refetch under the new
             # filters; the bounds selection follows as for a view change
             self._invalidate_tiles(source_name)
@@ -163,8 +163,8 @@ class FilteringMixin:
         if source.renders_coarsest_tile(zoom) or not self.bounds_wkt:
             data = source.get_data(0, GLOBAL_MAP_BOUNDS_WKT, filter_sql, weight_sql, raw_filter_sql,
                                    labels=True)
-            self.update_layer_data(source_name, data)
-            self.refresh_world_cache(source_name)
+            self._update_layer_data(source_name, data)
+            self._refresh_world_cache(source_name)
             self.world_layer_active[source_name] = True
             self.render_state.pop(source_name, None)
             sel_plan = source.path_for_zoom(zoom)
@@ -179,7 +179,7 @@ class FilteringMixin:
             plan = source.plan_render(zoom, bbox, filter_sql, raw_filter_sql)
             data = source.build_relation(*plan, bbox, filter_sql, weight_sql, raw_filter_sql,
                                          labels=True)
-            self.update_layer_data(source_name, data)
+            self._update_layer_data(source_name, data)
             self.world_layer_active[source_name] = False
             self.render_state[source_name] = {"zoom": zoom, "buf": buf, "plan": plan}
             sel_plan = plan

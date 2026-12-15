@@ -159,7 +159,7 @@ class LayerApiMixin:
                 widget.add_tooltip(layer_name, template=template)
             if self.filters.get(source_name):
                 self._apply_client_side_filter(source_name)
-            if not self.is_tiled(source_name):
+            if not self._is_tiled(source_name):
                 self._push_source_data(source_name)  # the GeoJSON this type draws
         LOGGER.info("set_layer_type %r: %s -> %s", layer_name, old_type, layer_type)
         self._sync_layer_control()

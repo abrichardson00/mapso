@@ -29,10 +29,9 @@ export const App = () => {
             )}
           </div>
           <p className="lede">
-            The last 2 hours of every vessel moving in US waters, 1 to 5 June 2023, fading
-            back in time. Click a trajectory to follow that vessel for five days, brush the
-            hours to narrow it, pick vessel types. Python reads it all over HTTP in
-            WebAssembly in the browser. The logic is defined by this{" "}
+            Click a trajectory to follow that vessel for five days prior (first click sometimes takes longer),
+            and filter that selection by time. Python reads all the data from a remote Github repo over HTTP,
+            and this is purely WebAssembly in the browser. The logic is defined by this{" "}
             <a href="../../examples/vessels/marimo/" target="_top">notebook ↗</a>.
           </p>
         </div>

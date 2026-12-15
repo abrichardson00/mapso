@@ -44,6 +44,21 @@ def test_adapters_are_map_subclasses():
     assert MarimoAlias is MarimoMap
 
 
+def test_public_import_paths():
+    # what users import: one `Map` per host (mapso.shiny is checked in test_shiny.py,
+    # which owns the shinywidgets import)
+    import mapso
+    import mapso.jupyter
+    import mapso.marimo
+    from mapso.map import Map
+    from mapso.ui.jupyter import JupyterMap
+    from mapso.ui.marimo import MarimoMap
+
+    assert mapso.Map is Map
+    assert mapso.marimo.Map is MarimoMap
+    assert mapso.jupyter.Map is JupyterMap
+
+
 def _literal_str_options(t):
     """Collect the string members of a ``Literal`` annotation, unwrapping any ``| None``."""
     import typing
@@ -98,14 +113,14 @@ def test_handle_update_drives_selection_and_fires_callbacks(ports_df):
     calls = []
     m.on_update(lambda mm: calls.append(1))
 
-    m.handle_update({"type": "change", "name": "draw_features_created",
+    m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": EUROPE_POLY}]})
     assert "p1" in m.drawn_polygons
     assert m.selected_polygon_ids == {"p1"}
     assert len(calls) == 1
-    assert len(m.get_data_in_polygon("ports", "p1").pl()) > 0
+    assert len(m._get_data_in_polygon("ports", "p1").pl()) > 0
 
-    m.handle_update({"type": "change", "name": "draw_features_deleted", "new": [{"id": "p1"}]})
+    m._handle_update({"type": "change", "name": "draw_features_deleted", "new": [{"id": "p1"}]})
     assert "p1" not in m.drawn_polygons
     assert "p1" not in m.data_in_drawn_polygons["ports"]
     assert len(calls) == 2

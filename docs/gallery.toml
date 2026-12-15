@@ -23,8 +23,8 @@
 id = "earthquakes"
 notebook = "08_earthquakes.py"
 title = "California earthquakes"
-blurb = """64,000 earthquakes since 1990, filtered by brushing histograms of time and \
-magnitude, and selected by viewport, drawn polygon or click - all running in your \
+blurb = """64,000 earthquakes since 1990, filters on time and magnitude, and  \
+selections by viewport, drawn polygon or click - all running in your \
 browser."""
 bounds = [-132.1616, 31.6618, -106.0669, 42.2362]
 link = "examples/earthquakes/dashboard.md"
