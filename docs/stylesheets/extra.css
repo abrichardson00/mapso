@@ -17,6 +17,14 @@
   --md-accent-fg-color--transparent: var(--brand-accent-light);
 }
 
+/* the landing page: the gallery takes the page's full width, everything else (title,
+   feature list, sections) a narrower measure, no wider than the gallery looks - the
+   stack and its panel leave space at the sides, and full-width text ran past both */
+.md-content__inner:has(.mapso-gallery) > :not(.mapso-gallery, .md-content__button) {
+  max-width: var(--mapso-landing-measure, 44rem);
+  margin-inline: auto;
+}
+
 /* headings in marimo's heading font, as in a notebook's markdown */
 .md-typeset h1,
 .md-typeset h2,

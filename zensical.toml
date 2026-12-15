@@ -22,6 +22,7 @@ nav = [
   { "Overview" = "index.md" },
   { "User guide" = [
     "user_guide/index.md",
+    "user_guide/how_it_works.md",
     "user_guide/controls.md",
     "user_guide/jupyter.md",
     "user_guide/overture.md",
@@ -50,6 +51,11 @@ nav = [
     "reference/ui.md",
   ] },
   { "Roadmap" = "roadmap.md" },
+  # release announcements and more casual writing
+  { "Blog" = [
+    "blog/index.md",
+    "blog/why-mapso.md",
+  ] },
 ]
 
 [project.theme]

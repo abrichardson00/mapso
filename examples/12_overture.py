@@ -107,7 +107,7 @@ def places_summary(category_control, pl, places):
     # rather than streaming full resolution; the per-category breakdown comes from the
     # control's own crossfilter counts (exact: category is a tile dimension), restricted
     # to the selected categories.
-    _df = places.get_data_in_bounds("places").pl()
+    _df = places.get_data_in_bounds("places", full_resolution=False).pl()
     _weight = (
         _df["n_geoms_aggregated"].cast(pl.Float64)
         if "n_geoms_aggregated" in _df.columns

@@ -483,11 +483,14 @@ zoom-in, since the shrinking viewport never leaves the buffered bounds either.
 lazy DuckDB relations (`get_data_in_bounds()`, `get_data_in_polygon(s)`,
 `get_data_in_selected_polygons()`, `get_clicked_data()`, ...); materialize with
 `.pl()`/`.df()`. In marimo, cells calling these re-run on every map interaction.
-`get_data_in_bounds()` is the render relation (one row per screen bin, dimensions
-collapsed to the bin's dominant value - fine to draw, wrong to group by), while
-`get_data_in_bounds(full_resolution=True)` streams every raw feature in view
-(`get_full_resolution_data`, bbox-pruned, no feature budget): use it for any per-category
-breakdown. It must not go through `get_data`, whose render budget silently stepped a dense
+`get_data_in_bounds()` streams every raw feature in view by default
+(`full_resolution=True`, like the other selections; `get_full_resolution_data`,
+bbox-pruned, no feature budget), while `get_data_in_bounds(full_resolution=False)` is
+the render relation (one row per screen bin, dimensions collapsed to the bin's dominant
+value - fine to draw and to total by `n_geoms_aggregated`, wrong to group by), cheap at
+any zoom over really big or remote data (02, 12 and 15 use it). The default was False
+until the selections' defaults were made consistent. The full-res read must not go
+through `get_data`, whose render budget silently stepped a dense
 viewport to a coarse tile (4.6M road segments came back as 4k bins).
 `get_clicked_data()` (selected_by="click") resolves the LAST map click to the data row(s)
 at the cursor: the maplibre `clicked` event only carries the lng/lat (the rendered feature
@@ -659,8 +662,9 @@ name bytes. examples/16_static_embed.py, docs/user_guide/embedding.md.
 **The docs landing page** (docs/index.md) links to the example's four pages rather than
 embedding one: a crammed iframe of
 the notebook read badly there. Its "Exportable to WebAssembly*" claim links to docs/roadmap.md,
-the honest list of what WASM, larger-than-memory and the integrations do and don't do
-yet: keep it current when those change. Under its centred title and tagline (no box, no
+a brief list of what COULD come next (WASM, larger than memory, data and layers,
+integrations) - future work only, not a description of what works (that belongs in the
+user guide; how_it_works.md has the memory limits): keep it current as items land. Under its centred title and tagline (no box, no
 buttons; the "mapso" title's font is `--mapso-title-font` in extra.css, Comic Sans for
 now, and the header's site name uses it too) is the **example gallery**: a stack of
 pictures, fanned out to both sides of the front one, with a panel naming it

@@ -115,7 +115,10 @@ def test_getters_without_source_name_return_dicts(countries_df):
     bounds = m.get_data_in_bounds()
     assert set(bounds) == {"countries"}
     assert isinstance(bounds["countries"], DuckDBPyRelation)
-    assert len(bounds["countries"].pl()) == 0  # empty pre-interaction, correct schema
+    # pre-interaction: full resolution (the default) covers the whole world, the
+    # current-zoom approximation is empty with the correct schema
+    assert len(bounds["countries"].pl()) == len(countries_df)
+    assert len(m.get_data_in_bounds(full_resolution=False)["countries"].pl()) == 0
 
     polys = m.get_data_in_polygons()
     assert set(polys) == {"countries"}
@@ -168,8 +171,8 @@ def test_bounds_selection_full_resolution_flag():
                      "new": {"zoom": src.min_zoom_simplified,
                              "bounds": {"_sw": {"lng": -180, "lat": -85}, "_ne": {"lng": 180, "lat": 85}}}})
 
-    approx = m.get_data_in_bounds("pts").pl()                       # default: current-zoom approximation
-    full = m.get_data_in_bounds("pts", full_resolution=True).pl()   # underlying features in view
+    approx = m.get_data_in_bounds("pts", full_resolution=False).pl()  # current-zoom approximation
+    full = m.get_data_in_bounds("pts").pl()                           # default: features in view
 
     assert len(full) > len(approx)
     assert int(full["n_geoms_aggregated"].sum()) == len(df)

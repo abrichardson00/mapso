@@ -568,7 +568,7 @@ class SelectionMixin:
                 for s in self.click_selectable_sources}
 
 
-    def get_data_in_bounds(self, source_name: str | None = None, full_resolution: bool = False) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
+    def get_data_in_bounds(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
         Return the data visible in the map - i.e. the data whose geometries intersect the
         current map bounds - as a lazy DuckDBPyRelation (or a dict of them, keyed by
@@ -578,10 +578,16 @@ class SelectionMixin:
 
         :param source_name: Which data source (optional; all bound-selectable if omitted)
         :type source_name: str
-        :param full_resolution: False (default) returns the current-zoom approximation
-            already maintained for rendering (cheap - the point of bounds selection is
-            "what's on screen", and at whole-world zoom the full data could be enormous);
-            True re-queries the underlying full-resolution data in the current bounds.
+        :param full_resolution: True (default) streams every raw feature in the current
+            bounds, with the active filters applied (bbox-pruned, but no feature budget:
+            zoomed out over a big dataset that can be millions of rows). False returns the
+            current-zoom approximation already maintained for rendering: one row per screen
+            bin, with counts (``n_geoms_aggregated``) and per-bin means, each dimension
+            collapsed to the bin's dominant value - cheap at any zoom, fine for totals (sum
+            ``n_geoms_aggregated``), wrong for a per-category breakdown. With really big
+            datasets, or when a wide view would pull rows from a remote source, you may
+            want False. Before the map has reported a view, True covers the whole world
+            and False has no rows.
         :type full_resolution: bool
         :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
         """
@@ -596,29 +602,33 @@ class SelectionMixin:
         if not full_resolution and not isinstance(source, DataFrameSource):
             return self.data_in_bounds[source_name]
 
+        # before a view has reported its bounds, full resolution covers the whole world
         bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
         # a full-resolution bounds selection honours every active filter (incl. client-side).
         # A dynamic source has one resolution, so both kinds of bounds selection read it.
         filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True)
         if hasattr(source, "get_full_resolution_data"):
             # every feature in view, not a render: no feature budget stepping it coarser
-            return source.get_full_resolution_data(bounds_wkt, filter_sql)
-        # full-res needs no time weighting (raw ts is exact), so weight is "1.0" there
-        return source.get_data(
-            _FULL_RES_ZOOM, bounds_wkt,
-            self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
-            self._build_time_weight_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
-        )
+            relation = source.get_full_resolution_data(bounds_wkt, filter_sql)
+        else:
+            # full-res needs no time weighting (raw ts is exact), so weight is "1.0" there
+            relation = source.get_data(
+                _FULL_RES_ZOOM, bounds_wkt, filter_sql,
+                self._build_time_weight_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
+            )
+        return relation
 
 
-    def get_data_in_bounds_polars(self, source_name: str, full_resolution: bool = False) -> pl.DataFrame:
+    def get_data_in_bounds_polars(self, source_name: str, full_resolution: bool = True) -> pl.DataFrame:
         """
         Convenience wrapper around get_data_in_bounds that materializes to polars (0 rows
         with the correct schema when nothing is in view).
 
         :param source_name: Which data source
         :type source_name: str
-        :param full_resolution: see get_data_in_bounds.
+        :param full_resolution: True (default) every raw feature in view; False the
+            current-zoom approximation the map draws, which you may want with really big
+            datasets (see get_data_in_bounds).
         :type full_resolution: bool
         :rtype: pl.DataFrame
         """

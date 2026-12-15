@@ -296,7 +296,7 @@ def test_selections_keep_real_timestamps():
         "bounds": {"_sw": {"lng": -130, "lat": 30}, "_ne": {"lng": -110, "lat": 44}}}})
     shown = {f["properties"]["DateTime"] for f in m.m._sources["q_circle_layer"]["data"]["features"]}
     assert shown and all(len(y) == 4 for y in shown)  # what the browser draws: labels
-    assert m.get_data_in_bounds("q").limit(1).pl()["DateTime"].dtype.is_temporal()
+    assert m.get_data_in_bounds("q", full_resolution=False).limit(1).pl()["DateTime"].dtype.is_temporal()
 
 
 def test_tiles_show_a_time_bucket_as_its_label(gdal, tmp_path):

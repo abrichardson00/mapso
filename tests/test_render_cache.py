@@ -285,12 +285,12 @@ def test_bounds_selection_tracks_actual_viewport_when_render_skipped(agg_map):
     # whole-world viewport at a dynamic zoom; the buffer is the whole world, so any
     # subsequent viewport is "inside" it and the render push is skipped
     view(m, zoom, -180, -85, 180, 85)
-    n_first = int(m.get_data_in_bounds("pts").pl()["n_geoms_aggregated"].sum())
+    n_first = int(m.get_data_in_bounds("pts", full_resolution=False).pl()["n_geoms_aggregated"].sum())
     assert n_first == 2000  # aggregation conserves the feature count
 
     # pan to the western half: no refetch, but the bounds selection tracks the new
     # (smaller) viewport exactly
     view(m, zoom, -180, -85, 0, 85)
     assert c.plan == 1
-    n_second = int(m.get_data_in_bounds("pts").pl()["n_geoms_aggregated"].sum())
+    n_second = int(m.get_data_in_bounds("pts", full_resolution=False).pl()["n_geoms_aggregated"].sum())
     assert 0 < n_second < n_first

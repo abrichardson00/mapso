@@ -121,8 +121,8 @@ def test_remote_attach_bounds_selection(http_tile_server):
         m.add_layer("remote_sel", "circle")
         m.show()
         m.handle_update(update)
-    sel_local = m_local.get_data_in_bounds("remote_sel").pl()
-    sel_remote = m_remote.get_data_in_bounds("remote_sel").pl()
+    sel_local = m_local.get_data_in_bounds("remote_sel", full_resolution=False).pl()
+    sel_remote = m_remote.get_data_in_bounds("remote_sel", full_resolution=False).pl()
     assert len(sel_remote) > 0
     assert _rows(sel_local) == _rows(sel_remote)
 

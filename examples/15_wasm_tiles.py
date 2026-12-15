@@ -114,7 +114,7 @@ def in_view(filters_changed, m, mo):
     # re-runs on every pan and zoom (it references m) and on every filter change (it
     # references filters_changed) - a plain DuckDB query over the viewport
     filters_changed()
-    _by_category = m.get_data_in_bounds("events").aggregate(
+    _by_category = m.get_data_in_bounds("events", full_resolution=False).aggregate(
         "category, CAST(round(sum(n_geoms_aggregated)) AS BIGINT) AS events", "category"
     ).order("events DESC").pl()
     _in_view = int(_by_category["events"].sum())

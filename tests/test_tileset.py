@@ -60,7 +60,7 @@ def test_a_tile_set_renders_filters_and_selects_without_spatial(tmp_path):
     for zoom, bounds in [(2, WORLD), (5, EUROPE), (12, EUROPE)]:
         m.handle_update({"type": "change", "name": "view_state", "new": {"zoom": zoom, "bounds": bounds}})
     m._update_filter_property("pts", f.name, {"selected": [f.selected[0]]})
-    in_bounds = m.get_data_in_bounds("pts").pl()
+    in_bounds = m.get_data_in_bounds("pts", full_resolution=False).pl()
     assert set(in_bounds["category"]) <= {f.selected[0]}
     assert "geometry" in in_bounds.columns
     assert not spatial_loaded(m)  # ... and still never loaded

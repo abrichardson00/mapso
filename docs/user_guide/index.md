@@ -75,8 +75,8 @@ real features rather than aggregates.
 
 | method | returns |
 |---|---|
-| `get_data_in_bounds(name)` | what is drawn in the viewport (one row per screen bin) |
-| `get_data_in_bounds(name, full_resolution=True)` | every raw feature in the viewport |
+| `get_data_in_bounds(name)` | every raw feature in the viewport |
+| `get_data_in_bounds(name, full_resolution=False)` | what is drawn in the viewport (one row per screen bin): cheap at any zoom, for really big data |
 | `get_data_in_polygons(name)` | raw features inside the drawn polygons |
 | `get_clicked_data(name)` | features under the last click, nearest first |
 | `get_selection(name, mode)` | any of the above, by mode; `"latest"`: the click or the polygons, whichever came last |

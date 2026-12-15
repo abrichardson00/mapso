@@ -81,7 +81,7 @@ def _(filters_changed, m):
 def _(m):
     # live preview of the BOUNDS selection: the (aggregated) data in the current
     # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
-    m.get_data_in_bounds("events").limit(10).pl()
+    m.get_data_in_bounds("events", full_resolution=False).limit(10).pl()
     return
 
 
