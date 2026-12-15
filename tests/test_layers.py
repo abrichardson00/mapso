@@ -39,7 +39,6 @@ def test_per_type_layer_specific_props():
 def test_solid_and_colormap_colors():
     m = _map()
     layer = m.add_fill_layer("polys")
-    # a solid colour (hex or named) resolves to a hex literal; a colormap name resolves via the cmap
     assert layer.make_maplibre_color_property("#ff0000", None) == "#ff0000"
     assert layer.make_maplibre_color_property("red", None) == "#ff0000"
     assert layer.make_maplibre_color_property("Apricot", None).startswith("#")
@@ -61,16 +60,13 @@ def test_default_tooltip_shows_data_columns_not_internals():
     m = _map()
     layer = m.add_circle_layer("pts")
     tpl = m._tooltip_template(layer)
-    # real data columns are present ...
     assert "{{ category }}" in tpl and "{{ value }}" in tpl
-    # ... and the feature count, but not internal geometry/aggregation bookkeeping
     assert "{{ n_geoms_aggregated }}" in tpl
     for hidden in ("geom", "geom_type", "geom_family", "area", "centroid_lng"):
         assert f"{{{{ {hidden} }}}}" not in tpl
 
 
 def test_tooltip_config_variants():
-    # same-type layers need distinct explicit names (one auto-named layer per type)
     m = _map()
     assert m._tooltip_template(m.add_circle_layer("pts", name="no_tt", tooltip=False)) is None
     only = m._tooltip_template(m.add_circle_layer("pts", name="some_tt", tooltip=["category"]))
@@ -80,8 +76,6 @@ def test_tooltip_config_variants():
 
 
 def test_add_layer_is_idempotent_and_allows_explicit_names():
-    # re-adding the auto-named layer is a no-op (same object back, no _2 duplicate);
-    # an explicit layer_name adds a second, same-type layer.
     m = _map()
     l1 = m.add_layer("pts", "circle")
     l2 = m.add_layer("pts", "circle")

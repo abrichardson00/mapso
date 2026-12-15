@@ -5,39 +5,12 @@ and read back by a map that has neither the original data nor DuckDB's spatial e
     m.export_tiles("quakes", "public/quakes")      # natively, after add_data
     m.add_tiles("quakes", "public/quakes")         # anywhere - including Pyodide (WASM)
 
-Why it exists: mapso builds its pyramid with DuckDB's spatial extension, which has no
-Pyodide build yet (scripts/check_pyodide.py). READING a pyramid needs none of it - the
-tiles are GeoParquet, which core DuckDB reads (its GEOMETRY type and ST_AsWKB are core
-since 1.5); the viewport prune is plain numeric SQL over the stored xmin/xmax/ymin/ymax;
-and GeoJSON for the browser comes from shapely (which Pyodide ships), registered as a
-DuckDB function. So a tile set renders, filters, drives the synced controls and answers
-bounds selections with spatial never loaded.
+Reading needs no spatial extension: core DuckDB reads the GeoParquet, the viewport prune
+is numeric, and GeoJSON comes from shapely. Tiles are drawn without render-time
+re-aggregation, and render="mvt" is used only where spatial exists.
 
-What a tile set does NOT do, compared with the source it was exported from:
-
-- no render-time re-aggregation: the stored tile rows (one per bin x dimension values)
-  are drawn as they are, rather than collapsed to one per bin. Counts and measures stay
-  exact; there are just more, overlapping features where a bin holds several
-  dimension combinations.
-- polygon and click selections run on shapely instead of ST_* functions
-  (selection_sql.py: ShapelySelectionSQL - same planar results, geometry as WKT).
-- render="mvt" still needs spatial (ST_AsMVT), so it is used only where spatial is
-  available; in Pyodide a tile set renders as GeoJSON.
-
-Layout of a tile set directory: ``tileset.json`` + the parquet files it names, relative
-to it (``full.parquet``, ``z{zoom}.parquet``).
-
-A URL location is read with HTTP range requests, so a viewport fetches the parquet footer
-and the row groups its bbox overlaps, never a whole file (the tiles are written in Hilbert
-order, so a city's rows sit in a few row groups):
-
-- natively through DuckDB's httpfs extension (map/remote.py loads it lazily);
-- in Pyodide, which has no httpfs, through an fsspec filesystem doing synchronous-XHR
-  range requests, registered on the connection (map/range_fs.py; needs fsspec).
-
-When neither is available (httpfs can't be installed offline, fsspec is not installed) or
-the first read through them fails, each file is downloaded whole on first use into a
-local temp directory instead - the old behaviour, and still correct.
+A URL tile set is range-read (httpfs natively, range_fs in Pyodide), falling back to
+downloading each file whole.
 """
 
 from __future__ import annotations
@@ -64,15 +37,13 @@ TILESET_FORMAT = "mapso-tileset"
 TILESET_VERSION = 1
 TILESET_MANIFEST = "tileset.json"
 
-# the DuckDB function a tile set's reads use to turn stored WKB into GeoJSON text
-WKB_TO_GEOJSON = "mapso_wkb_to_geojson"
+WKB_TO_GEOJSON = "mapso_wkb_to_geojson"  # DuckDB function: stored WKB -> GeoJSON text
 
 
-# ---- export -------------------------------------------------------------------------------
+# ---- export ----
 
 def export_tileset(source: ParquetSource, directory: str | os.PathLike) -> Path:
-    """Copy a built source's parquet pyramid to `directory`, with a manifest naming the
-    files relative to it. Returns the directory."""
+    """Copy a built source's parquet pyramid and a manifest to `directory`; return it."""
     if getattr(source, "_partition_columns", None):
         raise NotImplementedError("exporting a partitioned source as a tile set is not supported yet")
     files = source.layout.parquet_files
@@ -103,16 +74,14 @@ def export_tileset(source: ParquetSource, directory: str | os.PathLike) -> Path:
     return out
 
 
-# ---- fetching ------------------------------------------------------------------------------
+# ---- fetching ----
 
 def _is_url(location: str) -> bool:
     return location.split("://", 1)[0] in ("http", "https")
 
 
 def _fetch_bytes(url: str) -> bytes:
-    """GET `url`, synchronously. In Pyodide there is no socket, so it goes through the
-    browser: a synchronous XMLHttpRequest (allowed in the worker Pyodide runs in, and as a
-    binary-safe text read on the main thread)."""
+    """GET `url` synchronously (in Pyodide, a synchronous XMLHttpRequest)."""
     if sys.platform == "emscripten":
         from pyodide.code import run_js  # only importable in Pyodide
 
@@ -133,9 +102,8 @@ def _fetch_bytes(url: str) -> bytes:
 
 
 def _wkb_to_geojson(wkb: pa.Array) -> pa.Array:
-    """WKB -> GeoJSON text, vectorised with shapely (coordinates trimmed to
-    GEOJSON_DECIMALS, as the spatial path's geojson_sql does)."""
-    import shapely  # Pyodide ships it; imported here so a plain map never pays for it
+    """WKB -> GeoJSON text with shapely, coordinates trimmed to GEOJSON_DECIMALS."""
+    import shapely
 
     geoms = shapely.from_wkb(wkb.to_numpy(zero_copy_only=False))
     if config.GEOJSON_DECIMALS is not None:
@@ -152,15 +120,14 @@ def register_geojson_function(con: DuckDBPyConnection) -> None:
         con.create_function(WKB_TO_GEOJSON, _wkb_to_geojson, ["BLOB"], "VARCHAR", type="arrow")
 
 
-# ---- the source -----------------------------------------------------------------------------
+# ---- the source ----
 
 class TileSetSource(ParquetSource):
-    """A read-only source over an exported tile set (see the module docstring)."""
+    """A read-only source over an exported tile set."""
 
     def __init__(self, name: str, con: DuckDBPyConnection, location: str | os.PathLike,
                  render: str = "geojson"):
-        # Source.__init__ directly, like OvertureSource: the ParquetSource constructor IS
-        # the build pipeline, and there is nothing to build
+        # skip ParquetSource.__init__, which is the build pipeline
         Source.__init__(self, name)
         self.render = render
         self.con = con
@@ -179,10 +146,8 @@ class TileSetSource(ParquetSource):
                              f"is not supported (this mapso reads version {TILESET_VERSION})")
         self._encoding = resolve_encoding(manifest["storage"])
         layout = SourceLayout.from_json(manifest["layout"])
-        # the logical file names stay relative; _read_sql maps them to a local file
         self.layout = layout
 
-        # what the inherited read path expects of a built source
         self._partition_columns, self._partition_specs = [], []
         self._parquet_url = None
         self._parquet_dir = self._src_dir = None
@@ -204,7 +169,7 @@ class TileSetSource(ParquetSource):
         self._setup_render()
         LOGGER.info("add_tiles %r: %s (%d zoom levels)", name, self._location, len(layout.zoom_levels))
 
-    # ---- files ----------------------------------------------------------------------
+    # ---- files ----
 
     def _read_file(self, relative: str) -> bytes:
         if self._remote:
@@ -212,7 +177,7 @@ class TileSetSource(ParquetSource):
         return Path(self._location, relative).read_bytes()
 
     def _choose_remote_mode(self) -> str:
-        """Range reads where they can be had, else whole-file downloads (module docstring)."""
+        """"httpfs" or "range" where range reads are possible, else "download"."""
         if sys.platform == "emscripten":
             try:
                 from mapso.map.range_fs import register_range_fs
@@ -269,7 +234,7 @@ class TileSetSource(ParquetSource):
     def is_stale(self) -> bool:
         return False  # a tile set is a snapshot: re-export it to update it
 
-    # ---- reads without spatial ------------------------------------------------------
+    # ---- reads without spatial ----
 
     def _geojson_projection(self) -> str:
         """The stored columns with geometry as GeoJSON text - no ST_* beyond core's ST_AsWKB."""
@@ -281,9 +246,7 @@ class TileSetSource(ParquetSource):
     def _build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
                         weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
                         geometry: str = "geojson") -> DuckDBPyRelation:
-        """The stored rows of the chosen file in the viewport, filtered - no render-time
-        re-aggregation (that is ST_Union_Agg / ST_Collect; see the module docstring).
-        ParquetSource.build_relation wraps it (the display labels)."""
+        """The stored rows in the viewport, filtered, without re-aggregation."""
         if geometry not in ("geojson", "geom"):
             raise ValueError(f"geometry must be 'geojson' or 'geom', not {geometry!r}")
         if full_res_filter_sql is None:
@@ -302,7 +265,7 @@ class TileSetSource(ParquetSource):
             )
         """)
 
-    # ---- polygon / click selections without spatial ---------------------------------
+    # ---- polygon / click selections without spatial ----
 
     def selection_sql(self):
         """Selections run on shapely (selection_sql.py), not the spatial extension."""
@@ -311,9 +274,7 @@ class TileSetSource(ParquetSource):
         return ShapelySelectionSQL()
 
     def table_to_fetch(self, zoom, bbox: Bbox | None = None) -> str:
-        """The selection read: the zoom's stored rows with `geom` as core GEOMETRY (the
-        dialect reads it as WKB) and a placeholder `centroid` (the selection recomputes
-        it), narrowed to `bbox` - a numeric prefilter, so shapely only tests candidates."""
+        """The zoom's stored rows inside `bbox`, with a placeholder `centroid`."""
         if self._encoding.name != "geoparquet":
             raise NotImplementedError(
                 f"{self.name!r}: polygon and click selections on a tile set need WKB geometry "

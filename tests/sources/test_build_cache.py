@@ -1,12 +1,4 @@
-"""
-The build cache shared by every parquet-backed source.
-
-A build is reused only when the INPUT DATA and the pipeline settings both still match.
-Anything weaker silently serves tiles built from different rows, so the tests here are
-mostly about what must FAIL to match: changed data, a changed policy, changed column
-options. The cache is live only where the tiles persist - with the default throwaway temp
-dir there is nothing a later run could find.
-"""
+"""The build cache: mostly what must fail to match (changed data, policy or options)."""
 import json
 import subprocess
 import sys
@@ -52,8 +44,7 @@ def test_changed_data_rebuilds(build):
 
 
 def test_a_single_changed_cell_rebuilds(build):
-    """The fingerprint hashes contents, not shape - same schema and row count must not be
-    enough to pass."""
+    """Same schema and row count but different values must not match."""
     df = frame()
     build(df)
     edited = df.with_columns(
@@ -63,8 +54,7 @@ def test_a_single_changed_cell_rebuilds(build):
 
 
 def test_reordered_rows_reuse_the_build(build):
-    """Input order cannot change the output - every tile comes from a GROUP BY and the
-    parquet is written ORDER BY location - so it must not invalidate the cache."""
+    """Reordered input rows still hit the cache."""
     df = frame()
     build(df)
     assert build(df.reverse())._from_cache is True
@@ -110,7 +100,7 @@ def test_missing_tile_rebuilds(build, tmp_path):
 
 
 def test_no_cache_without_a_stable_directory(tmp_path, monkeypatch):
-    """The default temp dir is a fresh mkdtemp per run, so caching would be pointless."""
+    """No cache with the default throwaway temp dir."""
     monkeypatch.chdir(tmp_path)
     m = Map()
     m.add_data("throwaway", frame())
@@ -118,8 +108,7 @@ def test_no_cache_without_a_stable_directory(tmp_path, monkeypatch):
 
 
 def test_cached_source_renders_the_same_as_a_fresh_build(build):
-    """A cache hit skips the cascade AND the column scan's in-memory path, so the restored
-    source must still render and classify identically."""
+    """A source restored from cache renders and classifies like the built one."""
     fresh = build()
     cached = build()
     assert cached._from_cache is True
@@ -137,10 +126,7 @@ def test_cached_source_renders_the_same_as_a_fresh_build(build):
 
 
 def test_fingerprint_is_stable_across_processes(tmp_path):
-    """The case a notebook restart exercises. Python randomises string hashing per process,
-    so a builtin hash() anywhere in the fingerprint would mean the cache never hits in real
-    use. The content tier is computed by DuckDB's hash(), which is process-stable.
-    """
+    """The fingerprint is the same in a new process (a notebook restart)."""
     script = textwrap.dedent("""
         import polars as pl
         from mapso.map.helpers import spatial_duckdb_connect
@@ -159,9 +145,7 @@ def test_fingerprint_is_stable_across_processes(tmp_path):
 
 
 def test_content_fingerprint_ignores_row_order():
-    """Row hashes are SUMMED deliberately: every tile comes from a GROUP BY and the parquet
-    is written ORDER BY location, so input order cannot change the output - and reshuffling
-    a frame must not throw away a good build."""
+    """The content fingerprint ignores row order."""
     from mapso.map.helpers import spatial_duckdb_connect
     from mapso.map.inputs import resolve
 
@@ -173,8 +157,7 @@ def test_content_fingerprint_ignores_row_order():
 
 
 def test_content_fingerprint_notices_a_renamed_column():
-    """Same values, same row count - but the schema is hashed in too, and a rename changes
-    which column becomes a dimension."""
+    """A renamed column changes the fingerprint."""
     from mapso.map.helpers import spatial_duckdb_connect
     from mapso.map.inputs import resolve
 

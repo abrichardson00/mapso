@@ -63,16 +63,14 @@ def _(mo, tiled):
 
 @app.cell
 def _(mo, tiled):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), e.g. for docs/gallery.toml's `bounds`
     mo.md(f"View bounds: `{tiled.view_bounds}`")
     return
 
 
 @app.cell
 def _(filters_changed, tiled):
-    # the points in view by category - re-runs on every pan/zoom and filter change. The
-    # viewport selection works the same on a tiled map: it is a query, not a render.
+    # the points in view by category; re-runs on every pan/zoom and filter change.
     filters_changed()
     tiled.get_data_in_bounds("pts", full_resolution=True).aggregate(
         "category, count(*) AS points", "category"

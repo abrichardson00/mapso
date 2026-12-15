@@ -1,9 +1,5 @@
-"""
-The read side: choosing which tile a render reads (the feature budget, the selective-filter
-fallback), building the render relation (raw rows, or a per-(bin x family) re-aggregation
-of a tile), the selection relation, GeoJSON assembly, and the filter hooks the Map uses to
-build per-zoom filter SQL.
-"""
+"""The read side: choosing the tile a render reads, building the render and selection
+relations, GeoJSON assembly, and the per-zoom filter hooks."""
 
 from __future__ import annotations
 
@@ -18,11 +14,7 @@ from mapso.logs import LOGGER
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT
 from mapso.map.sources.parquet.storage import Bbox, geojson_sql
 
-
-# How an aggregated tile's time bucket is SHOWN (a tooltip, a label): at the granularity it
-# was truncated to (classify.TIME_GRANULARITIES). Stored as the bucket's start, a year
-# bucket printed as a timestamp - "2026-01-01 00:00:00" - reads as a precise time that no
-# feature in the bin has.
+# how an aggregated tile's time bucket is displayed, per granularity
 TIME_BUCKET_LABELS = {
     "second": "%Y-%m-%d %H:%M:%S",
     "minute": "%Y-%m-%d %H:%M",
@@ -60,42 +52,25 @@ class RenderMixin:
     """Expects on ``self``: ``name``, ``con``, ``layout``, ``_encoding`` plus the
     StorageMixin methods."""
 
-    # A filter matching at most this many features in the viewport is rendered exactly from
-    # the full-resolution parquet instead of the aggregated tiles (see get_data).
-    FULL_RES_FALLBACK_MAX_ROWS = 20_000
-
-    # Hard cap on features returned per viewport: get_data steps to a coarser tile until the
-    # count is under this, so a dense viewport can never dump the whole raw dataset at the
-    # browser (the crash/slowness cause). The dominant knob for render performance.
-    RENDER_FEATURE_BUDGET = 75_000
+    FULL_RES_FALLBACK_MAX_ROWS = 20_000  # a filter matching fewer renders from full.parquet
+    RENDER_FEATURE_BUDGET = 75_000  # max features per viewport; denser steps to coarser tiles
 
     def _can_read_raw(self, bbox: Bbox | None) -> bool:
         """Whether reading full-resolution data for this viewport is affordable.
 
-        Always True for local storage: the file is on disk and bbox-sorted, so even a
-        whole-world read is bounded by the dataset. A source streaming full resolution
-        from someone else's object store overrides this - there, an over-wide viewport
-        means scanning hundreds of remote files, and the honest answer is to render
-        nothing and ask the user to zoom in.
+        Always True locally; a source streaming full resolution remotely overrides it.
         """
         return True
 
     # ---- selection --------------------------------------------------------------------
 
     def table_to_fetch(self, zoom: int | float, bbox: Bbox | None = None) -> str:
-        """A SQL sub-relation with real geom / centroid rebuilt from storage, for the
-        drawn-polygon / click selection paths (which need actual geometry). The re-parse
-        only happens for selections, not for every render.
-
-        `bbox` narrows viewport-chosen storage the same way it does on a render; selections
-        don't currently pass one, so such a source falls back to its configured extent.
-        """
+        """A SQL sub-relation with real geom / centroid, for polygon and click selections."""
         path = self._parquet_for_zoom(zoom)
         return f"(SELECT {self._encoding.selection_projection} FROM {self._read_sql(path, bbox)})"
 
     def selection_sql(self):
-        """The geometry SQL dialect this source's polygon/click selections run in
-        (mapso/map/selection_sql.py): DuckDB's spatial extension."""
+        """The geometry SQL dialect of this source's selections: DuckDB spatial."""
         from mapso.map.selection_sql import SpatialSelectionSQL
 
         return SpatialSelectionSQL()
@@ -104,18 +79,12 @@ class RenderMixin:
 
     def _budgeted_source(self, zoom, bbox: str, tile_filter: str, raw_filter: str,
                          budget: int | None = None):
-        """
-        Choose the render source (a parquet path) whose viewport feature count is within
-        RENDER_FEATURE_BUDGET, from finest to coarsest starting at the zoom-matched
-        resolution. Returns (path, is_raw). This is what actually bounds per-viewport cost:
-        the zoom-matched tile is usually already under budget (one count), but a dense
-        viewport steps to progressively coarser tiles rather than rendering raw.
-        """
+        """The finest parquet path, from the zoom-matched one down, whose viewport count is
+        within the feature budget. Returns (path, is_raw)."""
         if budget is None:
             budget = self.RENDER_FEATURE_BUDGET
         files = self.layout.parquet_files
-        # candidates finest -> coarsest: raw first only when the zoom is past simplification
-        # (and only when reading it here is affordable - see _can_read_raw)
+        # finest -> coarsest; raw only past the pyramid and when affordable
         candidates: list[tuple[str, bool]] = []
         if self._is_full_res(zoom) and self._can_read_raw(bbox):
             candidates.append((files["full"], True))
@@ -137,13 +106,9 @@ class RenderMixin:
 
     def plan_render(self, zoom: int | float, bbox: str, filter_sql_string: str = "",
                     full_res_filter_sql: str | None = None, budget: int | None = None) -> tuple[str, bool]:
-        """
-        Choose which parquet file a render at this zoom/viewport should read: the
-        full-resolution selective-filter fallback first, then the feature-budget walk from
-        the zoom-matched tile down to coarser tiles. Returns (path, is_raw); no relation is
-        built here - pair with build_relation(). `budget` overrides RENDER_FEATURE_BUDGET
-        (a vector tile has its own, smaller one).
-        """
+        """The parquet file a render reads: full resolution for a selective filter, else the
+        feature-budget walk. Returns (path, is_raw) for build_relation(). `budget` overrides
+        RENDER_FEATURE_BUDGET."""
         if full_res_filter_sql is None:
             full_res_filter_sql = filter_sql_string
 
@@ -156,20 +121,13 @@ class RenderMixin:
                 LOGGER.debug("plan_render: selective filter (%s rows) -> full-res fallback", n)
                 return full_path, True
 
-        # pick the finest source whose viewport count is within the feature budget, so a
-        # dense viewport steps to a coarser tile instead of dumping raw at the browser
         return self._budgeted_source(zoom, bbox, filter_sql_string, full_res_filter_sql, budget)
 
     # ---- render relation --------------------------------------------------------------
 
     def _reaggregate_parts(self, weight_sql: str):
-        """
-        SELECT fragments to collapse the stored (bin x dimension x family) tile rows to one
-        row per (bin x family) at render time, plus the weighted-count expression `nw`.
-        Dimensions/passthrough collapse to a representative value; measures re-sum; the count
-        conserves. When weight_sql != '1.0' the per-bucket time weight scales the counts /
-        measure sums (making n_geoms_aggregated fractional) for a sub-bucket time selection.
-        """
+        """SELECT fragments collapsing tile rows to one per (bin x family), and the weighted
+        count expression `nw`. A time weight makes the counts fractional."""
         layout = self.layout
         weighted = bool(weight_sql) and weight_sql != "1.0"
         nw = f"(n_geoms_aggregated * ({weight_sql}))" if weighted else "n_geoms_aggregated"
@@ -187,37 +145,20 @@ class RenderMixin:
     def build_relation(self, path: str, is_raw: bool, bbox: str, filter_sql_string: str = "",
                        weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
                        geometry: str = "geojson", labels: bool = False) -> DuckDBPyRelation:
-        """
-        Build the render relation for a pre-chosen (path, is_raw) (from plan_render), as a
-        lazy relation of GeoJSON-text features plus centroid coords. No count scans, so
-        callers can rebuild for a different bbox cheaply.
+        """The lazy render relation for a (path, is_raw) from plan_render. No count scans.
 
-        is_raw streams the stored rows directly (full-resolution data, or the
-        selective-filter fallback); otherwise the (aggregated) tile is re-aggregated per
-        (bin x geometry family): a count-weighted POINT for points, a union of the (already
-        simplified) line/polygon geometries otherwise. `filter_sql_string` is applied to the
-        aggregated tile and may be storage-specific (e.g. a bucketed-timestamp range widened
-        to whole buckets - see render_filter_condition); `full_res_filter_sql` is the RAW
-        condition for the raw path, defaulting to `filter_sql_string`.
-
-        `geometry` picks the geometry column: "geojson" (default) a ``geometry`` GeoJSON-text
-        column, what the GeoJSON render pushes; "geom" a real GEOMETRY ``geom`` column, for
-        the vector-tile encoder (tiles.py).
-
-        `labels` is for what the browser SHOWS (the tiles, the pushed GeoJSON): a bucketed
-        timestamp on an aggregated tile comes back as its bucket's label ("2026",
-        "2026-03") instead of the bucket's first instant (see time_bucket_labels). Data
-        queries (the bounds selection) leave it off and keep real timestamps.
+        A raw path streams stored rows under `full_res_filter_sql`; a tile is re-aggregated
+        per (bin x family) under `filter_sql_string`. `geometry` is "geojson" (GeoJSON text)
+        or "geom" (GEOMETRY, for vector tiles). `labels` shows bucketed timestamps as their
+        bucket's label, for display.
         """
         rel = self._build_relation(path, is_raw, bbox, filter_sql_string, weight_sql,
                                    full_res_filter_sql, geometry)
         return self.time_bucket_labels(rel, is_raw) if labels else rel
 
     def time_bucket_labels(self, rel: DuckDBPyRelation, is_raw: bool) -> DuckDBPyRelation:
-        """`rel` with each bucketed timestamp column of an aggregated read replaced by its
-        bucket's label at the bucket's granularity - "2026" for a year bucket - so a tooltip
-        does not show a bucket START as if it were a feature's time. A full-resolution read
-        keeps its real timestamps."""
+        """`rel` with each bucketed timestamp of an aggregated read shown as its bucket's
+        label ("2026" for a year)."""
         buckets = getattr(self.layout, "time_bucket", None) or {}
         cols = [c for c in rel.columns if c in buckets and buckets[c] in TIME_BUCKET_LABELS]
         if is_raw or not cols:
@@ -236,10 +177,7 @@ class RenderMixin:
             full_res_filter_sql = filter_sql_string
 
         if is_raw:
-            # the guard is applied HERE as well as in plan_render, because a source with no
-            # aggregated tiles has no coarser fallback: _budgeted_source hands back the raw
-            # path regardless, and without this an unaffordable viewport would scan it.
-            # Rendering nothing is the right answer - the caller surfaces "zoom in".
+            # a source with no tiles has no coarser fallback: render nothing when unaffordable
             blocked = "" if self._can_read_raw(bbox) else " AND false"
             return self.con.sql(f"""
                 SELECT {self._encoding.read_projection if geometry == "geojson"
@@ -248,7 +186,6 @@ class RenderMixin:
                 WHERE {bbox} {full_res_filter_sql}{blocked}
             """)
 
-        # aggregated tile: re-aggregate per (bin x family), geometry chosen by family
         LOGGER.debug("build_relation (re-aggregate) from %s", os.path.basename(path))
         parts, nw = self._reaggregate_parts(weight_sql)
         return self.con.sql(f"""
@@ -290,26 +227,11 @@ class RenderMixin:
     def get_data(self, zoom: int | float, bounds_wkt: str, filter_sql_string: str = "",
                  weight_sql: str = "1.0", full_res_filter_sql: str | None = None,
                  labels: bool = False) -> DuckDBPyRelation:
-        """
-        A lazy relation of the features to render at this zoom/viewport, as GeoJSON text plus
-        centroid coords. Three cases:
+        """A lazy relation of the features to render at this zoom/viewport.
 
-        1. Full-resolution zoom (or a selective filter) -> stream the ACTUAL features from the
-           full-resolution parquet, bbox-pruned. The selective-filter case is the
-           filter-ANY-column guarantee: when a filter matches few features in view, the real
-           matching rows are rendered (exact for any column, incl. non-dimension ids), so a
-           narrow filter still shows real data even zoomed out.
-        2. Aggregated zoom -> re-aggregate the tile per (bin x geometry family): a
-           count-weighted POINT for points, a union of the (already simplified) line/polygon
-           geometries otherwise. The filter is applied first, so filtering a dimension is
-           exact; a measure/passthrough filter is approximate on the aggregated tile (but the
-           selective case in (1) catches the narrow filters where that would matter).
-
-        `filter_sql_string` is applied to the aggregated tile and may be storage-specific
-        (e.g. a bucketed-timestamp range widened to whole buckets - see
-        render_filter_condition). `full_res_filter_sql` is the RAW condition applied to the
-        full-resolution parquet (case 1); it defaults to `filter_sql_string` for callers that
-        pass a raw condition, but Map passes the un-widened form so the fallback is exact.
+        Full resolution (or a selective filter) streams the real features; otherwise the
+        zoom's tile is re-aggregated. `filter_sql_string` applies to tiles,
+        `full_res_filter_sql` (default the same) to full resolution.
         """
         bbox = self.bbox_sql(bounds_wkt)
         path, is_raw = self.plan_render(zoom, bbox, filter_sql_string, full_res_filter_sql)
@@ -317,14 +239,7 @@ class RenderMixin:
                                    labels=labels)
 
     def get_full_resolution_data(self, bounds_wkt: str, filter_sql_string: str = "") -> DuckDBPyRelation:
-        """
-        Every full-resolution feature in the viewport under a RAW filter condition, as a
-        lazy relation with get_data's columns. Unlike get_data at a full-resolution zoom,
-        there is no feature budget: get_data is a render, and a render of a dense viewport
-        steps to a coarser tile - which a data query must not do silently (a bounds
-        selection over the Netherlands' 4.6M road segments came back as 4k aggregated
-        bins). The streaming guard of a remote source still applies (see build_relation).
-        """
+        """Every full-resolution feature in the viewport, with no feature budget."""
         bbox = self.bbox_sql(bounds_wkt)
         return self.build_relation(self.layout.parquet_files["full"], True, bbox,
                                    filter_sql_string, "1.0", filter_sql_string)
@@ -337,25 +252,21 @@ class RenderMixin:
         self.set_geojson_frame(data.pl())
 
     def set_geojson_frame(self, frame: pl.DataFrame):
-        """Assemble GeoJSON FeatureCollections (features + centroids) from an already
-        materialized frame (see set_geojson_data) - avoids a second materialization."""
+        """Assemble GeoJSON FeatureCollections from an already materialized frame."""
         self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
         self.data_schema = frame.schema
 
     def _setup_render(self):
         initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT, labels=True)
         if getattr(self, "render", "geojson") == "mvt":
-            # vector tiles: the browser asks for each tile itself (tile_mvt), so there is
-            # no whole-world GeoJSON to build, hold or push - only its schema
+            # vector tiles: no whole-world GeoJSON, only its schema
             self.data_schema = initial_data.limit(0).pl().schema
             self.snapshot_world_cache()
             self.maplibre_source = None
             self.maplibre_centroid_source = None
             return
         self.set_geojson_frame(initial_data.pl())
-        # snapshot the initial (whole-world) dataset for cheap re-pushes when the map
-        # returns to whole-world view (Map._push_world_cache): the coarsest-tile data is
-        # zoom-independent, so it stays valid until the source's filters change.
+        # cached for re-pushes on returning to the whole-world view
         self.snapshot_world_cache()
         self.maplibre_source = GeoJSONSource(data=self.data_geojson)
         self.maplibre_centroid_source = GeoJSONSource(data=self.data_centroid_geojson)
@@ -382,12 +293,8 @@ class RenderMixin:
         return None
 
     def render_filter_condition(self, filter, zoom) -> str:
-        """
-        On the aggregated tiles a bucketed-timestamp dimension is stored TRUNCATED to its
-        granularity, so a raw range must be widened to whole buckets (otherwise a selection
-        inside one bucket excludes that bucket's truncated value and nothing shows). The
-        full-resolution table keeps the exact raw condition.
-        """
+        """The filter's SQL for this zoom: a time range on a bucketed dimension is widened
+        to whole buckets on aggregated tiles."""
         bucketed = self._bucketed_time_range(filter, zoom)
         if bucketed is None:
             return filter.to_sql_condition()
@@ -395,12 +302,8 @@ class RenderMixin:
         return f"({col} BETWEEN date_trunc('{gran}', {lo}) AND date_trunc('{gran}', {hi}))"
 
     def render_time_weight(self, filter, zoom) -> str:
-        """
-        Per-row weight in [0, 1] scaling a bucket's aggregated count for a sub-bucket time
-        selection = overlap([ts, ts+gran), [lo, hi]) / bucket-length. Assumes data is spread
-        evenly within a bucket (exact for uniform data, an estimate otherwise). "1.0" when it
-        doesn't apply (non-time filter, or full-resolution where the raw range is exact).
-        """
+        """Per-row weight in [0, 1]: the fraction of a time bucket the filter's range covers
+        (assumes data is even within a bucket). "1.0" when it doesn't apply."""
         bucketed = self._bucketed_time_range(filter, zoom)
         if bucketed is None:
             return "1.0"

@@ -1,7 +1,7 @@
 """mapso in marimo: ``from mapso.marimo import Map``.
 
-``Map`` is :class:`mapso.ui.marimo.MarimoMap`, a map that is itself a reactive marimo UI
-element, and the helpers that wrap mapso's synced controls as marimo elements.
+``Map`` is :class:`mapso.ui.marimo.MarimoMap`, a reactive marimo UI element; the helpers
+wrap mapso's synced controls as marimo elements.
 """
 
 from mapso.ui.marimo import (

@@ -1,12 +1,8 @@
 """
-DuckDB-native inputs: a DuckDBPyRelation, a SQL query string, or a table name - on the
-map's own connection or on another one.
+DuckDB-native inputs: a DuckDBPyRelation, a SQL query string, or a table name.
 
-On the map's connection the input is read in place (no copy): a query becomes a
-parenthesised subquery, a table its name. A relation from ANOTHER connection references
-tables that connection knows and ours doesn't, so its SQL is tried on our connection first
-and, when that fails, the relation is materialised to Arrow once and registered - the
-same shape as a frame input from then on.
+Read in place on the map's connection; a relation from another connection that ours can't
+resolve is materialised to Arrow once.
 """
 
 from __future__ import annotations
@@ -67,8 +63,7 @@ class QueryInput(DataInput):
 
 
 class RelationInput(DataInput):
-    """A DuckDBPyRelation - read in place when its SQL runs on our connection, otherwise
-    materialised once."""
+    """A DuckDBPyRelation, read in place when its SQL runs on our connection."""
 
     kind = "relation"
 

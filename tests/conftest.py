@@ -4,7 +4,6 @@ import polars as pl
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# the small example datasets committed with the repo (see examples/example_data.py)
 DATA_DIR = REPO_ROOT / "data"
 
 
@@ -29,6 +28,5 @@ def countries_df():
 
 @pytest.fixture(scope="session")
 def country_polygons_df():
-    # 177 country polygons (WKB in `geometry`): low-cardinality continent/subregion,
-    # high-cardinality country names
+    # 177 country polygons (WKB in `geometry`)
     return pl.read_parquet(DATA_DIR / "countries.parquet")

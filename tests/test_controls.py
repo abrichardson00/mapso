@@ -1,6 +1,5 @@
-"""Synced filter controls: the map's filter is the state, a view's write moves the filter
-and is re-broadcast to every view, a view that mounts later sees the current state, and
-the bins follow the map (crossfilter)."""
+"""Synced filter controls: view writes move the filter and reach every view; bins follow
+the map (crossfilter)."""
 
 from datetime import date, datetime
 
@@ -24,8 +23,7 @@ def _capture(widget):
 
 
 def _view_writes(widget, **state):
-    """What marimo does with a view's write: `widget.set_state(state)` (under ipywidgets'
-    property lock, which is what normally suppresses the echo)."""
+    """A view's write, as marimo applies it (under ipywidgets' property lock)."""
     widget.set_state(state)
 
 
@@ -117,7 +115,7 @@ def test_a_date_column_gets_dates_back():
 
 
 def test_a_numeric_column_with_nulls_gets_a_range_control():
-    # a NULL used to be binned as a NULL histogram bar, which the control can't place
+    # NULLs must not become a histogram bar
     import polars as pl
 
     df = synthetic.uniform_points(n=500).with_columns(
@@ -133,9 +131,8 @@ def test_a_numeric_column_with_nulls_gets_a_range_control():
 
 
 def test_crossfilter_spreads_a_tile_time_bucket_over_its_bins(m, monkeypatch):
-    # on a tile `ts` holds month STARTS; binned on the start alone, each month's count
-    # piled into one histogram bin and left the next ~7 empty - a comb under the brush.
-    # (A budget of 0 makes the crossfilter read the tile: 3000 rows would be read raw.)
+    # a tile holds month starts; each month's count must spread over its bins
+    # (a budget of 0 makes the crossfilter read the tile, not raw rows)
     monkeypatch.setattr("mapso.map.config.CROSSFILTER_FULL_RES_MAX_ROWS", 0)
     assert m.sources["ev"].layout.time_bucket == {"ts": "month"}
     t = m.controls()[("ev", "ts")]
@@ -146,9 +143,7 @@ def test_crossfilter_spreads_a_tile_time_bucket_over_its_bins(m, monkeypatch):
 
 
 def test_with_everything_in_view_every_bar_is_full():
-    # few enough features in view are counted RAW: a tile's counts are exact in total but
-    # not per bin (time buckets spread over bins, a measure's per-group mean), so every
-    # bar looked a little short of its total with the whole dataset in view
+    # few enough features in view are counted raw, so each bar matches its static total
     df = synthetic.timestamped_points(n=3000, span_hours=24 * 365, bbox=(-10, 35, 30, 65))
     m = Map()
     m.add_data("ev", df, simplification=AGG_POLICY)
@@ -166,7 +161,7 @@ def test_with_everything_in_view_every_bar_is_full():
 
 
 def test_a_column_with_few_values_gets_one_bar_per_value():
-    # 24 hourly values in 101 even bins drew 24 bars with gaps between: a comb
+    # 24 hourly values get 24 bars, not 101 even bins with gaps
     import polars as pl
 
     df = synthetic.timestamped_points(n=2400, span_hours=24).with_columns(
@@ -184,9 +179,7 @@ def test_a_column_with_few_values_gets_one_bar_per_value():
 
 
 def test_timestamp_histogram_bins_ignore_the_session_time_zone():
-    # the bins used to go through to_timestamp() (a TIMESTAMPTZ) cast back to TIMESTAMP,
-    # which shifted them by the session's UTC offset: the brush's domain (the column's
-    # min/max) and its bars then disagreed by hours
+    # the bars must not shift by the session's UTC offset relative to the domain
     m = Map()
     m.duckdb_con.execute("SET TimeZone = 'Asia/Kolkata'")  # +05:30, no DST
     m.add_data("ev", synthetic.timestamped_points(n=2000, span_hours=24))
@@ -265,8 +258,7 @@ def test_crossfilter_counts_follow_the_viewport_and_the_other_filters(m):
 
 
 def test_crossfilter_counts_the_selection_mode_selection():
-    # with a selection-mode control, the filter controls count THAT selection - drawn
-    # polygons or a click - exactly as get_selection returns it, not the viewport
+    # with a selection-mode control, controls count that selection, not the viewport
     df = synthetic.timestamped_points(n=3000, span_hours=24 * 365, bbox=(-10, 35, 30, 65))
     m = Map()
     m.add_data("ev", df, selected_by=["bounds", "polygon", "click"], simplification=AGG_POLICY)
@@ -403,8 +395,7 @@ def test_add_filter_label_heads_the_control(countries_df):
 
 
 def test_category_totals_of_a_dimension_come_exact_from_the_coarsest_tile(m):
-    """A dimension's whole-dataset counts are read from the coarsest tile (the small file the
-    first render already read) and equal the full-resolution counts."""
+    """A dimension's static counts come from the coarsest tile and equal full resolution's."""
     source = m.sources["ev"]
     assert "category" in source.layout.dimensions and source.layout.zoom_levels
     read, *_ = m._crossfilter_read("ev", "ev_category_multiselect", static=True)

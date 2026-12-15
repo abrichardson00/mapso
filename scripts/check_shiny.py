@@ -1,14 +1,7 @@
 """
-Browser check for mapso in Shiny (examples/shiny/app.py, through shinywidgets): start the
-app, open it in headless Chromium and assert that
-
-- the map widget mounts (a MapLibre canvas) and gets its snapshot;
-- vector tiles arrive: the browser's tile requests (custom comm messages) are answered
-  with NON-EMPTY binary buffers over shinywidgets' comm - read off the Shiny websocket,
-  where shinywidgets carries a buffer as base64 - and none failed;
-- the earthquakes are drawn (the map's pixels change when the layer is hidden);
-- the table follows the map: zooming in shrinks the viewport selection, brushing the
-  magnitude histogram narrows it, and a polygon drawn in "polygons" mode selects inside it.
+Browser check for mapso in Shiny (examples/shiny/app.py): start the app in headless
+Chromium and assert the map mounts, vector tiles arrive as non-empty buffers, the quakes
+are drawn, and the table follows zooming, the magnitude brush and a drawn polygon.
 
     uv run --with shiny --with shinywidgets --with playwright python scripts/check_shiny.py [screenshot_dir]
 
@@ -63,9 +56,7 @@ def wait_until(fn, timeout=60, label=""):
     raise AssertionError(f"timed out: {label} (last: {last!r})")
 
 
-# Records shinywidgets' comm traffic on the Shiny websocket, from inside the page (a
-# wrapped WebSocket): the browser's tile requests and Python's tile replies, with the size
-# of the binary buffer each reply carried (shinywidgets sends a buffer as base64).
+# Wraps the page's WebSocket to record tile requests and the size of each reply's buffer.
 SPY = """
 window.__mapsoTiles = {requests: 0, replies: [], errors: []};
 const NativeWebSocket = window.WebSocket;

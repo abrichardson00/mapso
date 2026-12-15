@@ -53,8 +53,8 @@ The same notebook, exported as a plain page:
 marimo export html-wasm examples/15_wasm_tiles.py -o site/ --mode run --no-show-code
 ```
 
-Copy the notebook's `public/` folder (tile sets, and mapso's wheel while mapso is not on PyPI)
-next to the export. `mo.notebook_location()` is the page's URL here, so no `PUBLIC_URL` is
+Copy the notebook's `public/` folder (its tile sets) next to the export; the page installs
+mapso from PyPI. `mo.notebook_location()` is the page's URL here, so no `PUBLIC_URL` is
 needed and the host does not need CORS headers. It has the same capabilities and limits as the
 Studio view, laid out as a notebook. `scripts/build_docs.py` publishes this export of every demo
 at `docs/demos/{name}/`.

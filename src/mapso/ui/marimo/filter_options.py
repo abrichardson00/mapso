@@ -1,19 +1,9 @@
 """
-marimo filter controls: the map's synced control widgets (``Map.controls()``) wrapped as
-reactive ``mo.ui.anywidget`` elements, plus ``synced_select`` for a one-of-many choice
-that must look the same in every view.
+marimo filter controls: the map's synced controls as reactive ``mo.ui.anywidget``
+elements, plus ``synced_select`` and ``synced_range``.
 
-Why not ``mo.ui.altair_chart`` / ``mo.ui.dropdown``: marimo keeps an input element's
-value in the browser that set it. The kernel stores it, but never sends it to the OTHER
-open views (a second tab, a marimo-studio view), so a brush dragged in one view filtered
-the map everywhere while the other views' charts showed no brush. The controls here keep
-their value in Python (the map's filter) and push it to every view - see
-``mapso.widget.controls`` and ``mapso.map.controls``.
-
-Reactivity: the wrapped elements are ``mo.ui.anywidget``, so a cell that references one
-re-runs when it changes in ANY view. ``filters_changed`` (a ``mo.state`` getter) is for
-cells that depend only on the map: call it (``filters_changed()``) in a cell whose output
-should refresh when a filter changes, e.g. one computing ``m.get_data_in_bounds(...)``.
+Their values live in the kernel and show the same in every view, which marimo's own
+input elements don't (each keeps its value in the browser that set it).
 """
 
 from __future__ import annotations
@@ -30,9 +20,11 @@ from mapso.widget.controls import RangeControl, SelectControl, SyncedControl
 
 
 class SyncedElement(mo.ui.anywidget):
-    """A ``mo.ui.anywidget`` around a synced control whose ``.value`` is the control's
-    value (the brushed range in wire units, the selected categories, the chosen option)
-    rather than the whole trait dict. Setting it from Python updates every view."""
+    """A ``mo.ui.anywidget`` around a synced control, whose ``.value`` is the control's value.
+
+    That is the brushed range in wire units, the selected categories or the chosen
+    option. Setting it from Python updates every view.
+    """
 
     @property
     def value(self) -> Any:
@@ -48,24 +40,11 @@ def current_cell_id():
 
 
 def bind_widget_to_cell(widget: SyncedControl, cell_id) -> None:
-    """
-    Make a widget's comm (and the virtual file serving its JS) live as long as
-    ``cell_id``'s output instead of the cell that is running now.
+    """Move a widget's comm and ESM file to ``cell_id``'s lifecycle (the map's cell).
 
-    marimo registers a widget's comm, and the virtual file it mints for the widget's ESM,
-    as lifecycle items of the cell that CREATED the widget, and disposes them (a
-    ModelClose to every view, the file unserved) when that cell re-runs. A control is
-    created by whichever cell first asks the map for it - typically one that references
-    the map and so re-runs on every pan - while the widget itself lives on, held by the
-    map. Its model would be closed under it on the first map move and every view would
-    then report "Model not found" (and a fresh page could no longer fetch the JS). The
-    control belongs to the map, so those items are moved to the map's cell: they are
-    disposed when the map is rebuilt, like the map widget's own. With no cell to move
-    them to they are dropped, and the comm lives with the widget.
-
-    This reaches into marimo's cell lifecycle registry (there is no public way to hand a
-    resource to another cell); every lookup is defensive, and ensure_widget_open() is
-    the fallback if a comm gets closed regardless.
+    marimo disposes them when the cell that created the widget re-runs, which for a
+    control is often a cell that re-runs on every pan ("Model not found" in every view).
+    This reaches into marimo's private cell lifecycle registry.
     """
     try:
         ctx = get_context()
@@ -92,8 +71,7 @@ def bind_widget_to_cell(widget: SyncedControl, cell_id) -> None:
 
 
 def ensure_widget_open(widget: SyncedControl) -> None:
-    """Re-open a control's comm (same model id, so existing outputs still address it) if
-    marimo closed it - a view that renders it next gets a fresh ModelOpen."""
+    """Re-open a control's comm under the same model id if marimo closed it."""
     comm = getattr(widget, "comm", None)
     if comm is None or not getattr(comm, "_closed", False):
         return
@@ -103,10 +81,10 @@ def ensure_widget_open(widget: SyncedControl) -> None:
 
 
 def synced_element(map: Map, key, widget: SyncedControl) -> SyncedElement:
-    """The one marimo element for a control (cached on the map). Wrapping a widget twice
-    would give two elements sharing one comm, and only the last one's cells would
-    re-run on a change - so a widget is wrapped exactly once, and its comm is re-homed
-    to the map's cell (see bind_widget_to_cell)."""
+    """The one marimo element for a control, cached on the map.
+
+    Two elements sharing one comm would only re-run the last one's cells.
+    """
     cache = map.__dict__.setdefault("_marimo_controls", {})
     element = cache.get(key)
     if element is None or element.widget is not widget:
@@ -118,8 +96,7 @@ def synced_element(map: Map, key, widget: SyncedControl) -> SyncedElement:
 
 
 def filters_changed(map: Map):
-    """A marimo state getter that ticks on every filter change of ``map`` (from a control
-    in any view, or from code). Created once per map."""
+    """A marimo state getter that ticks on every filter change of ``map``, from any view or code."""
     state = map.__dict__.get("_filters_changed_state")
     if state is None:
         get_changed, set_changed = mo.state(0)
@@ -130,9 +107,10 @@ def filters_changed(map: Map):
 
 def selection_state(map: Map, source_name: str, mode: Any = "latest",
                     full_resolution: bool = True):
-    """A marimo state getter whose value is ``source_name``'s selection, a
-    ``Selection(mode, data)``, set each time it changes (``Map.on_selection``). Created
-    once per (source, mode, full_resolution)."""
+    """A marimo state getter whose value is ``source_name``'s ``Selection(mode, data)``.
+
+    Set each time the selection changes; created once per (source, mode, full_resolution).
+    """
     from mapso.map.mixins.selection import Selection
 
     # a SyncedElement (MarimoMap.selection_mode_control) follows its widget
@@ -153,27 +131,20 @@ def selection_state(map: Map, source_name: str, mode: Any = "latest",
 
 
 def filter_controls(map: Map, source_name: str | None = None):
-    """
-    One synced control per filter on a map, without any layout around them. Returns
-    ``(controls, filters_changed)``:
+    """One synced control per filter on a map. Returns ``(controls, filters_changed)``.
 
     - ``controls`` maps ``(source_name, column)`` to a reactive element (a brushable
-      histogram for a range filter, a clickable category list for a multi-select). Display
-      one directly - its own cell, a layout, a Studio view. Brushing or clicking it filters
-      the map, and the brush shows in EVERY view of the notebook. A cell that references
-      the element re-runs on every change.
-    - ``filters_changed`` is a marimo state getter for cells that reference only the map.
-      Call it (``filters_changed()``) in a cell whose output should refresh when a filter
-      changes:
+      histogram for a range filter, a category list for a multi-select). Using it filters
+      the map in every view, and a cell that references it re-runs on every change.
+    - ``filters_changed`` is a marimo state getter: call it in a cell that should re-run
+      on any filter change:
 
           controls, filters_changed = filter_controls(m)
-          time_filter = controls[("events", "timestamp")]
           ...
-          filters_changed()                 # <- re-run this cell on any filter change
-          m.get_data_in_polygons("events")  # ...so the selection tracks the filters
+          filters_changed()                 # re-run this cell on any filter change
+          m.get_data_in_polygons("events")
 
-    Controls are built once per filter (``Map.controls``) and start from the filter's
-    current state, so re-running the calling cell keeps the brush.
+    Controls start from the filter's current state, so re-running the cell keeps the brush.
     """
     controls = {key: synced_element(map, key, widget)
                 for key, widget in Map.controls(map, source_name).items()}
@@ -181,12 +152,10 @@ def filter_controls(map: Map, source_name: str | None = None):
 
 
 def filter_options(map: Map):
-    """
-    The filter controls for a map as one panel. Returns ``(panel, filters_changed)``:
+    """The filter controls for a map as one panel. Returns ``(panel, filters_changed)``.
 
-    - ``panel`` is an ``mo.accordion`` of the controls from :func:`filter_controls` -
-      display it directly (e.g. ``mo.hstack([panel, m])``).
-    - ``filters_changed`` is the same state getter :func:`filter_controls` returns.
+    ``panel`` is an ``mo.accordion`` of the controls from :func:`filter_controls`
+    (display it, e.g. ``mo.hstack([panel, m])``); ``filters_changed`` is as there.
     """
     controls, get_changed = filter_controls(map)
     panels = {f"{source_name} · {column}": control for (source_name, column), control in controls.items()}
@@ -194,22 +163,21 @@ def filter_options(map: Map):
 
 
 def synced_select(options, value: Any = None, label: str = "") -> SyncedElement:
-    """
-    A one-of-many choice whose value lives in the kernel and shows the same in every view
-    (a ``mo.ui.dropdown`` changed in one view keeps its old value in the others).
+    """A one-of-many choice whose value lives in the kernel and shows the same in every view.
 
     ``options``: a ``{label: value}`` dict, or a list of values. ``value`` defaults to the
-    first option. The element's ``.value`` is the chosen value; a cell referencing the
-    element re-runs when it changes in any view, and ``element.value = v`` from Python
-    updates every view.
+    first option. The element's ``.value`` is the chosen value; a cell referencing it
+    re-runs when it changes in any view, and ``element.value = v`` updates every view.
     """
     return SyncedElement(SelectControl(options, value=value, label=label))
 
 
 class SyncedRange(SyncedElement):
-    """The element :func:`synced_range` returns. ``.value`` is the brushed ``(lo, hi)`` in
-    the axis' own units (datetimes on a time axis), or the whole axis when there is no
-    brush; ``set_bars`` redraws the histogram under the brush."""
+    """The element :func:`synced_range` returns.
+
+    ``.value`` is the brushed ``(lo, hi)`` in the axis' units, or the whole axis when
+    nothing is brushed; ``set_bars`` redraws the histogram under the brush.
+    """
 
     @property
     def value(self) -> tuple:
@@ -229,9 +197,11 @@ class SyncedRange(SyncedElement):
         return self.widget.selection is not None
 
     def set_bars(self, counts, current=None, label: str | None = None) -> None:
-        """New bar heights, one per bin of the axis the element was made with (the axis
-        and the brush stay). ``current``, if given, is drawn over them on the same scale,
-        like a crossfilter count; ``label`` replaces the label."""
+        """New bar heights, one per bin; the axis and the brush stay.
+
+        ``current``, if given, is drawn over them on the same scale, like a crossfilter
+        count; ``label`` replaces the label.
+        """
         widget = self.widget
         with widget.hold_sync():
             widget.bins = {**widget.bins, "count": [float(c) for c in counts]}
@@ -243,19 +213,15 @@ class SyncedRange(SyncedElement):
 
 def synced_range(x, counts, *, width=None, value=None, label: str = "",
                  height: int = 64, snap: bool = False) -> SyncedRange:
-    """
-    A brushable histogram whose brush lives in the kernel and shows the same in every
-    view - :func:`synced_select`'s counterpart for a range that is not a map filter (a
-    time window over data you query yourself, say).
+    """A brushable histogram whose brush lives in the kernel and shows the same in every view.
 
-    ``x`` are the bin starts (numbers, or datetimes/dates for a time axis, which then
-    labels its ticks with dates and times), ``counts`` the bar heights, ``width`` the bin
-    width in ``x``'s units (a ``timedelta`` on a time axis; default: the spacing of
-    ``x``). ``value`` is an initial ``(lo, hi)``. The element's ``.value`` is ``(lo, hi)``
-    in ``x``'s units - the whole axis while nothing is brushed - and a cell referencing
-    the element re-runs when the brush changes in any view. ``snap=True`` makes the
-    brush's edges snap to the bins' edges as it is dragged (a window of whole hours over
-    hourly bins, say).
+    For a range that is not a map filter, such as a time window over data you query.
+    ``x`` are the bin starts (numbers, or datetimes/dates for a time axis), ``counts``
+    the bar heights, ``width`` the bin width in ``x``'s units (a ``timedelta`` on a time
+    axis; default: the spacing of ``x``). ``value`` is an initial ``(lo, hi)``.
+    ``snap=True`` snaps the brush's edges to the bins' edges while dragging. The
+    element's ``.value`` is ``(lo, hi)`` in ``x``'s units (the whole axis while nothing
+    is brushed); a cell referencing it re-runs when the brush changes in any view.
     """
     x = list(x)
     if not x:

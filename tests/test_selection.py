@@ -24,8 +24,7 @@ def test_polygon_selection_centroid_is_a_point(country_polygons_df):
 
     sel = m._get_data_in_polygon("fields", "p1").pl()
     assert len(sel) > 0
-    # geometry is the clipped polygon; centroid is a real point (regression: they were
-    # once both set to the clipped polygon)
+    # geometry is the clipped polygon; centroid is a point
     assert str(sel["geom"][0]).upper().startswith(("POLYGON", "MULTIPOLYGON"))
     assert str(sel["centroid"][0]).upper().startswith("POINT")
 
@@ -43,7 +42,6 @@ def test_delete_polygon_cleans_up(country_polygons_df):
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
     assert "p1" in m.data_in_drawn_polygons["fields"]
 
-    # regression: this used to raise AttributeError (wrong method name)
     m._handle_update({"type": "change", "name": "draw_features_deleted", "new": [{"id": "p1"}]})
     assert "p1" not in m.drawn_polygons
     assert "p1" not in m.data_in_drawn_polygons["fields"]
@@ -70,7 +68,7 @@ def test_get_data_in_bounds_is_always_a_relation(countries_df):
                      "new": {"zoom": 2.0, "bounds": bounds}})
     assert isinstance(m.get_data_in_bounds("countries"), DuckDBPyRelation)
 
-    # after a filter change (regression: this path used to return a polars frame)
+    # after a filter change
     m._update_filter_property("countries", next(iter(m.filters["countries"])),
                               {"range_lower": -180.0, "range_upper": 0.0})
     sel = m.get_data_in_bounds("countries")
@@ -88,7 +86,7 @@ def test_empty_selection_is_zero_rows_with_schema(countries_df):
     m.add_data("countries", countries_df, selected_by=["polygon", "bounds"])
     m.add_layer("countries", "circle")
 
-    # nothing drawn -> a real relation with 0 rows, NOT None, carrying the selection schema
+    # nothing drawn -> a 0-row relation with the selection schema
     rel = m.get_data_in_polygons("countries")
     assert isinstance(rel, DuckDBPyRelation)
     pdf = rel.pl()
@@ -111,12 +109,11 @@ def test_getters_without_source_name_return_dicts(countries_df):
     m.add_data("countries", countries_df, selected_by=["polygon", "bounds"])
     m.add_layer("countries", "circle")
 
-    # bounds getter used to raise when source_name was omitted; now mirrors the polygon one
+    # source_name may be omitted, as for polygons
     bounds = m.get_data_in_bounds()
     assert set(bounds) == {"countries"}
     assert isinstance(bounds["countries"], DuckDBPyRelation)
-    # pre-interaction: full resolution (the default) covers the whole world, the
-    # current-zoom approximation is empty with the correct schema
+    # before any view: full resolution covers the world, the current-zoom one is empty
     assert len(bounds["countries"].pl()) == len(countries_df)
     assert len(m.get_data_in_bounds(full_resolution=False)["countries"].pl()) == 0
 
@@ -150,7 +147,7 @@ def test_polygon_selection_resolution_and_stability():
     assert len(full) > len(approx)                       # full-res has more rows than binned
     assert int(full["n_geoms_aggregated"].sum()) == len(df)   # every underlying feature present
 
-    # bounds-independence: panning to a tiny viewport must NOT change the polygon selection
+    # panning to a tiny viewport must not change the polygon selection
     m.bounds_wkt = "POLYGON((0 0, 0 1, 1 1, 1 0, 0 0))"
     assert len(m._get_data_in_polygon("pts", "p1").pl()) == len(full)
 
@@ -214,8 +211,7 @@ def test_click_selection_before_any_click_is_zero_rows_with_schema(countries_df)
     m.add_data("countries", countries_df, selected_by=["click"])
     m.current_zoom = 3
 
-    # no click yet -> a real 0-row relation (NOT an error), like get_data_in_polygons
-    # before anything is drawn
+    # no click yet -> a 0-row relation
     rel = m.get_clicked_data("countries")
     assert isinstance(rel, DuckDBPyRelation)
     pdf = rel.pl()
@@ -297,8 +293,7 @@ def test_click_selection_within_meters_override():
     assert len(sel) == 1
     assert sel["geom"][0] == "POINT (0 0)"
 
-    # (2,2) is off-grid: the default (screen-pixel) radius at z5 is too small to reach the
-    # nearest point (~310 km), an explicit radius reaches it
+    # (2,2) is ~310 km off-grid: out of the default radius at z5, within an explicit one
     _click(m, 2.0, 2.0)
     assert len(m.get_clicked_data("pts").pl()) == 0
     sel = m.get_clicked_data("pts", within_meters=350_000).pl()
@@ -387,7 +382,7 @@ def test_get_bounds_polygon(countries_df):
     m.add_data("countries", countries_df, selected_by=["bounds"])
     m.add_layer("countries", "circle")
 
-    # no view yet -> the whole-world bounds (the same fallback get_data_in_bounds uses)
+    # no view yet -> the whole-world bounds
     assert m._get_bounds_polygon() == GLOBAL_MAP_BOUNDS_WKT
 
     # once the viewport is known -> the actual viewport
@@ -419,7 +414,7 @@ def test_get_selected_polygon_and_selection_polygons(countries_df):
                      "new": [{"id": "p2", "geometry": p2_poly}]})
     assert m._get_selection_polygons() == [m.drawn_polygons["p1"], m.drawn_polygons["p2"]]
 
-    # select p1 -> it is the selected one, p2 the not-selected one (a partition of drawn)
+    # select p1 -> p1 selected, p2 not
     m._handle_update({"type": "change", "name": "draw_features_selected",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})
     assert m._get_selected_polygon() == [m.drawn_polygons["p1"]]
@@ -431,9 +426,7 @@ def test_get_selected_polygon_and_selection_polygons(countries_df):
 
 
 def test_full_resolution_bounds_selection_is_never_budgeted():
-    # get_data_in_bounds(full_resolution=True) is a data query: a viewport denser than the
-    # render's feature budget must still return every feature, not the coarser tile a
-    # render would step to (4.6M road segments came back as 4k aggregated bins)
+    # full resolution returns every feature even past the render's feature budget
     from mapso import synthetic
     from mapso.map import Map
 
@@ -469,8 +462,7 @@ def test_selection_is_the_mode_picked_never_what_was_done_last(countries_df):
     every = m.get_selection("countries").pl()
     assert len(every) == len(m.get_data_in_bounds("countries", full_resolution=True).pl()) > 0
 
-    # a click or a drawn polygon does not move the selection off the viewport (there is
-    # no "auto" mode: a stray click used to pin it to that click)
+    # a click or a drawn polygon does not move the selection off the viewport
     _click(m, 2.35, 48.85)
     m._handle_update({"type": "change", "name": "draw_features_created",
                      "new": [{"id": "p1", "geometry": SEA_POLY}]})

@@ -1,26 +1,11 @@
-"""
-Static export: a source's vector tiles as ONE PMTiles file, and a plain HTML page that
-shows it with MapLibre GL JS and the pmtiles protocol - a map with no Python behind it,
-for any static host (GitHub Pages, S3, a CMS that takes a folder).
+"""Static export: a source's vector tiles as one PMTiles file, and an HTML page showing
+it with MapLibre and the pmtiles protocol, for any static host.
 
     m.export_pmtiles("quakes", "site/quakes.pmtiles")
     m.export_html("quakes", "site")          # site/index.html + site/quakes.pmtiles
 
-The tiles are exactly the ones the live map serves (``TileMixin.tile_mvt``: the same
-pyramid level per zoom, feature budget and MVT layers ``features`` / ``centroids``), so
-the page's layers are the map's layers with only the source swapped. What a static page
-gives up: no filters, controls or selections (nothing re-queries the data), no tiles
-deeper than ``max_zoom`` (MapLibre over-zooms the last level), and no re-aggregation
-for a zoom between pyramid levels.
-
-Which tiles: every tile from ``min_zoom`` to ``max_zoom`` that a feature's bounding box
-touches (computed in SQL over the full-resolution parquet), skipping the ones that encode
-empty. The count is ESTIMATED first and the export refuses past ``max_tiles``: tile
-counts grow 4x per zoom, so one zoom too many is the difference between seconds and
-hours.
-
-The ``pmtiles`` package (protomaps' reference writer) is an optional dependency,
-imported only here.
+The tiles are the ones the live map serves. The page has no filters, controls or
+selections. The optional ``pmtiles`` package is imported only here.
 """
 
 from __future__ import annotations
@@ -39,21 +24,15 @@ from mapso.map.config import TILE_FEATURE_BUDGET, TILE_MAX_ZOOM
 from mapso.map.sources.parquet.storage import bbox_sql_from_numbers
 from mapso.map.sources.parquet.tiles import _INTERNAL_COLUMNS, CENTROIDS_LAYER, FEATURES_LAYER
 
-# web mercator's latitude limit: tiles end there
-MAX_LAT = 85.0511287798066
+MAX_LAT = 85.0511287798066  # web mercator's latitude limit
 
-# refuse an export estimated past this many tiles unless max_tiles= says otherwise. A tile
-# takes ~5-50 ms to read and encode, so this is minutes, not hours.
-DEFAULT_MAX_TILES = 20_000
+DEFAULT_MAX_TILES = 20_000  # at ~5-50 ms a tile
 
-# zooms written past the pyramid's top level by default. The first zoom past it already
-# reads full resolution (every feature, unaggregated) and MapLibre over-zooms the last
-# level from there - exact for points. Line and polygon vertices are quantised to the
-# tile's 4096-unit grid, which over-zooming magnifies, so they get two more levels.
+# zooms written past the pyramid's top by default; over-zooming magnifies the quantised
+# vertices of lines and polygons, so they get more
 EXTRA_ZOOMS_POINTS = 1
 EXTRA_ZOOMS_SHAPES = 3
-# a source with no pyramid (every zoom reads full resolution) has no top level to go by
-DEFAULT_MAX_ZOOM_NO_PYRAMID = 10  # lowered to fit max_tiles, see export_pmtiles
+DEFAULT_MAX_ZOOM_NO_PYRAMID = 10
 
 # pinned like the widget's own MapLibre (js/package.json)
 MAPLIBRE_VERSION = "5.3.1"
@@ -95,8 +74,7 @@ def _ranges_sql(from_sql: str, z: int) -> str:
 
 
 def _estimate(con, from_sql: str, z: int) -> tuple[int, int, int]:
-    """(an upper bound on the occupied tiles at zoom z, the summed tiles of every feature
-    range, the tiles of the data's whole extent)."""
+    """(upper bound on occupied tiles, summed tiles of every range, tiles of the extent)."""
     row = con.sql(f"""
         SELECT sum((x1 - x0 + 1) * (y1 - y0 + 1)), min(x0), max(x1), min(y0), max(y1)
         FROM ({_ranges_sql(from_sql, z)})
@@ -120,9 +98,7 @@ def _enumerate(con, from_sql: str, z: int, summed: int, grid: int) -> list[tuple
 
 
 def _occupancy_sql(source) -> str:
-    """What the tile enumeration reads: the full-resolution parquet, whose bounding boxes
-    cover every level's features. A source whose full resolution is not a local file or
-    glob (Overture streams it) falls back to its finest pyramid level."""
+    """What the tile enumeration reads: full resolution, else the finest pyramid level."""
     files = source.layout.parquet_files
     full = files.get("full")
     if isinstance(full, str) and (os.path.exists(full) or "*" in full or "://" in full):
@@ -153,9 +129,7 @@ def _field_type(type_name: str) -> str:
 
 
 def _tile_fields(source, zooms, filter_for) -> dict[str, str]:
-    """{property: TileJSON type} over the relations the tiles are encoded from - an
-    aggregated level and full resolution carry different columns (n_geoms_aggregated,
-    measure sums)."""
+    """{property: TileJSON type} over every relation the tiles are encoded from."""
     bbox = bbox_sql_from_numbers(-180, -90, 180, 90)
     fields: dict[str, str] = {}
     plans = {source.path_for_zoom(z) for z in zooms}
@@ -219,8 +193,7 @@ def export_pmtiles(m, name: str, path, min_zoom: int = 0, max_zoom: int | None =
     occupancy = _occupancy_sql(source)
     estimates = {z: _estimate(con, occupancy, z) for z in range(min_zoom, max_zoom + 1)}
     if not chosen:
-        # the default zoom is a guess, so it gives way to the tile cap: stop at the deepest
-        # zoom that keeps the estimate within max_tiles (an explicit max_zoom raises)
+        # a default max_zoom is lowered to fit max_tiles (an explicit one raises)
         running = 0
         for z in range(min_zoom, max_zoom + 1):
             running += estimates[z][0]
@@ -233,8 +206,7 @@ def export_pmtiles(m, name: str, path, min_zoom: int = 0, max_zoom: int | None =
     estimates = {z: estimates[z] for z in zooms}
 
     def filter_for(z):
-        """(tile filter, time weight, raw filter) at zoom z - the tile handler's SQL, or
-        none of it for an unfiltered snapshot."""
+        """(tile filter, time weight, raw filter) at zoom z."""
         if not filtered:
             return "", "1.0", ""
         return (m._build_source_filter_sql(name, z), m._build_time_weight_sql(name, z),
@@ -252,7 +224,7 @@ def export_pmtiles(m, name: str, path, min_zoom: int = 0, max_zoom: int | None =
             f"max_tiles= if you mean it (at ~5-50 ms a tile)."
         )
 
-    # 2. encode, in tile-id order (a clustered archive)
+    # 2. encode, in tile-id order
     tiles = []
     for z in zooms:
         tiles += [(z, x, y) for x, y in _enumerate(con, occupancy, z, *estimates[z][1:])]
@@ -333,9 +305,8 @@ def export_pmtiles(m, name: str, path, min_zoom: int = 0, max_zoom: int | None =
 # ---- the page -----------------------------------------------------------------------------
 
 def _layer_specs(m, name: str, source_id: str) -> tuple[list[dict], dict[str, str]]:
-    """The MapLibre layer specs (and tooltip templates) of a source's layers, pointed at
-    the PMTiles source. Built from the layers themselves (current style, visibility and
-    client-side filters), so no widget needs to exist."""
+    """The MapLibre layer specs and tooltip templates of a source's layers, pointed at
+    the PMTiles source."""
     from mapso.map.layers.layer import Layer
 
     specs, tooltips = [], {}
@@ -358,9 +329,7 @@ _TEMPLATE_FIELD = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
 
 
 def _referenced_columns(specs: list[dict], templates: dict[str, str]) -> set[str]:
-    """The feature properties a set of layer specs and tooltip templates read: every
-    ["get", col] / ["has", col] in a paint, layout or filter expression, and every
-    {{ col }} in a template."""
+    """The feature properties that layer specs and tooltip templates read."""
     found: set[str] = set()
 
     def walk(node):
@@ -460,8 +429,7 @@ def export_html(m, names, directory, *, title: str | None = None, tooltips: bool
         if not specs:
             raise ValueError(f"export_html: {name!r} has no layers to draw (add_layer first)")
         templates = templates if tooltips else {}
-        # write only what the page reads: the MVT layers its layers draw from, and the
-        # properties their styles, filters and tooltips name (the tiles shrink a lot)
+        # write only the MVT layers and properties the page reads
         options = {"layers": tuple(dict.fromkeys(s["source-layer"] for s in specs)),
                    "columns": sorted(_referenced_columns(specs, templates)), **pmtiles_options}
         summaries[name] = export_pmtiles(m, name, out / file, **options)

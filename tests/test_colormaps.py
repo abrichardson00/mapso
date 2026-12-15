@@ -1,8 +1,4 @@
-"""
-The default palettes have to work on a map: no colour close to white or black, since a
-class drawn in one vanishes into the basemap (black on the default dark-matter style,
-white on positron). helpers.colormap_is_map_safe is the rule; config.COLORMAPS must pass it.
-"""
+"""Default palettes avoid near-white and near-black, which vanish into basemaps."""
 import pytest
 
 from mapso import synthetic
@@ -36,8 +32,7 @@ def test_unmatched_category_colour_is_not_black():
 
 
 def test_numeric_colour_has_a_fallback_for_missing_values():
-    # Overture buildings: most rows have no height, so most aggregated bins have a NULL
-    # mean. The legacy {property, stops} form left those to MapLibre's default (black).
+    # NULL values must not fall back to MapLibre's default black
     import polars as pl
     df = pl.DataFrame({
         "lon": [0.0, 1.0, 2.0, 3.0, 4.0], "lat": [0.0, 1.0, 2.0, 3.0, 4.0],

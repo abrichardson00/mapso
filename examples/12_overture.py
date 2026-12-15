@@ -93,20 +93,15 @@ def places_map(places):
 
 @app.cell
 def _(mo, places):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"Places view bounds: `{places.view_bounds}`")
     return
 
 
 @app.cell
 def places_summary(category_control, pl, places):
-    # JSON-friendly numbers for the view. Re-runs on pan/zoom (references places) and on a
-    # category click in ANY view (references the control). The bounds relation is the
-    # current-zoom render data, so a wide viewport counts the aggregated bins' weights
-    # rather than streaming full resolution; the per-category breakdown comes from the
-    # control's own crossfilter counts (exact: category is a tile dimension), restricted
-    # to the selected categories.
+    # numbers for the view: re-runs on pan/zoom and on a category click in any view.
+    # Counts come from the current-zoom render data, so a wide view doesn't stream.
     _df = places.get_data_in_bounds("places", full_resolution=False).pl()
     _weight = (
         _df["n_geoms_aggregated"].cast(pl.Float64)
@@ -166,8 +161,7 @@ def buildings_map(buildings):
 
 @app.cell
 def _(buildings, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"Buildings view bounds: `{buildings.view_bounds}`")
     return
 

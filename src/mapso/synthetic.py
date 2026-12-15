@@ -1,18 +1,11 @@
 """
-Deterministic synthetic geo datasets for testing and benchmarking the zoom pipeline -
-no large example files to copy between machines.
+Seeded synthetic geo datasets for tests and benchmarks.
 
-Every generator returns a polars DataFrame with:
-  - ``geom``     : WKT text (point / polygon / linestring)
-  - ``category`` : low-cardinality string (a cube dimension), balanced counts
-  - ``region``   : low-cardinality string (a cube dimension)
-  - ``value``    : numeric (a cube measure)
-
-Coordinates are seeded, so a given call always produces the same data.
+Each generator returns a polars DataFrame with ``geom`` (WKT), ``category`` and
+``region`` (low-cardinality strings) and ``value`` (numeric).
 
     from mapso import synthetic
-    df = synthetic.clustered_points(n=5000)
-    m.add_data("pts", df, storage="cube")
+    m.add_data("pts", synthetic.clustered_points(n=5000))
 """
 
 from datetime import datetime, timedelta
@@ -29,11 +22,11 @@ def _uniform_geom(n, rng, bbox):
 CATEGORIES = ["alpha", "beta", "gamma", "delta"]
 REGIONS = ["north", "south", "east", "west"]
 _TS_BASE = datetime(2020, 1, 1)
-TS_SPAN_DAYS = 10  # ts cycles over this many distinct days (balanced, easy to assert)
+TS_SPAN_DAYS = 10  # ts cycles over this many distinct days
 
 
 def _attrs(n: int, rng: np.random.Generator) -> dict:
-    # category/ts are cycled (balanced, easy to assert filter counts); region/value random
+    # category/ts cycle, so filter counts are easy to assert
     return {
         "category": [CATEGORIES[i % len(CATEGORIES)] for i in range(n)],
         "region": rng.choice(REGIONS, n).tolist(),
@@ -51,7 +44,7 @@ def _square(x0: float, y0: float, x1: float, y1: float) -> str:
 
 
 def grid_points(nx: int = 20, ny: int = 20, bbox=(-100, -40, 100, 40)) -> pl.DataFrame:
-    """Regular lattice of points - exact, easy-to-reason-about counts (nx*ny)."""
+    """Regular lattice of nx*ny points."""
     x0, y0, x1, y1 = bbox
     lon, lat = np.meshgrid(np.linspace(x0, x1, nx), np.linspace(y0, y1, ny))
     lon, lat = lon.ravel(), lat.ravel()
@@ -70,7 +63,7 @@ def uniform_points(n: int = 1000, seed: int = 0, bbox=(-180, -85, 180, 85)) -> p
 
 def clustered_points(n: int = 1000, clusters: int = 6, spread: float = 2.0, seed: int = 0,
                      bbox=(-150, -60, 150, 60)) -> pl.DataFrame:
-    """Point-heavy hotspots - the case that stresses aggregation the most."""
+    """Point hotspots, the case that stresses aggregation most."""
     rng = np.random.default_rng(seed)
     cx = rng.uniform(bbox[0], bbox[2], clusters)
     cy = rng.uniform(bbox[1], bbox[3], clusters)
@@ -137,11 +130,7 @@ def mixed(seed: int = 0) -> pl.DataFrame:
 
 def dated_points(n: int = 100_000, seed: int = 0, n_days: int = 1095,
                  bbox=(-180, -85, 180, 85)) -> pl.DataFrame:
-    """Large point set with a high-cardinality DATE column spread over n_days.
-
-    For benchmarking date handling / time filtering as a function of row count:
-        synthetic.dated_points(n=1_000_000)
-    """
+    """Points with a high-cardinality DATE column spread over n_days."""
     rng = np.random.default_rng(seed)
     base = datetime(2020, 1, 1).date()
     return pl.DataFrame({
@@ -154,11 +143,7 @@ def dated_points(n: int = 100_000, seed: int = 0, n_days: int = 1095,
 
 def timestamped_points(n: int = 100_000, seed: int = 0, span_hours: int = 24 * 365,
                        bbox=(-180, -85, 180, 85)) -> pl.DataFrame:
-    """Large point set with a high-cardinality TIMESTAMP column spread over span_hours.
-
-    For benchmarking timestamp handling / time filtering as a function of row count:
-        synthetic.timestamped_points(n=1_000_000)
-    """
+    """Points with a high-cardinality TIMESTAMP column spread over span_hours."""
     rng = np.random.default_rng(seed)
     base = datetime(2020, 1, 1)
     return pl.DataFrame({
@@ -169,8 +154,7 @@ def timestamped_points(n: int = 100_000, seed: int = 0, span_hours: int = 24 * 3
     })
 
 
-# name -> zero-arg generator (default params), for parametrized tests / benchmarks.
-# The large date/timestamp generators above are intentionally excluded (call explicitly).
+# zero-arg generators for parametrized tests (the large dated ones are left out)
 REGISTRY = {
     "grid_points": grid_points,
     "uniform_points": uniform_points,

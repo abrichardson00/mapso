@@ -2,11 +2,8 @@
 Overture source: catalogue pruning, the flattening projection, the streaming guard and
 pyramid caching.
 
-Most of this is offline by design - the parts worth testing are decisions made from
-catalogue METADATA (which files does this viewport need? is it affordable to stream?), and
-those are pure functions over a bbox list. A fake catalogue exercises them with no
-network. The tests that genuinely need Overture are marked `network` and skipped unless
-MAPSO_TEST_NETWORK=1, so the default suite stays hermetic and fast.
+Mostly offline, with a fake catalogue; tests marked `network` run only with
+MAPSO_TEST_NETWORK=1.
 """
 import json
 import os
@@ -30,7 +27,7 @@ network = pytest.mark.skipif(
 LONDON = (-0.25, 51.44, 0.0, 51.56)
 
 
-# ---- bbox arithmetic ------------------------------------------------------------
+# bbox arithmetic
 
 def _part(index, west, south, east, north, rows=1000):
     return PartFile(index=index, url=f"https://example.invalid/part-{index:05d}.parquet",
@@ -61,7 +58,7 @@ def test_bbox_sql_from_numbers_round_trips_through_the_predicate():
     assert "xmin <= 2.0" in bbox and "ymax >= 50.0" in bbox
 
 
-# ---- theme specs ----------------------------------------------------------------
+# theme specs
 
 def test_every_spec_declares_a_role_for_every_projected_column():
     """A column that is selected but given no role is silently dropped from the cube."""
@@ -73,8 +70,7 @@ def test_every_spec_declares_a_role_for_every_projected_column():
 
 
 def test_spec_dimensions_stay_low_cardinality_by_construction():
-    """Guards the mistake that made a London places extract 180MB: a high-cardinality
-    column as a dimension fragments every spatial bin down to single features."""
+    """Theme dimensions stay low-cardinality (a high one fragments every bin)."""
     assert "subcategory" not in THEME_SPECS["places/place"].dimensions
     assert "subcategory" in THEME_SPECS["places/place"].passthrough
     assert THEME_SPECS["buildings/building"].dimensions == ["subtype", "class"]
@@ -89,7 +85,7 @@ def test_resolve_defaults_the_type_and_explains_unknown_themes():
         resolve("buildings", "not_a_type")
 
 
-# ---- the STAC collection's bbox list -----------------------------------------------
+# the STAC collection's bbox list
 
 def _items(n):
     return [{"rel": "item", "href": f"https://stac.overturemaps.org/r/t/x/{i:05d}/{i:05d}.json"}
@@ -113,7 +109,7 @@ def test_collection_bboxes_pair_with_items_with_or_without_an_overall_extent():
         part_bboxes(parts, list(reversed(_items(3))))
 
 
-# ---- the streaming guard (offline, via a fake catalogue) -------------------------
+# the streaming guard (offline, via a fake catalogue)
 
 class _FakeCatalog:
     """Enough OvertureCatalog surface for the guard: bbox -> (files, rows)."""
@@ -196,15 +192,14 @@ def test_guard_falls_back_to_the_configured_bbox_when_given_none():
     assert not src_nobox._can_read_raw(None)
 
 
-# ---- the remote read fragment ----------------------------------------------------
+# the remote read fragment
 
 def test_read_sql_narrows_to_the_intersecting_files():
     src = _guard_source()
     src._spec = THEME_SPECS["buildings/building"]
     sql = src._read_sql(OVERTURE_REMOTE, OvertureSource.bbox_sql_from_numbers(*LONDON))
     assert sql.startswith("(SELECT") and "read_parquet([" in sql
-    # London straddles the meridian, so it lands in 2 of the 36 fake strips - the point
-    # is that the read is pruned to them and not to the whole catalogue
+    # London straddles the meridian: 2 of the 36 fake strips, not the whole catalogue
     n_files = sql.count("https://example.invalid")
     assert 0 < n_files <= 2 < len(src._catalog.files)
     # and the nested Overture columns are flattened on the way through
@@ -235,7 +230,7 @@ def test_read_sql_delegates_local_tile_paths_to_the_parent():
     assert src._read_sql("/tmp/z6.parquet") == "read_parquet('/tmp/z6.parquet')"
 
 
-# ---- storage configuration -------------------------------------------------------
+# storage configuration
 
 def test_tiles_local_requires_a_bbox():
     m = Map()
@@ -256,9 +251,7 @@ def _signature_source(storage=None, policy=None):
 
 
 def test_build_signature_tracks_settings_that_change_the_tiles():
-    """A pyramid cached under a different cutoff/policy is stale even though its files are
-    all present and its bbox covers the request - the bug that made z14 keep rendering an
-    aggregated tile after the cutoff default changed."""
+    """A pyramid cached under a different cutoff or full_res setting is stale."""
     base = _signature_source()._build_signature()
     assert _signature_source()._build_signature() == base
 
@@ -270,15 +263,14 @@ def test_build_signature_tracks_settings_that_change_the_tiles():
 
 
 def test_build_signature_ignores_render_time_guard_settings():
-    """Guard thresholds gate reads, not builds - tuning them must not discard a pyramid."""
+    """Guard thresholds gate reads, not builds: tuning them keeps the pyramid."""
     base = _signature_source()._build_signature()
     tweaked = _signature_source(OvertureStorage(max_stream_files=2, max_stream_area=1.0))
     assert tweaked._build_signature() == base
 
 
 def test_build_signature_captures_policy_calibration():
-    """DensityPolicy bakes the mapso.config constants into instance attributes, so tuning
-    TARGET_BIN_PX_NONPOINT / MAX_FEATURES_PER_BIN invalidates the cache too."""
+    """Tuning DensityPolicy's calibration invalidates the cache."""
     from mapso.simplification.policies import DensityPolicy
 
     base = _signature_source(policy=DensityPolicy())._build_signature()
@@ -288,12 +280,11 @@ def test_build_signature_captures_policy_calibration():
 
 
 def test_pyramid_stops_at_zoom_12_by_default():
-    """Deeper levels approach full resolution, which streaming already covers, so they
-    mostly cost disk - a London places extract went 115MB -> 38MB at this cutoff."""
+    """The pyramid stops at z12 by default; deeper zooms stream."""
     assert OvertureStorage().stream_cutoff_zoom == 12
 
 
-# ---- freshness -------------------------------------------------------------------
+# freshness
 
 def test_pinned_release_never_touches_the_network():
     from mapso.map.sources.overture import catalog as cat
@@ -309,8 +300,7 @@ def test_pinned_release_never_touches_the_network():
 
 
 def test_latest_is_never_served_from_cache(tmp_path, monkeypatch):
-    """Caching the root catalogue would hide a new Overture release behind an unchanged
-    cache key - so a rerun must re-ask what 'latest' means, every time."""
+    """The root catalogue is re-fetched every run, so a new release is seen."""
     from mapso.map.sources.overture import catalog as cat
 
     monkeypatch.setenv("MAPSO_CACHE_DIR", str(tmp_path))
@@ -357,7 +347,7 @@ def test_fetch_raises_when_offline_with_nothing_cached(tmp_path, monkeypatch):
         cat.resolve_release("latest")
 
 
-# ---- integration (network) -------------------------------------------------------
+# integration (network)
 
 @network
 def test_catalogue_prunes_london_buildings_to_a_handful_of_files():

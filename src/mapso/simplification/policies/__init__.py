@@ -1,7 +1,4 @@
-"""
-Simplification policies: one module per scheme. A new scheme is a new module here plus a
-`POLICIES` entry; the registry is how a policy can be selected by name.
-"""
+"""Simplification policies, one module per scheme, selectable by name via `POLICIES`."""
 
 from mapso.simplification.policies.density import DensityPolicy
 from mapso.simplification.policies.legacy import LegacyPolicy

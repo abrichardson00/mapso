@@ -1,12 +1,4 @@
-"""
-Shared test helpers, importable as `testutil` from any test folder (tests/ is on the
-pytest pythonpath).
-
-The source-variation registry below is the single source of truth for the test matrix:
-add a new source by giving it a `storage=` value and listing it here. Universal
-invariants apply to everything in VARIATIONS; the capability lists gate the stronger
-invariants to the sources that actually promise them.
-"""
+"""Shared test helpers, importable as `testutil` from any test folder."""
 import json
 
 from mapso import synthetic
@@ -15,15 +7,12 @@ from mapso.map import Map
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT as GLOBAL_WKT
 from mapso.simplification import DensityPolicy, SimplificationPolicy, ZoomPlan
 
-# Aggregation tests pin the bin size so they exercise real aggregation regardless of the
-# global TARGET_BIN_PX default (which is a tuning knob the app author may change freely -
-# doing so must NOT break the test suite). Pass this via build_source(..., simplification=).
+# a pinned bin size, so aggregation tests don't depend on the global TARGET_BIN_PX
 AGG_POLICY = DensityPolicy(target_bin_px=24)
 
 
 class FixedPlanPolicy(SimplificationPolicy):
-    """A density-independent pyramid (fixed min/max zoom, pinned bin sizes) so render-cache
-    tests get a known tile set regardless of the synthetic data's density."""
+    """A fixed pyramid (min/max zoom, bin sizes), independent of the data's density."""
 
     def __init__(self, min_zoom: int = 0, max_zoom: int = 8, target_bin_px: float = 24,
                  target_bin_px_nonpoint: float | None = None, max_features_per_bin: int | None = None):
@@ -56,9 +45,7 @@ DATASETS = {
     "lines": synthetic.lines(n=150),
 }
 
-# --- source-variation registry (THE test matrix) -----------------------------------
-# There is now a single unified ParquetSource behind every `storage=` value; the registry
-# is kept (rather than inlined) so extra variations can be re-added and swept generically.
+# --- source-variation registry (the test matrix) -----------------------------------
 VARIATIONS = ["parquet", "geoparquet"]              # universal invariants apply to all
 CONSERVES_FEATURES = ["parquet", "geoparquet"]      # promises: no features vanish across zoom
 EXACT_AGGREGATED_FILTER = ["parquet", "geoparquet"]  # promises: filtering an aggregated view is exact

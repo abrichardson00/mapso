@@ -35,8 +35,8 @@ def intro(mo):
 def build_map(Map, dataset):
     m = Map()
     m.add_data("quakes", str(dataset("earthquakes")))
-    # the page draws these layers as they are styled here. The tiles carry only the
-    # columns the layers and tooltips read, so a short tooltip keeps the file small.
+    # the page draws these layers as styled here; tiles carry only the columns the
+    # layers and tooltips read, so a short tooltip keeps the file small
     m.add_circle_layer(
         "quakes", colormap=["#adb8b7", "#2c877e"], color_by="Depth", size=2, size_by="Magnitude",
         opacity=0.5, tooltip=["Place", "DateTime", "Magnitude", "Depth"],
@@ -52,17 +52,14 @@ def show_map(m):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def export(m, mo):
-    # temp/ is gitignored. Every tile from z0 to one past the pyramid's top level is
-    # encoded (MapLibre over-zooms the last one); a guard refuses exports estimated past
-    # max_tiles. Active server-side filters apply (filtered=False snapshots every row).
+    # active filters apply (filtered=False exports every row); temp/ is gitignored
     site = mo.notebook_dir().parent / "temp" / "static_embed"
     result = m.export_html("quakes", site, title="California earthquakes")
     summary = result["pmtiles"]["quakes"]

@@ -1,21 +1,11 @@
 """
-Simplification policies: pluggable strategies that decide, from a one-time scan of a
-dataset, HOW MUCH to simplify at each zoom.
-
-A policy maps a `DatasetStats` -> `ZoomPlan` (which zoom levels to pre-simplify, plus the
-per-family bin size - points vs lines/polygons - and polygon tolerance at each zoom).
-Swapping the policy is how we trial and benchmark different simplification approaches
-without touching the sources:
+Simplification policies decide how much to simplify at each zoom: a policy maps
+`DatasetStats` to a `ZoomPlan` (zoom levels, bin sizes, tolerances). `backends/` run it.
 
     m.add_data("d", df, simplification=DensityPolicy(target_per_bin=4))
 
-`DensityPolicy` is the default: the amount of simplification is a continuous function of
-the dataset's spatial density and the zoom level (no hard dataset-size threshold).
-`LegacyPolicy` keeps the old count-heuristic behaviour for comparison.
-
-`policies/` holds one module per scheme; `backends/` holds the compute engines that
-execute a plan against a dataset (the DuckDB stats scan + per-zoom simplification
-cascade today; e.g. Spark SQL + Sedona later - essentially the same geometry functions).
+`DensityPolicy` (the default) scales simplification with spatial density and zoom;
+`LegacyPolicy` is the old count heuristic, for comparison.
 """
 
 from mapso.simplification.base import (

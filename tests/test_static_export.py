@@ -1,8 +1,4 @@
-"""Static export (mapso/map/static_export.py): a source's vector tiles as one PMTiles file
-(Map.export_pmtiles), and a plain MapLibre page showing it (Map.export_html). The tiles
-are read back with the pmtiles package's reader and decoded with GDAL's MVT driver (an
-independent decoder). The page itself is checked in a browser by
-scripts/check_static_embed.py."""
+"""Map.export_pmtiles and Map.export_html; tiles are decoded with GDAL's MVT driver."""
 
 import gzip
 import json
@@ -40,7 +36,7 @@ def decode(gdal, tile: bytes, layer: str, z: int, x: int, y: int, tmp_path) -> l
         if "layer" in str(err).lower():
             return []
         raise
-    # OGC_FID / mvt_id are GDAL's (a row number, the absent feature id), not tile properties
+    # OGC_FID / mvt_id are GDAL's, not tile properties
     return [{k: v for k, v in zip(rel.columns, row, strict=True) if k not in ("OGC_FID", "mvt_id")}
             for row in rel.fetchall()]
 
@@ -112,8 +108,7 @@ def test_export_pmtiles_zoom_range_and_layers(points_map, gdal, tmp_path):
     assert [layer["id"] for layer in metadata["vector_layers"]] == [CENTROIDS_LAYER]
     assert set(metadata["vector_layers"][0]["fields"]) <= {"category", "n_geoms_aggregated", "geom_type"}
     (z, x, y), mvt = next(iter(tiles.items()))
-    # no features layer (its name is a protobuf string in the tile; asking GDAL for a
-    # layer a tile lacks can crash it)
+    # no features layer (checked by bytes: GDAL can crash on a missing layer)
     assert FEATURES_LAYER.encode() not in mvt and CENTROIDS_LAYER.encode() in mvt
     rows = decode(gdal, mvt, CENTROIDS_LAYER, z, x, y, tmp_path)
     assert rows and {"category", "n_geoms_aggregated"} <= set(rows[0]) <= {"geom", "category", "n_geoms_aggregated", "geom_type"}
@@ -123,7 +118,7 @@ def test_export_pmtiles_refuses_too_many_tiles(points_map, tmp_path):
     with pytest.raises(ValueError, match=r"max_tiles=10\b.*lower max_zoom"):
         points_map.export_pmtiles("pts", tmp_path / "x.pmtiles", max_zoom=12, max_tiles=10)
     assert not (tmp_path / "x.pmtiles").exists()
-    # the DEFAULT max zoom is a guess, so it gives way to the cap instead of raising
+    # a default max zoom is lowered to fit the cap instead of raising
     summary = points_map.export_pmtiles("pts", tmp_path / "y.pmtiles", max_tiles=3)
     assert summary["max_zoom"] < default_max_zoom(points_map.sources["pts"])
     assert summary["candidates"] <= 3

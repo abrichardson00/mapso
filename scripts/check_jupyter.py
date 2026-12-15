@@ -14,10 +14,7 @@ Run (it starts and stops its own server):
 
     uv run --with jupyterlab --with playwright python scripts/check_jupyter.py [screenshot_dir]
 
-Playwright needs a Chromium: its own download (`uv run --with playwright playwright
-install chromium`), or set MAPSO_CHROME to an existing binary. JupyterLab finds the
-anywidget / ipywidgets frontend extensions in the PROJECT environment, which `uv run
---with` keeps apart from its own: JUPYTER_PATH is pointed at it here.
+MAPSO_CHROME points Playwright at an existing Chromium binary.
 """
 
 import json
@@ -61,8 +58,7 @@ def free_port():
 
 
 def jupyter_path():
-    """Every share/jupyter next to a site-packages on sys.path: the project venv's holds
-    the anywidget and @jupyter-widgets labextensions."""
+    """Every share/jupyter next to a site-packages on sys.path (for the widget labextensions)."""
     found = []
     for entry in sys.path:
         p = Path(entry)
@@ -181,8 +177,7 @@ def count_of(text):
 
 
 def main():
-    # JupyterLab may autosave the run notebook (outputs and all) and leaves checkpoints:
-    # put both back as they were afterwards
+    # JupyterLab may autosave the notebook and leave checkpoints: restore both afterwards
     notebook = ROOT / NOTEBOOK
     original = notebook.read_bytes()
     checkpoints = notebook.parent / ".ipynb_checkpoints"
@@ -253,8 +248,8 @@ def main():
             print(f"polygon drawn: {n_poly:,} quakes inside")
             lab.shot("02_polygon")
 
-            # ---- click: the click table follows. Finishing the polygon with a double-click
-            # was a click too (on its last vertex), so wait for THIS click's point
+            # ---- click: the click table follows. The polygon's closing double-click was a
+            # click too, so wait for this click's point
             click_expr = "m.new_click is not None and [float(v) for v in m.new_click]"
             time.sleep(2)  # let that click land first
             first = lab.val(click_expr)
@@ -282,7 +277,8 @@ def main():
             n2 = count_of(lab.wait_text('"viewport", render',
                                         lambda t: (count_of(t) or 10**9) < n1,
                                         label="viewport table after the brush"))
-            print(f"DateTime brush: tiles v{version0} -> v{lab.val('m._tile_versions[\"quakes\"]')}, "
+            version1 = lab.val('m._tile_versions["quakes"]')
+            print(f"DateTime brush: tiles v{version0} -> v{version1}, "
                   f"quakes in view {n1:,} -> {n2:,}")
             time.sleep(2)
             assert lab.map_shot() != before, "the map did not redraw after the brush"

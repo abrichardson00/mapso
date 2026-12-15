@@ -11,13 +11,8 @@ async def setup():
     import marimo as mo
 
     WASM = sys.platform == "emscripten"
-    # Where this notebook's public/ folder (the mapso wheel, the tile set) is served from.
-    # Natively it is the folder next to the notebook. In a plain WASM export
-    # (`marimo export html-wasm`) it sits next to the page, and notebook_location() is the
-    # page's URL. In a marimo-studio WASM view the notebook runs in a worker started from a
-    # data: URL, so notebook_location() is that data: URL and public/ can't be reached
-    # from it: scripts/export_wasm_demo.py writes the absolute URL here when it exports one
-    # (as it does for 08_earthquakes).
+    # where public/ (the tile set) is served from. In a marimo-studio WASM view
+    # notebook_location() is a data: URL, so scripts/export_wasm_demo.py writes it in.
     PUBLIC_URL = None
     public = PUBLIC_URL or str(mo.notebook_location() / "public")
     if WASM:
@@ -26,19 +21,10 @@ async def setup():
                 "this notebook can't find its public/ folder: set PUBLIC_URL to the URL it "
                 "is served at (scripts/build_docs.py does, for the Studio view)"
             )
-        # mapso is not on PyPI: its wheel is served from public/ (see
-        # scripts/export_wasm_demo.py). Installed without its dependency list - that names
-        # marimo-studio[deno] and friends, which have no Pyodide build and the map doesn't
-        # need - so its runtime dependencies are listed here (Pyodide's own builds of the
-        # compiled ones).
+        # mapso from PyPI
         import micropip
 
-        await micropip.install([
-            "duckdb", "polars", "pyarrow", "shapely", "numpy", "pandas", "matplotlib",
-            "geopandas", "traitlets", "anywidget==0.9.19", "maplibre==0.3.5", "pypalettes",
-            "fsspec",  # range reads of the tile set (mapso.map.range_fs)
-        ])
-        await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl", deps=False)
+        await micropip.install("mapso")
     return WASM, mo, public
 
 
@@ -83,8 +69,7 @@ def build_map(tiles):
     _ = m.add_layer("events", "circle", properties={"color": {"value": "Hokusai1", "by": "category"}})
     _ = m.add_filter("events", "category", filter_type="multiselect")
     _ = m.add_filter("events", "ts", filter_type="range")
-    # a marimo state getter: a cell that references it (by this global name) re-runs on
-    # every filter change, whichever view or code made it
+    # a cell that references this global name re-runs on every filter change
     filters_changed = m.filters_changed
     return filters_changed, m
 
@@ -103,16 +88,14 @@ def events_map(m):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def in_view(filters_changed, m, mo):
-    # re-runs on every pan and zoom (it references m) and on every filter change (it
-    # references filters_changed) - a plain DuckDB query over the viewport
+    # re-runs on every pan, zoom and filter change
     filters_changed()
     _by_category = m.get_data_in_bounds("events", full_resolution=False).aggregate(
         "category, CAST(round(sum(n_geoms_aggregated)) AS BIGINT) AS events", "category"

@@ -1,15 +1,5 @@
-"""
-Layer styling after a layer is added: what can be changed per layer type
-(``STYLE_ARGS``), how ``Map.update_layer`` maps its friendly arguments onto layer
-properties, and the state a layer control (``mapso.widget.controls.LayerControl``) shows.
-
-The arguments are the ones ``add_*_layer`` take (``color``, ``colormap``, ``color_by``,
-``opacity``, ``size``/``size_by``, ``width``/``width_by``, ``height``/``height_by``,
-``weight``/``weight_by``, ``text_by``) plus ``visible``. Which property an argument sets
-depends on the layer type (``size`` is a circle's radius but a text layer's font size),
-so the table below is the single place that says so - both ``update_layer`` and the
-control are built from it.
-"""
+"""Layer styling after a layer is added: which argument sets which property per layer
+type, as used by ``Map.update_layer`` and the layer control."""
 
 from __future__ import annotations
 
@@ -34,11 +24,9 @@ from mapso.map.layers import (
 if TYPE_CHECKING:
     from mapso.map import Map
 
-# colours sampled per colormap for a control's swatch
-SWATCH_COLORS = 7
+SWATCH_COLORS = 7  # colours sampled per colormap for a control's swatch
 
-# a layer's first blend (a two-colour colormap) before it has had one: both ends of its
-# palette, so switching a control from a palette to a blend keeps the look
+# a layer's first blend: both ends of its palette
 def default_blend(palette: str = COLORMAPS[0]) -> list[str]:
     colors = colormap_colors(palette) or colormap_colors(COLORMAPS[0])
     return [colors[0], colors[-1]]
@@ -46,9 +34,7 @@ def default_blend(palette: str = COLORMAPS[0]) -> list[str]:
 
 @dataclass(frozen=True)
 class SizeSpec:
-    """One numeric property a layer control offers: the update_layer argument that sets
-    it, the layer property behind it, a slider range, and whether it can be graded by a
-    column (the argument ``{arg}_by``)."""
+    """One numeric property a layer control offers, with its slider range."""
 
     arg: str
     prop: str
@@ -86,8 +72,7 @@ LAYER_TYPE_LABELS = {
     "fill": "Fill",
     "fill extrusion": "3D extrusion",
 }
-# which types draw something for each geometry family: circles, heatmaps and labels sit on
-# a feature's centroid, so they suit every family; lines and fills need the real shapes
+# circles, heatmaps and labels sit on a centroid, so they suit every family
 TYPES_FOR_FAMILY = {
     "POINT": ("circle", "heatmap", "text"),
     "LINE": ("line", "circle", "heatmap", "text"),
@@ -105,8 +90,7 @@ def layer_type_of(layer: Layer) -> str:
 
 
 def layer_types_for(source) -> list[str]:
-    """The layer types that draw something for a source, from its geometry types (every
-    type when they are unknown)."""
+    """The layer types that draw something for a source's geometry types (all if unknown)."""
     col = getattr(source, "columns", {}).get("geom_type") or {}
     values = col.get("distinct_values")
     families = {_FAMILY_OF.get(str(v).upper()) for v in (list(values) if values is not None else [])}
@@ -118,9 +102,7 @@ def layer_types_for(source) -> list[str]:
 
 
 def carry_style(old: Layer, new: Layer, variants: dict[str, Layer]) -> None:
-    """Start a newly made layer of another type from the old one's look: its colour (a
-    heatmap takes the palette; leaving a heatmap, the colour column comes from another
-    type the layer has been), opacity, visibility and remembered colours."""
+    """Start a new layer of another type from the old one's colour, opacity and visibility."""
     for attr in ("_last_colormap", "_last_solid", "_last_blend", "_last_color_by"):
         if hasattr(old, attr):
             setattr(new, attr, getattr(old, attr))
@@ -140,8 +122,7 @@ def carry_style(old: Layer, new: Layer, variants: dict[str, Layer]) -> None:
 
 
 def fades_opacity(layer: Layer) -> bool:
-    """Whether the layer's opacity can be graded by a column (`opacity_by`): MapLibre's
-    heatmap-opacity and fill-extrusion-opacity are not data-driven."""
+    """Whether `opacity_by` applies: heatmap and extrusion opacity aren't data-driven."""
     return not isinstance(layer, (HeatmapLayer, FillExtrusionLayer))
 
 
@@ -153,8 +134,7 @@ def size_specs(layer: Layer) -> list[SizeSpec]:
 
 
 def colormap_colors(value: Any) -> tuple[str, ...] | None:
-    """A colormap's colours, sampled evenly (for a swatch), or None if `value` is not a
-    colormap (a pypalettes name, or a blend: a list of colours) - i.e. a solid colour."""
+    """A colormap's colours, sampled evenly, or None if `value` is a solid colour."""
     if isinstance(value, (list, tuple)):
         value = tuple(value)
     elif not isinstance(value, str):
@@ -189,10 +169,9 @@ def to_hex(color: Any) -> str | None:
 # ---- applying update_layer's arguments --------------------------------------------------
 
 def property_changes(layer: Layer, changes: dict[str, Any]) -> list[tuple[str, Any, Any]]:
-    """
-    ``update_layer``'s arguments as ``(property, value, by)`` updates for ``layer``, where
-    ``KEEP`` leaves a part as it is. Raises ValueError for an argument the layer type does
-    not have (a line has no ``size``), naming the ones it does.
+    """``update_layer``'s arguments as ``(property, value, by)`` updates (``KEEP`` = as is).
+
+    Raises ValueError for an argument the layer type does not have.
     """
     from mapso.map.layers.layer import KEEP
 
@@ -238,9 +217,6 @@ def _color_change(layer: Layer, changes: dict[str, Any]) -> tuple[Any, Any]:
     - ``color_by=None`` or a solid ``color`` alone makes it one colour: ``color``, the last
       solid colour the layer had, or the first colour of its colormap;
     - ``colormap`` alone swaps the palette and keeps what it grades by.
-
-    The layer remembers its last colormap and solid colour, so switching between graded
-    and solid in a control comes back to what was there.
     """
     from mapso.map.layers.layer import KEEP
 
@@ -285,10 +261,8 @@ def _color_change(layer: Layer, changes: dict[str, Any]) -> tuple[Any, Any]:
 # ---- what a layer control shows ---------------------------------------------------------
 
 def column_options(map: Map, source_name: str) -> dict[str, list[dict]]:
-    """The columns a layer on this source can be styled by: ``color`` (categorical with
-    scanned values, or numeric with a scanned range), ``numeric`` (sizes) and ``any``
-    (text labels). Internal bookkeeping columns are left out; the aggregation count is
-    offered as "feature count"."""
+    """The columns a layer on this source can be styled by: ``color``, ``numeric`` (sizes)
+    and ``any`` (text labels)."""
     source = map.sources[source_name]
     hidden = map._TOOLTIP_HIDDEN_COLUMNS
     out: dict[str, list[dict]] = {"color": [], "numeric": [], "any": []}
@@ -309,9 +283,7 @@ def column_options(map: Map, source_name: str) -> dict[str, list[dict]]:
 
 
 def _keep_option(options: list[dict], column, source) -> None:
-    """Offer a column a layer already uses although the source's stats don't list it -
-    a dynamic source's stats follow its current data, and an empty (or one-row) frame
-    lists fewer columns: the control would otherwise show the layer as not graded."""
+    """Offer a column a layer uses even if the source's stats lack it (an empty dynamic frame)."""
     if column is not None and column not in source.columns \
             and column not in {o["value"] for o in options}:
         options.append({"value": column, "label": column})
@@ -346,7 +318,6 @@ def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
     else:
         colormap = palette
         solid = to_hex(value) or colormap_colors(colormap)[0]
-    # the column a control grades by when it switches from one colour back to a ramp
     last_by = graded_by or getattr(layer, "_last_color_by", None)
     if last_by not in by_values:
         last_by = next(iter(o["value"] for o in columns["color"]), None)
@@ -382,10 +353,8 @@ def layer_state(map: Map, source_name: str, layer: Layer) -> dict:
             "ramp_only": ramp_only,
             "by": graded_by,
             "by_options": [] if ramp_only else columns["color"],
-            # a palette NAME or a blend (a list of colours): what the layer is drawn with
             "colormap": colormap,
-            # what each kind of colouring would come back to: the last palette name and
-            # blend the layer had, its last solid colour, the last column it was graded by
+            # what each kind of colouring comes back to
             "palette": palette,
             "blend": blend,
             "solid": solid,
@@ -416,8 +385,7 @@ def layers_state(map: Map) -> list[dict]:
 
 
 def colormap_swatches(map: Map) -> list[dict]:
-    """The colormaps a control offers - the map-safe defaults, plus any other one a layer
-    uses - each with sampled colours for its swatch."""
+    """The colormaps a control offers (the defaults plus any a layer uses), with swatches."""
     names = list(COLORMAPS)
     for layers in map.layers.values():
         for layer in layers.values():

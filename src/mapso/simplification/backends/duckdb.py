@@ -1,18 +1,6 @@
 """
-DuckDB compute backend: the engine-specific stages of the simplification pipeline,
-executed as DuckDB (spatial extension) SQL on the shared in-memory connection:
-
-- `scan_stats`: the one-time sampled scan feeding a SimplificationPolicy its DatasetStats
-- `densest_bin`: the clustering probe (max features in any cell of the per-family
-  placement grid: points by centroid, lines/polygons by bbox center)
-- `build_zoom_tables`: the per-zoom cascaded simplification, filling the shared `zooms`
-  schema with one table per zoom level (the source spills those to parquet afterwards).
-  Features bin on per-family grids (points on the point scale, lines/polygons on their
-  own, usually coarser scale), so `lon_bin`/`lat_bin` are family-local grid indices
-
-The SQL here uses only ST_* spatial functions plus plain SQL aggregates, so a backend on
-a different engine (e.g. Spark SQL + Sedona, which exposes essentially the same geometry
-functions) can implement the same SimplificationBackend interface.
+DuckDB compute backend: the stats scan, densest-bin probe and zoom cascade as DuckDB
+spatial SQL, filling the `zooms` schema with one table per zoom level.
 """
 
 import time
@@ -28,8 +16,7 @@ __all__ = ["DuckDBBackend"]
 
 
 def _family_expr(geom_type_col: str = "geom_type") -> str:
-    """SQL mapping a duckdb geometry-type string to a coarse family used for grouping and
-    for picking the per-group geometry reducer."""
+    """SQL mapping a geometry type to its family (POINT, LINE, POLYGON, OTHER)."""
     return f"""CASE
         WHEN {geom_type_col} IN ('POINT', 'MULTIPOINT') THEN 'POINT'
         WHEN {geom_type_col} IN ('LINESTRING', 'MULTILINESTRING') THEN 'LINE'
@@ -39,10 +26,10 @@ def _family_expr(geom_type_col: str = "geom_type") -> str:
 
 
 def _placement_exprs() -> tuple[str, str]:
-    """SQL (x, y) placement coordinates for bin assignment: points keep the centroid
-    (unchanged behaviour - a point's bbox center is the point itself), other families use
-    the bbox center, which always lies inside the feature's extent (a centroid can fall
-    outside its own geometry, e.g. in a horseshoe polygon's opening or a hole)."""
+    """SQL (x, y) for bin assignment: a point's centroid, else the bbox center.
+
+    A centroid can fall outside its own geometry (a horseshoe, a hole).
+    """
     fam = _family_expr("geom_type")
     return (
         f"CASE WHEN {fam} = 'POINT' THEN ST_X(centroid) ELSE (ST_XMin(geom) + ST_XMax(geom)) / 2 END",
@@ -51,18 +38,13 @@ def _placement_exprs() -> tuple[str, str]:
 
 
 def _bin_divisor_expr(bin_lengths: dict[str, float]) -> str:
-    """SQL CASE mapping a row's geom_family to its bin length (degrees) - the per-family
-    bin grids. `bin_lengths` must cover every family (see FAMILIES)."""
+    """SQL CASE mapping a row's geom_family to its bin length in degrees."""
     cases = " ".join(f"WHEN '{f}' THEN {b}" for f, b in bin_lengths.items())
     return f"CASE geom_family {cases} ELSE {bin_lengths['OTHER']} END"
 
 
 def _group_measure_parts(measures: list[str], passthrough: list[str], from_base: bool) -> list[str]:
-    """Aggregate fragments for measures / passthrough / count.
-
-    Base rows hold raw values and n_geoms_aggregated = 1; cascade rows hold the
-    already-aggregated `_sum` / count, so the two cases differ only here.
-    """
+    """Aggregate fragments for measures, passthrough and count (from base or a tile)."""
     parts = []
     for m in measures:
         if from_base:
@@ -73,8 +55,7 @@ def _group_measure_parts(measures: list[str], passthrough: list[str], from_base:
             parts.append(f"SUM({m}_sum) / NULLIF(SUM(n_geoms_aggregated), 0) AS {m}")
     for p in passthrough:
         parts.append(f"MODE({p}) AS {p}" if from_base else f"arg_max({p}, n_geoms_aggregated) AS {p}")
-    # cast the SUM back to BIGINT: SUM(INT) is HUGEINT, which the column scan reads as a
-    # decimal and chokes on.
+    # SUM(INT) is HUGEINT, which the column scan chokes on
     parts.append("CAST(SUM(n_geoms_aggregated) AS BIGINT) AS n_geoms_aggregated")
     return parts
 
@@ -84,7 +65,7 @@ class DuckDBBackend(SimplificationBackend):
 
     def __init__(self, con: DuckDBPyConnection):
         from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
-        self.con = ensure_spatial(con)  # every stage is ST_*
+        self.con = ensure_spatial(con)
 
     def scan_stats(self, name: str) -> DatasetStats:
         t = time.perf_counter()
@@ -121,8 +102,7 @@ class DuckDBBackend(SimplificationBackend):
         )
 
     def densest_bin(self, name: str, bin_lengths: dict[str, float]) -> int:
-        """Max features in any cell of the per-family placement grid (same placement and
-        grid as build_zoom_tables, so the probe measures the tiles' actual occupancy)."""
+        """Max features in any cell of the same grid build_zoom_tables bins on."""
         place_x, place_y = _placement_exprs()
         divisor = _bin_divisor_expr(bin_lengths)
         return self.con.sql(f"""
@@ -174,21 +154,17 @@ class DuckDBBackend(SimplificationBackend):
                 source_table = name
                 from_base = True
 
-            # per-family bin grids: points on the point scale, lines/polygons on theirs
             bin_lengths = {f: plan.bin_length(zoom, f) for f in FAMILIES}
             tol = plan.simplify_tolerance(zoom)
 
             time_cols = list(time_buckets)
-            # columns we recompute below, so `* EXCLUDE` doesn't shadow them
+            # recomputed below
             exclude = ["area", "geom_type"] + time_cols
             if not from_base:
                 exclude += ["lon_bin", "lat_bin", "geom_family"]
             exclude_sql = ", ".join(exclude)
 
-            # date_trunc() returns a TIMESTAMP even for a DATE: cast those back, so a column
-            # keeps ONE type across full.parquet and every tile (stats compare the two in
-            # Python, and date vs datetime doesn't compare). Lossless - DATE buckets are
-            # day-or-coarser.
+            # date_trunc() turns a DATE into a TIMESTAMP: cast back, so tiles match full.parquet
             bucketed = "".join(
                 f"CAST(date_trunc('{time_buckets[c]}', {c}) AS DATE) AS {c}, "
                 if base_types.get(c) == "DATE"
@@ -199,26 +175,12 @@ class DuckDBBackend(SimplificationBackend):
             group_keys = ", ".join(["lon_bin", "lat_bin", "geom_family"] + dimensions)
             select_parts = list(dimensions) + _group_measure_parts(measures, passthrough, from_base)
 
-            # POINT groups are drawn as the count-weighted point (_wpoint) and never need a
-            # union, so they are grouped in a SEPARATE branch without ST_Union_Agg (exact,
-            # because geom_family is a group key). Merely having the aggregate in the SELECT
-            # costs every group a union state - points filtered out of it included - and on
-            # a dense point source that is the whole build's memory: 13M points made the
-            # first zoom level blow past 8 GB, and at 3M points the union column alone added
-            # ~1.4 GB (4.2 GB vs 2.8 GB peak). Those states come from GEOS, outside DuckDB's
-            # buffer manager, so memory_limit can't cap them and they can't spill to disk.
+            # Points are grouped in a separate branch with no ST_Union_Agg: a GEOS union
+            # state per group lives outside DuckDB's memory_limit and can't spill.
             #
-            # Optional per-group detail budget (lines/polygons only): just the N largest
-            # members (ST_Length for lines, ST_Area for polygons) join the DRAWN union.
-            # Counts and measures still aggregate over every member (no FILTER on them), so
-            # feature conservation, exact filtering and density encoding stay exact.
-            #
-            # Above the base level a member is a whole group of the level below - one
-            # multi-part union - so ranking members alone bounds nothing: every part of every
-            # kept union would be redrawn, and a dense line network kept millions of sub-pixel
-            # parts all the way up (Overture roads: z4 had 5.9M parts, 12M vertices, 10 MB
-            # tiles). There each member is also trimmed to its N largest PARTS, so a drawn
-            # group holds at most N x N parts at any level.
+            # Detail budget: only the N largest members join the drawn union (counts and
+            # measures cover all). Above the base level each member is also trimmed to its
+            # N largest parts, since a member is then a whole multi-part union.
             top_n = plan.max_features_per_bin
             if top_n:
                 def size(g):

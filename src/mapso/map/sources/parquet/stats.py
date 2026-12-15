@@ -1,11 +1,6 @@
 """
-Column statistics: per-column min/max, histograms, quantiles, distinct values and a
-default filter type - what layers use for data-driven colour/size and what add_filter
-uses to pick a filter type. Plus the geometry-type census.
-
-``scan_column_stats`` is a plain function over any pair of FROM fragments (the
-full-resolution data and, optionally, the most-aggregated tile), so a source reads it off
-its parquet, its in-memory tables or a registered frame alike.
+Column statistics (min/max, histograms, quantiles, distinct values, default filter type)
+and the geometry-type census, scanned over any FROM fragment.
 """
 
 from __future__ import annotations
@@ -41,8 +36,8 @@ def scan_column_stats(
     :param describe_sql: the DESCRIBE statement yielding the column list.
     :param skip_columns: storage-internal columns never surfaced.
     :param partition_values: hive partition column -> its distinct values; their min/max
-        and histogram come from here (DuckDB 1.5.5 has an internal error on MIN/MAX over a
-        hive-restored timestamp column).
+        and histogram come from here (DuckDB 1.5.5 errors on MIN/MAX over a hive-restored
+        timestamp column).
     """
     partition_values = partition_values or {}
     columns: dict = {}
@@ -54,8 +49,7 @@ def scan_column_stats(
         col, dtype = row["column_name"], row["data_type"]
         if col in skip_columns:
             continue
-        # every column carries its type, even one no branch below scans (BOOLEAN, ...):
-        # layer styling reads it for any color_by column
+        # layer styling reads the type of any color_by column, even unscanned ones
         columns[col] = {"data_type": dtype}
         if dtype == "VARCHAR":
             _scan_varchar(con, base_src, col, columns[col])
@@ -90,14 +84,12 @@ def _scan_varchar(con, base_src, col, info):
 
 
 def _not_null(col: str, is_timestamp: bool) -> str:
-    # isnan is only defined for floats, so only apply it to numeric columns
     q = _q(col)
     return f"{q} IS NOT NULL" if is_timestamp else f"(NOT isnan({q})) AND ({q} IS NOT NULL)"
 
 
 def _scan_partition_column(con, base_src, col, dtype, values, info):
-    """A partition column's min/max is exactly the min/max of its partition values, which
-    we already hold; the histogram is the per-partition count (GROUP BY works)."""
+    """Stats for a partition column: min/max from its values, a per-partition histogram."""
     is_timestamp = dtype in DUCKDB_TIMESTAMP_TYPES
     info["data_type"] = dtype
     min_value, max_value = min(values), max(values)
@@ -115,8 +107,7 @@ def _scan_partition_column(con, base_src, col, dtype, values, info):
 
 
 def _few_values(con, base_src, q, not_null, limit) -> bool:
-    """At most `limit` distinct non-null values. approx_count_distinct (HyperLogLog) rules
-    out a high-cardinality column cheaply; only a near-limit one pays for the exact count."""
+    """At most `limit` distinct non-null values (approximate count first, exact if close)."""
     approx = con.sql(f"SELECT approx_count_distinct({q}) FROM {base_src} WHERE {not_null}").fetchone()[0]
     if approx is None or approx > 2 * limit:
         return False
@@ -141,8 +132,7 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
         return
     bins = HISTOGRAM_BINS
     if col != "n_geoms_aggregated" and _few_values(con, base_src, q, not_null, bins):
-        # one bar per value: binned into HISTOGRAM_BINS even steps, a column holding a
-        # few values (hours, years, a 1-4 score) drew a comb of bars with gaps between
+        # one bar per value: even bins over a few values draw a comb
         info["histogram"] = con.sql(
             f"SELECT {q}, COUNT(*) AS count FROM {base_src} WHERE {not_null} GROUP BY {q} ORDER BY {q}"
         ).pl()
@@ -195,10 +185,7 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
         lambda x, lo=min_value, hi=max_value: (x - lo) / (hi - lo) if hi != lo else 0.0
     )
     info["default_filter_type"] = "range"
-    # Quantiles for non-linear ("quantile classification") colour stops - so a skewed
-    # column (e.g. population) spreads colour across the data instead of collapsing to one
-    # hue. Measure n_geoms_aggregated on the most-aggregated tile (it is 1 for every base
-    # row, so its spread only exists in the tiles).
+    # quantile colour stops; n_geoms_aggregated is 1 on every base row, so read the tile
     qsrc = tile_src if col == "n_geoms_aggregated" and tile_src is not None else base_src
     info["quantiles"] = con.sql(
         f"SELECT quantile_cont({q}, {_QUANTILE_PS}) FROM {qsrc} WHERE {not_null}"
@@ -206,19 +193,12 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
 
 
 class StatsMixin:
-    """Expects on ``self``: ``name``, ``con``, ``layout``, ``_partition_columns``,
-    ``_partition_specs``, ``_parquet_url``, ``_from_cache``, ``columns``, ``geometry_types``."""
+    """Column stats for a ParquetSource."""
 
-    #: storage-internal columns of the exported parquet, never surfaced as data columns
     _SCAN_SKIP_COLUMNS = set(STORAGE_COLUMNS)
 
     def _scan_sources(self) -> tuple[str, str | None, str, set]:
-        """(base_src, tile_src, describe_sql, skip_columns) for scan_columns.
-
-        Split out so a source whose full-resolution data is too big to scan can point the
-        stats elsewhere - OvertureSource reads them off its aggregated tiles, which are a
-        complete (if binned) census of the same data.
-        """
+        """(base_src, tile_src, describe_sql, skip_columns) for scan_columns; overridable."""
         layout = self.layout
         if self._partition_columns or self._parquet_url is not None or self._from_cache:
             base_src = self._read_sql(layout.parquet_files["full"])
@@ -227,16 +207,11 @@ class StatsMixin:
             return base_src, tile_src, f"DESCRIBE SELECT * FROM {base_src}", self._SCAN_SKIP_COLUMNS
         tile_src = (f"zooms.{self.name}_{layout.min_zoom_simplified}"
                     if layout.max_zoom_simplified > 0 else None)
-        # the in-memory base table still carries the real geometry columns; skip them so
-        # this path surfaces the same data columns as the parquet paths (which never see
-        # them, the export having encoded geometry). They only ever produced empty entries.
+        # skip the geometry columns, which the parquet paths never see
         return self.name, tile_src, f"DESCRIBE {self.name}", {"geom", "centroid"}
 
     def scan_columns(self):
-        """Populate self.columns / self.geometry_types (see scan_column_stats). For
-        partitioned and remote-attach sources the in-memory tables are gone by this point,
-        so the stats come from the (exported or remote) parquet - exactly what the read
-        path sees."""
+        """Populate self.columns and self.geometry_types."""
         base_src, tile_src, describe_sql, skip_columns = self._scan_sources()
         partition_values = {c: [spec[c] for spec in self._partition_specs]
                             for c in self._partition_columns} if self._partition_specs else {}

@@ -41,9 +41,7 @@ def _(BENELUX, Map, dataset):
         "roads",
         dataset("roads"),
         selected_by=["bounds", "polygon"],
-        # 30M line vertices is far past the default input guard, which exists to protect
-        # the browser from a giant GeoJSON payload - vector tiles (the default render)
-        # only ever send the tiles in view, so opt out of it
+        # 30M vertices trips the input guard, but vector tiles only send what is in view
         override_big_data_warning=True,
         # keep the built pyramid in temp/roads/, so the next run reuses it
         persist_parquet_files=True,
@@ -62,17 +60,15 @@ def _(m, mo):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def _(filters_changed, m, mo):
-    # The network in view, by type: re-runs on every pan/zoom and filter change. With
-    # full_resolution=True it is an exact DuckDB aggregate over the real segments in the
-    # viewport (millions of them zoomed out), not over the drawn bins.
+    # The network in view, by type: re-runs on every pan/zoom and filter change.
+    # full_resolution=True aggregates the real segments, not the drawn bins.
     filters_changed()
     _by_type = (
         m.get_data_in_bounds("roads", full_resolution=True)

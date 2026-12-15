@@ -1,11 +1,6 @@
 """
-In-memory frames as inputs: polars (eager or lazy), pandas, geopandas and pyarrow.
-
-DuckDB registers any of them as a view directly - no copy, Arrow zero-copy where it can.
-The one conversion done here is geometry: geopandas' shapely objects (and a pandas
-``object`` column of shapely geometries) become WKB bytes, which the geometry resolver
-decodes with ``ST_GeomFromWKB``. WKB rather than WKT because it is several times smaller
-and parses faster, and because shapely produces it in C.
+In-memory frames as inputs: polars (eager or lazy), pandas, geopandas and pyarrow, each
+registered on DuckDB as a view. Shapely geometries are converted to WKB first.
 """
 
 from __future__ import annotations
@@ -46,8 +41,7 @@ def _shapely_columns_to_wkb(pdf):
 
 
 def normalise_frame(obj):
-    """Return (frame DuckDB can register, kind label) for a supported frame-like object,
-    or (None, None) when `obj` is not one."""
+    """(frame DuckDB can register, kind label) for a frame-like `obj`, else (None, None)."""
     try:
         import polars as pl
         if isinstance(obj, pl.LazyFrame):
@@ -125,7 +119,6 @@ class FrameInput(DataInput):
             self._registered_on.discard(id(con))
 
     def fingerprint(self, con: DuckDBPyConnection) -> str:
-        # the frame is in memory already, so hashing its rows is cheap next to the build
         return content_fingerprint(con, self.from_sql(con))
 
     def size_estimate(self, con: DuckDBPyConnection) -> tuple[int, int]:

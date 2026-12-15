@@ -88,9 +88,7 @@ def test_parse_dates_explicit_format():
 
 
 def test_filter_change_restyles_aggregated_view():
-    # a filter change must update the AGGREGATED values that drive styling (radius/colour by
-    # n_geoms_aggregated etc.) via the server-side refetch - not merely hide features. On the
-    # cube this is exact.
+    # a filter change re-aggregates the values that drive styling, not merely hides features
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map(render="geojson")
     m.add_data("d", df, selected_by=["bounds"], storage="geoparquet", simplification=AGG_POLICY)
@@ -110,9 +108,7 @@ def test_filter_change_restyles_aggregated_view():
 
 
 def test_client_side_filter_is_view_only():
-    # a client_side=True filter hides features in the map (maplibre set_filter) WITHOUT
-    # re-fetching, so the underlying render data is NOT re-aggregated. It is excluded from
-    # the render SQL but still honoured by selection queries.
+    # client_side=True hides features without a refetch, but selections still honour it
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map(render="geojson")
     m.add_data("d", df, selected_by=["bounds"], storage="geoparquet", simplification=AGG_POLICY)
@@ -142,8 +138,7 @@ def test_client_side_defaults_to_false_server_side():
 
 
 def test_add_filter_is_idempotent():
-    # re-adding the same (source, column, filter type) is a no-op - a re-run notebook
-    # cell must not pile up _2/_3 duplicates; the original filter object is kept.
+    # re-adding the same (source, column, filter type) returns the existing filter
     m = Map(render="geojson")
     m.add_data("d", DATASETS["grid_points"], storage="geoparquet")
     f1 = m.add_filter("d", "category")

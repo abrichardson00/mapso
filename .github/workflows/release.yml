@@ -1,0 +1,64 @@
+# Publish to PyPI when a version tag (v0.1.0) is pushed.
+#
+# One-time setup on pypi.org: Account -> Publishing -> add a "pending publisher" for the
+# project `mapso`: owner abrichardson00, repository mapso, workflow release.yml,
+# environment pypi. No API token is stored anywhere (Trusted Publishing, OIDC).
+#
+# Releasing: bump the version in pyproject.toml (`uv version --bump minor|patch`), date
+# the CHANGELOG section, merge to main, then on main: git tag v0.2.0 && git push --tags.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+
+      - name: The tag matches the package version
+        run: |
+          version="$(uv version --short)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match pyproject's version $version" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          uv sync --locked --all-extras
+          uv run --locked pytest -q
+
+      - name: Build
+        run: uv build
+
+      # the wheel installs and imports on its own, without the dev environment
+      - name: Smoke test the wheel
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import mapso; from mapso import Map; Map(); print(mapso.__version__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mapso/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@v6
+      - run: uv publish --trusted-publishing always

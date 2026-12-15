@@ -1,5 +1,4 @@
-"""DataSourcesMixin: data methods for Map (see map.py). Mixed into Map; relies on the
-shared instance state set up in Map.__init__."""
+"""DataSourcesMixin: Map's methods for adding and replacing data sources."""
 
 import os
 import time
@@ -31,13 +30,10 @@ def _normalise_selected_by(selected_by) -> list[str]:
 
 class DynamicData:
     """
-    A handle on one dynamic source, as :meth:`DataSourcesMixin.add_dynamic_data` returns
-    it: ``set_data`` / ``clear`` without going through the map object.
+    A handle on one dynamic source, as :meth:`DataSourcesMixin.add_dynamic_data` returns it.
 
-    That matters in marimo, which re-runs every cell that NAMES a UI element when its
-    value changes - and a ``MarimoMap``'s value changes on every pan. A cell that only
-    writes to a dynamic layer can hold this handle instead of the map, and re-runs only
-    when what it computes from changes::
+    In marimo a cell that names the map re-runs on every pan; a cell holding this handle
+    instead re-runs only when what it computes from changes::
 
         trajectory = m.add_dynamic_data("trajectory")   # in the map's cell
         ...
@@ -134,30 +130,25 @@ class DataSourcesMixin:
             zoom (see mapso.simplification). Defaults to DensityPolicy, whose
             aggressiveness scales continuously with the dataset's spatial density.
         :type simplification: SimplificationPolicy
-        :param partitions: optional list of low-cardinality column names to partition the
-            build on. The data is filtered to one partition at a time, each is run through
-            the simplification pipeline separately, and written to its own
-            {col}={value} directory (hive layout). This bounds the build's peak memory to
-            the largest partition, and reads prune to the directories matching an active
-            filter on a partition column. Partition columns must be null-free, have at
-            most `dimension_max_cardinality` distinct values, and hold path-safe values;
-            they are added to the source's dimensions.
+        :param partitions: low-cardinality columns to partition the build on. Each
+            partition is built separately into its own {col}={value} directory, which
+            bounds peak memory to the largest partition and lets a filter on a partition
+            column skip the others. Partition columns must be null-free, have at most
+            `dimension_max_cardinality` distinct values and hold path-safe values.
         :type partitions: list[str]
-        :param parquet_url: read the source's parquet tiles from a remote location
-            instead of writing them locally: the tiles must already exist there, built by
-            this same pipeline from the same data and options. Supported: http(s)://
-            (DuckDB's httpfs extension) and Azure Blob Storage az:// / abfss:// (its azure
-            extension); s3:// and gs:// also work. Incompatible with
-            persist_parquet_files; partitioned tiles can't be read over plain http(s).
+        :param parquet_url: read the source's tiles from a remote location instead of
+            writing them locally. The tiles must already exist there, built from the same
+            data and options. http(s)://, az://, abfss://, s3:// and gs:// work.
+            Incompatible with persist_parquet_files; partitioned tiles need more than
+            plain http(s).
         :type parquet_url: str
         :param max_input_gb: big-input guard - if the estimated input size exceeds this
             many GB, add_data raises instead of building. With `partitions`, the LARGEST
             partition is what's measured. None disables the guard.
         :type max_input_gb: float
         :param max_input_vertices: big-input guard - if the estimated total number of
-            line/polygon vertices exceeds this, add_data raises. Vertex count is what
-            drives the size of the GeoJSON pushed to the browser; POINT rows don't count.
-            Measured over the WHOLE input. None disables the guard.
+            line/polygon vertices in the whole input exceeds this, add_data raises (points
+            don't count). None disables the guard.
         :type max_input_vertices: int
         :param override_big_data_warning: proceed with the build even when the input
             exceeds `max_input_gb` or `max_input_vertices`, at your own risk.
@@ -168,17 +159,14 @@ class DataSourcesMixin:
         :param refresh: when the tiles persist, what to do with a previous build of this
             source: 'auto' (default) reuses it while the input's fingerprint and the build
             settings still match and rebuilds otherwise; 'always' rebuilds every call;
-            'never' reuses whatever is there without checking the data (for inputs whose
-            fingerprint is expensive and that you know are static). See also
+            'never' reuses whatever is there without checking the data. See also
             :meth:`refresh`.
         :param fingerprint: an explicit version tag for the build cache (any string): the
-            build is reused as long as you pass the same tag. Overrides the automatic
-            content/metadata fingerprint - for remote data with no cheap freshness signal.
+            build is reused as long as you pass the same tag, instead of an automatic
+            fingerprint.
         :param render: how the map draws this source: 'geojson' (the viewport's features
-            pushed to the browser as GeoJSON) or 'mvt' (vector tiles the browser requests
-            one at a time, encoded by DuckDB's ST_AsMVT - smaller payloads, and MapLibre
-            caches and drops tiles itself). Defaults to the Map's `render`. Doesn't change
-            the build: both draw from the same pyramid.
+            pushed as GeoJSON) or 'mvt' (vector tiles the browser requests one at a time).
+            Defaults to the Map's `render`. Both draw from the same build.
         :param input_options: reader options for file inputs (``hive_partitioning=True``,
             ``header=False``, ...) or ``version_column=`` for an ibis input.
         """
@@ -215,8 +203,7 @@ class DataSourcesMixin:
             fingerprint=fingerprint,
             render=render,
         )
-        # remembered so refresh() can rebuild with the same options. dict(...) rather
-        # than a literal on purpose: these are the add_data kwargs it is splatted back into
+        # remembered so refresh() can rebuild with the same options
         self._source_specs[name] = dict(  # noqa: C408
             data=data_input, geometry=spec, crs=None, selected_by=selected_by, storage=storage,
             persist_parquet_files=persist_parquet_files, dimensions=dimensions,
@@ -236,12 +223,8 @@ class DataSourcesMixin:
         """
         Re-check a source's input and rebuild its tiles if the data changed.
 
-        The freshness test is the same fingerprint the build cache uses (see
-        ``add_data(refresh=...)``): a file's size/mtime, a query's or ibis table's row
-        count / version column / content hash, a frame's row hash. Nothing happens when
-        the fingerprint still matches the persisted build, so this is cheap to call on a
-        schedule or at the top of a notebook. Layers keep their styling; their data is
-        re-pushed after a rebuild.
+        Uses the build cache's fingerprint (see ``add_data(refresh=...)``), so it is cheap
+        when nothing changed. Layers keep their styling.
 
         :param name: the source to refresh.
         :param force: rebuild even when the fingerprint matches.
@@ -254,8 +237,7 @@ class DataSourcesMixin:
         if not force and not source.is_stale():
             LOGGER.info("refresh %r: input unchanged, nothing to do", name)
             return False
-        # the base add_data, deliberately: a UI subclass's override also re-adds the maplibre
-        # source to the widget, and it already exists there
+        # the base add_data: a UI subclass's override would re-add the widget source
         DataSourcesMixin.add_data(self, name, rebuild=True, **spec)
         if getattr(self, "m", None) is not None:
             self._push_world_cache(name)
@@ -264,8 +246,7 @@ class DataSourcesMixin:
 
     def _register_source(self, name: str, selected_by):
         """Wire a freshly built source into the map: selection modes, layer/filter slots
-        and render state. Shared by add_data and add_overture - everything here is about
-        the map's bookkeeping, not about where the source's data came from."""
+        and render state."""
         modes = _normalise_selected_by(selected_by)
         if "polygon" in modes and name not in self.polygon_selectable_sources:
             self.polygon_selectable_sources.append(name)
@@ -274,9 +255,7 @@ class DataSourcesMixin:
         if "bounds" in modes:
             if name not in self.bound_selectable_sources:
                 self.bound_selectable_sources.append(name)
-            # start with an empty relation carrying the real get_data schema, so
-            # get_data_in_bounds always returns a (lazy) DuckDBPyRelation - the same
-            # type the view/filter refetch paths produce - rather than a polars frame.
+            # an empty relation with the real schema, so get_data_in_bounds is always one
             t = time.perf_counter()
             self.data_in_bounds[name] = self.sources[name].get_data(0, GLOBAL_MAP_BOUNDS_WKT).limit(0)
             LOGGER.info("add_data %r: bounds selection init %.3fs", name, time.perf_counter() - t)
@@ -286,8 +265,7 @@ class DataSourcesMixin:
         self.layers.setdefault(name, {})
         self.filters.setdefault(name, {})
 
-        # render state: the source's initial GeoJSONSource holds the whole-world
-        # (coarsest-tile) dataset, built with no filters active
+        # the initial render is the whole-world (coarsest-tile) dataset, unfiltered
         self.world_layer_active[name] = True
         self.world_filter_sig[name] = self._source_filter_signature(name)
         self.render_state.pop(name, None)
@@ -310,16 +288,13 @@ class DataSourcesMixin:
         Add an `Overture Maps <https://overturemaps.org>`_ theme as a data source, without
         downloading a planet.
 
-        Full-resolution features stream straight from Overture's public GeoParquet: each
-        render reads only the part files the viewport intersects (their STAC catalogue
-        publishes a bbox per file), so nothing full-resolution is stored locally and the
-        data is always current with the release. Coarse zooms render from a local tile
-        pyramid built once over `bbox` by the ordinary simplification pipeline.
+        Full-resolution features stream from Overture's public GeoParquet, reading only
+        the part files a viewport intersects. Coarse zooms render from a local tile pyramid
+        built once over `bbox`.
 
-        A viewport too wide to stream renders nothing rather than scanning hundreds of
-        remote files - check ``map.sources[name].streaming_blocked`` to tell the user to
-        zoom in. See :class:`~mapso.map.sources.overture.OvertureStorage` to change the
-        split (e.g. keep full resolution on disk too, or skip the pyramid entirely).
+        A viewport too wide to stream renders nothing; ``map.sources[name].streaming_blocked``
+        says so. See :class:`~mapso.map.sources.overture.OvertureStorage` to change the
+        split.
 
         :param name: A name for the data so that layers/filters can refer to it.
         :type name: str
@@ -332,18 +307,15 @@ class DataSourcesMixin:
         :param bbox: (west, south, east, north) in degrees - the area the local zoom
             pyramid is built over. Required unless storage.tiles == 'none'.
         :type bbox: tuple[float, float, float, float]
-        :param release: An Overture release id, or 'latest' (default) to resolve the
-            current one from their STAC catalogue. Only the most recent couple of
-            releases stay on S3, so pin one only if you keep it up to date.
+        :param release: An Overture release id, or 'latest' (default). Only the most
+            recent couple of releases stay on S3.
         :type release: str
         :param selected_by: As for :meth:`add_data`.
         :param storage: An :class:`~mapso.map.sources.overture.OvertureStorage` choosing
-            where each resolution's bytes come from. Defaults to streaming full
-            resolution and building the pyramid locally.
+            where each resolution comes from.
         :param simplification: As for :meth:`add_data`.
         :param persist_parquet_files: Keep the pyramid in ``temp/{name}/`` so a rerun
-            reuses it (default True - the download is the slow part). One directory per
-            source name, reused when the cached bbox contains the requested one.
+            reuses it (default True).
         :type persist_parquet_files: bool
         :param rebuild: Ignore any cached pyramid and rebuild it.
         :type rebuild: bool
@@ -372,10 +344,9 @@ class DataSourcesMixin:
 
     def export_tiles(self, name: str, directory) -> str:
         """
-        Write a source's built tile pyramid to `directory` as a tile set: its parquet files
-        plus a ``tileset.json`` manifest. :meth:`add_tiles` reads it back - on a map with
-        neither the original data nor DuckDB's spatial extension, e.g. a marimo notebook
-        exported to WASM (put the directory in the notebook's ``public/`` folder).
+        Write a source's built tile pyramid to `directory` as a tile set (parquet files
+        plus ``tileset.json``). :meth:`add_tiles` reads it back, also without the original
+        data or the spatial extension, e.g. in a notebook exported to WASM.
 
         :param name: a source added with add_data (not partitioned).
         :param directory: where to write; created if missing.
@@ -392,37 +363,30 @@ class DataSourcesMixin:
                        filtered: bool = True, max_tiles: int | None = None, budget: int | None = None,
                        layers: tuple[str, ...] = ("features", "centroids"), columns=None) -> dict:
         """
-        Write a source's vector tiles to ONE PMTiles file, for a website with no Python:
-        plain MapLibre GL JS reads it with the pmtiles protocol, from any static host that
-        answers HTTP Range requests (see :meth:`export_html` for a ready page). Needs the
-        optional ``pmtiles`` package and DuckDB's spatial extension.
+        Write a source's vector tiles to one PMTiles file, for a website with no Python.
 
-        The tiles are the ones the live map serves (``render="mvt"``): the same pyramid
-        level per zoom, per-tile feature budget, and the two MVT layers ``features`` and
-        ``centroids``. Every tile from `min_zoom` to `max_zoom` that a feature's bounding
-        box touches is encoded; empty ones are skipped.
+        MapLibre GL JS reads it with the pmtiles protocol from any static host that answers
+        HTTP Range requests (see :meth:`export_html`). The tiles are the ones the live map
+        serves with ``render="mvt"``. Needs the optional ``pmtiles`` package and DuckDB's
+        spatial extension.
 
         :param name: a built source (add_data, or add_tiles where spatial is available).
         :param path: the .pmtiles file to write (its folder is created).
         :param min_zoom: the coarsest zoom written (default 0).
-        :param max_zoom: the deepest zoom written; MapLibre over-zooms it beyond. Default:
-            one past the pyramid's top level for point data - the first zoom that reads
-            full resolution, which over-zooms exactly - and three past it for lines and
-            polygons, whose vertices are quantised to each tile's grid (capped at 16). A
-            source with no pyramid defaults to 10. The default gives way to `max_tiles`:
-            it stops at the deepest zoom whose estimate fits (an explicit one raises).
-        :param filtered: True (default) exports what the map shows now: its active
-            server-side filters apply, as they do to the live tiles. False snapshots every
-            row. Client-side filters are layer filters, carried by :meth:`export_html`.
-        :param max_tiles: refuse when the tile count is ESTIMATED above this (default
-            20,000): counts grow ~4x per zoom. Raise it when you mean it.
+        :param max_zoom: the deepest zoom written; MapLibre over-zooms beyond it. Default:
+            one past the pyramid's top level for points, three past it for lines and
+            polygons (capped at 16), 10 with no pyramid, lowered to fit `max_tiles` (an
+            explicit one raises instead).
+        :param filtered: True (default) applies the active server-side filters; False
+            exports every row.
+        :param max_tiles: refuse when the estimated tile count is above this (default
+            20,000).
         :param budget: features per tile before a denser tile steps to a coarser level
             (default config.TILE_FEATURE_BUDGET, as for the live tiles).
         :param layers: the MVT layers written: "features" (fill / line / extrusion
             layers) and/or "centroids" (circle / heatmap / text). Default both.
         :param columns: the feature properties written (default all).
-            ``n_geoms_aggregated`` and ``geom_type`` are always kept. export_html passes
-            just what its layers and tooltips read - often most of the file.
+            ``n_geoms_aggregated`` and ``geom_type`` are always kept.
         :returns: a summary: path, tiles written, bytes, zoom range, bounds, seconds.
         """
         from mapso.map import static_export
@@ -439,14 +403,11 @@ class DataSourcesMixin:
                     **pmtiles_options) -> dict:
         """
         Export sources as a static web page: ``{directory}/index.html`` plus one
-        ``{name}.pmtiles`` per source (:meth:`export_pmtiles`). The page is plain MapLibre
-        GL JS + the pmtiles protocol (both from a CDN) drawing the map's current layers
-        for those sources - their paint, layout, visibility and client-side filters - over
-        the map's basemap, with hover tooltips. No filters, controls or selections: nothing
-        behind the page re-queries the data.
+        ``{name}.pmtiles`` per source (:meth:`export_pmtiles`).
 
-        Serve the folder from any static host that supports HTTP Range requests (GitHub
-        Pages, S3, Netlify, nginx; not ``file://``), or embed it with an iframe.
+        The page draws the map's current layers for those sources over its basemap, with
+        hover tooltips, but no filters, controls or selections. Serve the folder from a
+        static host that supports HTTP Range requests (not ``file://``).
 
         :param names: a source name, or a list of them (drawn in the map's layer order).
         :param directory: the folder to write (created if missing).
@@ -470,21 +431,16 @@ class DataSourcesMixin:
         render: Literal["geojson", "mvt"] | None = None,
     ):
         """
-        Add a tile set written by :meth:`export_tiles` as a read-only source. Needs no
-        original data and no DuckDB spatial extension, so it works in Pyodide (WASM),
-        where add_data cannot run yet.
+        Add a tile set written by :meth:`export_tiles` as a read-only source.
 
-        Layers, filters, synced controls and bounds / polygon / click selections work as
-        for add_data (polygon and click selections run on shapely there, not the spatial
-        extension). Each zoom shows the stored tile rows as they are (no render-time
-        re-aggregation).
+        Needs no original data and no spatial extension, so it works in Pyodide (WASM).
+        Layers, filters, controls and selections work as for add_data, but tiles are drawn
+        as stored, without render-time re-aggregation.
 
         :param name: a name for the source.
-        :param location: the tile set's directory, or its URL (http/https - e.g.
-            ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). Read
-            with HTTP range requests (httpfs natively; in Pyodide an XHR filesystem,
-            which needs fsspec), so a viewport fetches only the row groups it needs;
-            without either, each file is downloaded whole on first use.
+        :param location: the tile set's directory, or its http(s) URL (e.g.
+            ``mo.notebook_location() / "public" / "quakes"`` in a WASM notebook). A URL is
+            read with range requests where possible, else each file is downloaded whole.
         :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list.
         :param render: as for :meth:`add_data`; 'mvt' needs the spatial extension, so
             without it (Pyodide) the tile set renders as GeoJSON.
@@ -502,17 +458,14 @@ class DataSourcesMixin:
 
     def read_parquet(self, path, hive_partitioning: bool = False) -> DuckDBPyRelation:
         """
-        A lazy DuckDB relation over parquet file(s) - a local path or glob, a URL, or a list
-        of them - on the map's connection: for the queries whose results you hand to
-        :meth:`set_data` (``m.set_data("trajectory", trajectories.filter(f"mmsi = {mmsi}"))``).
+        A lazy DuckDB relation over parquet file(s) on the map's connection.
 
-        A URL is read with HTTP range requests (DuckDB's httpfs natively, mapso's range
-        filesystem in Pyodide, where httpfs has no build), so a filter on a column the
-        file is sorted by fetches the footer and the matching row groups, not the file.
-        A plain HTTP server can't list a directory, so give a partitioned dataset there as
-        the list of its files, with ``hive_partitioning=True``: the ``{col}={value}``
-        directory names become columns, and a filter on them skips the other files
-        without opening them.
+        `path` is a local path or glob, a URL, or a list of them; use it for queries whose
+        results you hand to :meth:`set_data`
+        (``m.set_data("trajectory", trajectories.filter(f"mmsi = {mmsi}"))``). A URL is
+        read with range requests, so a filter on the column the file is sorted by fetches
+        only the matching row groups. Over plain HTTP, give a partitioned dataset as a list
+        of files with ``hive_partitioning=True``.
         """
         from mapso.map.remote import readable_path
 
@@ -531,11 +484,10 @@ class DataSourcesMixin:
         crs=None,
     ) -> DynamicData:
         """
-        Create a 'dynamic' data source, whose data can be replaced at any time with
-        ``set_data(name, data)`` - e.g. the result of a query on another source, re-run
-        on every click. Its whole dataset is sent to the browser as GeoJSON on each
-        ``set_data``, so keep it small (thousands of features, not millions): for large
-        data use add_data(), which builds a zoom pyramid.
+        Create a 'dynamic' data source whose data can be replaced with ``set_data``.
+
+        Its whole dataset is sent to the browser as GeoJSON on each ``set_data``, so keep
+        it small (thousands of features); for large data use add_data().
 
         :param name: name of the dynamic data source
         :param data: optional initial data (anything add_data accepts); omitted, the
@@ -543,8 +495,7 @@ class DataSourcesMixin:
         :param selected_by: as for :meth:`add_data`: 'bounds', 'polygon', 'click' or a list
         :param geometry: as for add_data, for ``data``
         :param crs: as for add_data, for ``data``
-        :returns: a :class:`DynamicData` handle (``.set_data`` / ``.clear``), for code
-            that should update the source without referencing the map (see its docs)
+        :returns: a :class:`DynamicData` handle (``.set_data`` / ``.clear``)
         """
         self.sources[name] = DynamicDataFrameSource(name, self.duckdb_con)
         self._register_source(name, selected_by)
@@ -572,12 +523,9 @@ class DataSourcesMixin:
         source: DynamicDataFrameSource = self.sources[name]
         source.set_data(data, geometry=geometry, crs=crs)
         self._push_source_data(name)
-        # the bounds selection reads the data directly; polygon selections are cached
-        # relations over the source's table, which still read the new rows
         for polygon_id in list(getattr(self, "drawn_polygons", {})):
             self._update_selection_data(name, polygon_id)
-        # the layer control offers the source's columns to colour/size by: new data, new
-        # columns (a dynamic source has none until its first set_data)
+        # new data can mean new columns for the layer control
         self._sync_layer_control()
 
     def _push_source_data(self, name: str, world: bool = False):
@@ -607,24 +555,13 @@ class DataSourcesMixin:
         self._push_source_data(name)
 
     def _push_world_cache(self, name):
-        """
-        Push the source's cached whole-world GeoJSON (snapshotted at add_data time, refreshed
-        when filters change in the world regime - see _refresh_world_cache) to its layers. No
-        query, no re-assembly: the coarsest-tile dataset is zoom-independent, so the cached
-        dict can be re-pushed verbatim when the map returns to whole-world view.
-        A tiled source has no GeoJSON to push: its views refetch their tiles instead.
-        """
+        """Re-push the source's cached whole-world GeoJSON (a tiled source refetches tiles)."""
         if self._is_tiled(name):
             self._invalidate_tiles(name)
             return
         self._push_source_data(name, world=True)
 
     def _refresh_world_cache(self, name):
-        """
-        Snapshot the source's current (just-pushed) GeoJSON as the whole-world cache, stamped
-        with the active server-side filter signature. Call after _update_layer_data in the
-        world regime, so a later crossing back to whole-world view can re-push without
-        re-querying as long as the filters are unchanged.
-        """
+        """Snapshot the just-pushed GeoJSON as the whole-world cache for the current filters."""
         self.sources[name].snapshot_world_cache()
         self.world_filter_sig[name] = self._source_filter_signature(name)

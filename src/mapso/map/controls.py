@@ -1,21 +1,7 @@
-"""
-Filter bindings: a map filter shown as a synced control widget.
+"""Filter bindings: a map filter shown as a synced control widget.
 
-The MAP is the single state store. A control is a VIEW of one of its filters
-(``map.filters[source][name]``), never the owner of a value: a brush or click in any
-view becomes ``map._update_filter_property(...)``, and the control's trait is then pushed
-back out to every view (see ``mapso.widget.controls``). A control therefore starts from
-the filter's current state - re-creating it, or mounting a new view, shows the brush
-that is already applied - and a freshly added filter keeps every row, so its control
-starts with no brush / everything selected, which ``Filter.is_noop()`` leaves out of the
-render SQL (merely displaying a control must not trigger the raw full-res fallback).
-
-Crossfilter: ``refresh()`` re-counts a control's bins for the current map state - the
-viewport plus every OTHER filter on the source - through the ordinary parquet read path
-(the zoom-matched tile, bbox-pruned, with the time-bucket widening/weighting the render
-uses), and sends them as the control's ``current`` trait. Exact for dimensions and at
-full resolution; on an aggregated tile a measure column is binned by its per-bin mean,
-an estimate (the same one the render makes).
+The map's filter holds the state; a control is a view of it. ``refresh()`` re-counts a
+control's bins for the viewport and the source's other filters (the crossfilter).
 """
 
 from __future__ import annotations
@@ -41,8 +27,7 @@ def _q(col: str) -> str:
 # ---- wire conversion: Python values <-> what the JS draws ------------------------------
 
 def to_wire(value, is_time: bool) -> float:
-    """A column value as the number the control draws: numbers as-is, timestamps as epoch
-    milliseconds (a naive timestamp is taken as UTC, matching DuckDB's epoch())."""
+    """A column value as the number the control draws: timestamps as epoch ms (naive = UTC)."""
     if not is_time:
         return float(value)
     if isinstance(value, datetime):
@@ -55,9 +40,7 @@ def to_wire(value, is_time: bool) -> float:
 
 
 def from_wire(wire: float, like) -> object:
-    """The inverse of to_wire, producing the same Python type as ``like`` (the column's
-    min) so the filter's bounds stay comparable with the column's values: a DATE column
-    gets dates (whole days), a timestamp column datetimes, a number a float."""
+    """The inverse of to_wire, returning the same type as ``like`` (the column's min)."""
     if isinstance(like, datetime):
         if like.tzinfo is not None:
             return datetime.fromtimestamp(wire / 1000.0, tz=like.tzinfo)
@@ -80,8 +63,7 @@ def _same_selection(a, b) -> bool:
 # ---- bindings ------------------------------------------------------------------------------
 
 class FilterBinding:
-    """One filter <-> one control. ``widget`` is the synced control; ``apply`` is the
-    view -> filter direction, ``sync`` the filter -> view one, ``refresh`` the crossfilter."""
+    """One filter <-> one control: ``apply`` is view -> filter, ``sync`` filter -> view."""
 
     widget: SyncedControl
 
@@ -112,9 +94,7 @@ class RangeBinding(FilterBinding):
         if self.lo is None or self.hi is None:
             raise ValueError(f"can't build a range control for {self.column!r}: the column has no values")
         self.wire_lo, self.wire_hi = to_wire(self.lo, self.is_time), to_wire(self.hi, self.is_time)
-        # one bar per distinct value - a hive partition column (its stats come from the
-        # partition values) or a column with few values (stats: histogram_per_value) - so
-        # the crossfilter groups by value too
+        # one bar per distinct value (a partition column or one with few values)
         self.per_value = (self.column in getattr(self.source, "_partition_columns", ())
                           or bool(info.get("histogram_per_value")))
         self.widget = RangeControl(
@@ -130,17 +110,14 @@ class RangeBinding(FilterBinding):
 
     def _static_bins(self, histogram) -> dict:
         if histogram is None:
-            # a constant column (scan_columns scans no histogram when min == max): one bar
+            # a constant column has no histogram: one bar
             xs, counts = [self.wire_lo], [1]
         else:
             xs = [to_wire(x, self.is_time) for x in histogram[self.column].to_list()]
             counts = histogram["count"].to_list()
         if self.is_time and not self.per_value and len(xs) > 1:
-            # the scan's bin grid runs from the data's true MIN to its MAX (bin 0 starts
-            # at the min; the max is alone in the last bar). The column's min/max can be
-            # coarser (the earthquakes' 02:03 min is 00:00 there), and a crossfilter
-            # binned on those put a few rows a bin over: grey slivers with everything in
-            # view. refresh() bins raw timestamps on this grid instead.
+            # the column's min/max can be coarser than the scan's bin grid, so refresh()
+            # bins raw timestamps on this grid
             self._time_grid = (xs[0] / 1000, xs[-1] / 1000)
         return {"x": xs, "count": counts, "width": self._bin_width(xs), "per_value": self.per_value}
 
@@ -158,8 +135,7 @@ class RangeBinding(FilterBinding):
             lo, hi = self.lo, self.hi
         else:
             a, b = float(selection[0]), float(selection[1])
-            # snap to the column's exact min/max objects: a brush reaching the edge is
-            # then provably a no-op (is_noop compares against those same values)
+            # snap to the column's exact min/max so a full-width brush is a no-op
             lo = self.lo if a <= self.wire_lo or _close(a, self.wire_lo) else from_wire(a, self.lo)
             hi = self.hi if b >= self.wire_hi or _close(b, self.wire_hi) else from_wire(b, self.hi)
         f = self.filter
@@ -228,14 +204,10 @@ class RangeBinding(FilterBinding):
 
 
     def _bucket_spread_sql(self, read: str, where: str, count: str, bucket: str) -> str:
-        """Bin counts for a time dimension read from a TILE, where each row holds a bucket
-        START (e.g. the hour) standing for timestamps anywhere in [start, start + bucket).
-        Binned on the start alone, a bucket wider than a histogram bin piled its whole
-        count into one bin and left the next ones empty: a comb. Each bucket's count is
-        spread over the bins it overlaps instead, in proportion to the overlap - the
-        render's own assumption (render_time_weight) that data is even within a bucket.
-        The bucket is clipped to the column's [min, max] first, so no count spills past
-        the histogram's ends."""
+        """Bin counts for a time dimension read from a tile, whose rows hold bucket starts.
+
+        Each bucket's count is spread over the bins it overlaps, in proportion to the overlap.
+        """
         q = _q(self.column)
         n = HISTOGRAM_BINS
         lo, hi = f"epoch(TIMESTAMP '{self.lo}')", f"epoch(TIMESTAMP '{self.hi}')"

@@ -33,7 +33,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
 
       - name: Install
-        run: uv sync --locked --extra docs
+        run: uv sync --locked
 
       - id: pages
         uses: actions/configure-pages@v5

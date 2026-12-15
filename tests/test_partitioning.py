@@ -1,19 +1,5 @@
-"""
-The big-input guard (add_data(max_input_gb=..., override_big_data_warning=...)) and the
-partitioned build (add_data(partitions=[...])):
-
-- the guard refuses to build an oversized input unless overridden, and its error message
-  suggests partition columns found by a light scan of the data; a vertex-count limit
-  (max_input_vertices) additionally guards against small-but-vertex-dense line/polygon
-  inputs that would push a browser-OOM-sized GeoJSON (POINT rows don't count, and the
-  whole input is measured even when partitioned)
-- the partitioned build writes hive-style {col}={value} directories, drops its in-memory
-  tables, and renders BIT-FOR-BIT like the unpartitioned build of the same data (tile
-  groups include the partition value, so nothing collides across partitions)
-- filters on a partition column stay exact and prune to that partition's files
-- validation: nulls, high cardinality, unsafe values, missing/reserved columns, the
-  partition-count cap; a re-add with different partition columns wipes stale directories
-"""
+"""The big-input guard (max_input_gb, max_input_vertices) and the partitioned build: hive
+directories, identical renders to the unpartitioned build, filter pruning and validation."""
 import os
 import shutil
 
@@ -103,9 +89,7 @@ def _dense_lines(n_lines=30_000, n_verts=40, seed=7):
 
 
 def _dense_lines_sql(n_lines, n_verts=40):
-    """The same shape as _dense_lines, as a SQL query rather than a frame: the vertex
-    guard runs over the input relation, so it never has to exist in Python. That keeps
-    this cheap even at the (large) default vertex limit."""
+    """The same shape as _dense_lines, as a SQL query (cheap even at the default limit)."""
     coords = ", ".join(f"{i * 0.001} {i * 0.001}" for i in range(n_verts))
     return (f"SELECT 'LINESTRING ({coords})' AS geom, "
             f"CASE WHEN r % 2 = 0 THEN 'a' ELSE 'b' END AS category "
@@ -113,8 +97,7 @@ def _dense_lines_sql(n_lines, n_verts=40):
 
 
 def test_vertex_guard_blocks_dense_lines():
-    # bytes-small (the byte guard is far from tripping) but just over the DEFAULT vertex
-    # limit - which is a tuning knob, so the input is sized from it rather than pinned
+    # small in bytes, but just over the default vertex limit
     m = Map()
     n_lines = MAX_INPUT_VERTICES // 40 + 1_000
     with pytest.raises(ValueError, match="too large to build/render safely") as ei:
@@ -149,16 +132,14 @@ def test_vertex_guard_disabled_with_none():
 
 
 def test_vertex_guard_points_excluded():
-    # 500 points = 500 vertices, which would trip a 100-vertex limit if POINT rows
-    # counted - they don't (point renders are bounded by binning + the full-res cap)
+    # 500 points would trip a 100-vertex limit if POINT rows counted
     m = Map()
     m.add_data("d", synthetic.uniform_points(500), max_input_vertices=100)
     assert "d" in m.sources
 
 
 def test_estimate_non_point_vertices():
-    """The guard counts vertices in SQL over the input relation (it used to walk a polars
-    Series of WKT with a regex), so the unit under test is an expression + a FROM."""
+    """The guard's SQL vertex count over an input relation."""
     from mapso.map.helpers import spatial_duckdb_connect
     from mapso.map.inputs.guard import estimate_non_point_vertices
 
@@ -185,8 +166,7 @@ def test_estimate_non_point_vertices():
 
 
 def test_vertex_guard_measures_whole_input_when_partitioning():
-    # partitioning bounds build memory, not the rendered payload - the vertex guard
-    # still measures the whole input
+    # the vertex guard measures the whole input even when partitioned
     m = Map()
     df = _dense_lines(4_000, 40)  # 160k vertices
     with pytest.raises(ValueError, match="max_input_vertices"):
@@ -330,8 +310,7 @@ def test_partition_column_filter_exact_on_aggregated_view(part_map):
 
 
 def test_partition_column_filter_via_map_filters(part_map):
-    # the full filter plumbing: a multiselect filter on the partition column re-fetches
-    # and the world cache ends up holding exactly that partition's features
+    # a filter on the partition column leaves exactly that partition in the world cache
     m, src = part_map, part_map.sources["grid_part"]
     m.add_filter("grid_part", "category")
     m._handle_update({"type": "change", "name": "view_state", "new": {
@@ -344,9 +323,8 @@ def test_partition_column_filter_via_map_filters(part_map):
 
 
 def test_partitioned_read_prunes_files(part_map):
-    # a filter matching a proper subset of the partitions prunes to those files
-    # (a filter matching exactly ONE file gets constant-folded from metadata, so no
-    # scan node appears in the plan at all)
+    # a filter matching a subset of the partitions prunes to those files
+    # (one matching a single file is constant-folded from metadata: no scan node)
     m, src = part_map, part_map.sources["grid_part"]
     plan = m.duckdb_con.sql(
         f"EXPLAIN SELECT COUNT(*) FROM {src._read_sql(src._parquet_files['full'])} "

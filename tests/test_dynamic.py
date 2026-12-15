@@ -1,6 +1,4 @@
-"""Dynamic sources (add_dynamic_data / set_data): data replaced at any time, before or
-after the map is shown, and selectable like a built source - with DuckDB's spatial
-extension, and without it (shapely, as in Pyodide), which every test runs both ways."""
+"""Dynamic sources (add_dynamic_data / set_data), each test with and without spatial."""
 
 import json
 
@@ -166,21 +164,19 @@ def test_text_layer_offset_and_halo():
 
 
 def test_text_layer_on_an_empty_first_frame():
-    # the widget exists (and a view may be showing it) before the first set_data: the
-    # label must already read the column, or MapLibre rejects the layer for good
+    # the label must read the column before any data, or MapLibre rejects the layer
     m = Map(render="geojson")
     m.add_dynamic_data("d")
     layer = m.add_text_layer("d", text_by="label")
     widget = m.show()
-    # an empty first frame (a selection that is empty yet): its scan lists no `label`
+    # an empty first frame lists no `label` column
     m.set_data("d", "SELECT 0 AS mmsi, '' AS label, 0.0 AS longitude, 0.0 AS latitude LIMIT 0")
     spec = next(lay for lay in widget.snapshot()["layers"] if lay["id"] == layer.name)
     assert spec["layout"]["text-field"] == ["get", "label"]
 
 
 def test_layer_control_follows_set_data():
-    # a dynamic source has no columns until data arrives: the layer control must then
-    # offer them (and show the column a layer is already coloured by)
+    # the layer control offers the columns once data arrives
     m = Map(render="geojson")
     m.add_dynamic_data("d")
     m.add_circle_layer("d", color_by="v", name="dots")
@@ -207,8 +203,7 @@ def test_read_parquet_file_list_with_hive_partitions(tmp_path):
 
 
 def test_empty_data_keeps_its_columns():
-    """An empty input keeps its columns, so a layer styled or labelled by one keeps
-    working; None empties the source and keeps the columns it has."""
+    """An empty input, or None, keeps the source's columns."""
     m = Map()
     trips = m.add_dynamic_data("d", selected_by="bounds")
     m.set_data("d", "SELECT 0 AS v, '' AS label, 0.0 AS lon, 0.0 AS lat LIMIT 0")
@@ -259,8 +254,7 @@ def test_latest_selection_follows_the_last_gesture():
         "zoom": 4, "bounds": {"_sw": {"lng": -10, "lat": 40}, "_ne": {"lng": 10, "lat": 60}}}})
     assert len(seen) == 4
 
-    # editing the polygon selects by it again; deleting the last one leaves nothing
-    # selected, even with an earlier click
+    # editing the polygon selects by it again; deleting the last one selects nothing
     _drawn(m, "p1", "draw_features_updated")
     assert seen[-1] == ("polygons", [1, 2])
     _drawn(m, "p1", "draw_features_deleted")

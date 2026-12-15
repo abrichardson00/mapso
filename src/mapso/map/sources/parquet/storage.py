@@ -1,14 +1,9 @@
 """
 Storage: how tiles are written to and read from parquet.
 
-- ``GeometryEncoding`` is the one thing that differed between the old ParquetSource and
-  GeoParquetSource: whether geometry is persisted as WKB in a GEOMETRY column (standard
-  GeoParquet, compact, interoperable - the default) or as GeoJSON text (no parse on the
-  render read). Four SQL fragments each; everything else is shared.
-- ``Bbox`` is the viewport predicate SQL that also remembers its numbers.
-- ``StorageMixin`` holds the parquet write, the ``_read_sql`` choke point every read goes
-  through (hive partitioning, remote URLs, viewport-chosen files all hook in here), and
-  the zoom -> file mapping.
+``GeometryEncoding`` says whether geometry is stored as WKB (GeoParquet, the default) or
+GeoJSON text. ``StorageMixin`` holds the parquet write, the ``_read_sql`` every read goes
+through, and the zoom -> file mapping.
 """
 
 from __future__ import annotations
@@ -20,19 +15,18 @@ from mapso import config
 from mapso.config import ZOOM_SIMPLIFICATION_STEP
 from mapso.map.remote import join_url
 
-# ---- geometry -> GeoJSON text for the browser -----------------------------------------
 
 def geojson_sql(geom_expr: str) -> str:
-    """SQL turning a GEOMETRY into the GeoJSON text the browser receives, with coordinates
-    trimmed to config.GEOJSON_DECIMALS (ST_AsGeoJSON has no precision argument, so the
-    surplus digits are cut from the text; truncation moves a point by < 10^-decimals deg)."""
+    """SQL for a GEOMETRY as GeoJSON text, coordinates trimmed to config.GEOJSON_DECIMALS.
+
+    ST_AsGeoJSON has no precision argument, so the surplus digits are cut from the text.
+    """
     text = f"ST_AsGeoJSON({geom_expr})"
     if config.GEOJSON_DECIMALS is None:
         return text
     return rf"regexp_replace({text}, '(\.[0-9]{{{config.GEOJSON_DECIMALS}}})[0-9]+', '\1', 'g')"
 
 
-# ---- geometry encodings -------------------------------------------------------------
 
 @dataclass(frozen=True)
 class GeometryEncoding:
@@ -96,16 +90,11 @@ def resolve_encoding(storage) -> GeometryEncoding:
         ) from None
 
 
-# ---- the viewport predicate -----------------------------------------------------------
 
 class Bbox(str):
-    """The viewport predicate SQL, carrying the numbers that produced it.
+    """The viewport predicate SQL (a plain str) that also remembers its numbers.
 
-    This IS the plain SQL string every caller already passes around (`plan_render(zoom,
-    bbox, ...)`, `build_relation(..., bbox, ...)`), so nothing downstream changes. It just
-    also remembers the viewport, so a source whose storage is chosen PER VIEWPORT - e.g.
-    the Overture source, which picks which remote part files to read - can recover the
-    numbers instead of parsing them back out of SQL.
+    Lets a source that picks files per viewport (Overture) read the bounds without parsing SQL.
     """
 
     def __new__(cls, sql: str, west: float, south: float, east: float, north: float):
@@ -126,7 +115,6 @@ def bbox_sql_from_numbers(west, south, east, north) -> Bbox:
     )
 
 
-# ---- the mixin --------------------------------------------------------------------------
 
 class StorageMixin:
     """Parquet write/read and the zoom -> file mapping.
@@ -135,20 +123,12 @@ class StorageMixin:
     ``_partition_columns``, ``_parquet_url``, ``_src_dir``.
     """
 
-    # ---- reads ----------------------------------------------------------------------
-
     def _read_sql(self, path: str, bbox: Bbox | None = None) -> str:
         """
-        A FROM fragment reading the parquet at `path` (a single file, or a partition glob).
-        For partitioned sources the partition columns are restored from the {col}={value}
-        directory names via DuckDB hive partitioning, pinned to their original types with
-        hive_types - so the read schema matches the unpartitioned build exactly, and a
-        WHERE on a partition column prunes to that partition's files.
+        A FROM fragment reading the parquet at `path` (a file or a partition glob).
 
-        `bbox` is the viewport this read serves, when the caller knows it. Local storage
-        ignores it (the WHERE clause already prunes row groups), but a source whose files
-        are chosen per viewport overrides this to narrow the read itself - see
-        OvertureSource, which uses it to pick 2 remote part files out of 512.
+        Partition columns come back from the hive dir names, pinned to their original types
+        with hive_types. `bbox` is ignored here; OvertureSource uses it to pick part files.
         """
         if not self._partition_columns:
             return f"read_parquet('{path}')"
@@ -158,9 +138,7 @@ class StorageMixin:
         return f"read_parquet('{path}', hive_types={{{hive_types}}})"
 
     def _viewport_numbers(self, bounds_wkt: str):
-        """The viewport envelope as plain (x0, x1, y0, y1), kept numeric so the parquet scan
-        stays numeric and row-group pruning can kick in. Parsed in Python, not with
-        ST_GeomFromText: a tile set renders without the spatial extension."""
+        """The viewport envelope as (x0, x1, y0, y1), parsed in Python so no spatial is needed."""
         from mapso.map.helpers import wkt_envelope  # (here: helpers imports mapso.map)
 
         west, south, east, north = wkt_envelope(bounds_wkt)
@@ -173,20 +151,9 @@ class StorageMixin:
 
     bbox_sql_from_numbers = staticmethod(bbox_sql_from_numbers)
 
-    # ---- writes ---------------------------------------------------------------------
-
     def _write_parquet(self, table: str, path: str):
-        # Rows are written in HILBERT order of their bbox centre (over the file's own
-        # extent), so parquet row-group min/max on the bbox columns are tight in BOTH axes:
-        # that is what lets a viewport query skip row groups instead of full-scanning, and
-        # what keeps a range read over HTTP (a URL tile set) to a few row groups. The old
-        # ORDER BY lat, lon made each row group a latitude band spanning the dataset's whole
-        # width - a city viewport over Benelux roads z12 still read most of a band.
-        # Row groups are small (config.PARQUET_ROW_GROUP_SIZE) for the same reason.
-        # The bbox centre is the point itself for a point; it is also where the cascade
-        # places lines/polygons. Partition columns are hive metadata (they live in the
-        # directory names), so they are excluded from the file contents - the read
-        # restores them from the paths.
+        # Hilbert order keeps row-group bbox stats tight in both axes, so a viewport skips
+        # row groups. Partition columns live in the dir names, not the file.
         exclude = ", ".join('"' + c + '"' for c in ["geom", "centroid", *self._partition_columns])
         self.con.execute(f"""
             COPY (
@@ -220,8 +187,7 @@ class StorageMixin:
         return os.path.join(self._src_dir, *["*"] * len(self._partition_columns), fname)
 
     def _tile_files(self, zoom_levels: list[int]) -> dict:
-        """The {key: path} map for a build's files: partition globs when partitioned, a
-        single file per level otherwise; local paths or the remote URL."""
+        """The {key: path} map of a build's files (partition globs, local paths or URLs)."""
         if self._partition_columns:
             files = {"full": self._partition_glob("full.parquet")}
             files.update({z: self._partition_glob(f"z{z}.parquet") for z in zoom_levels})
@@ -232,8 +198,6 @@ class StorageMixin:
         files.update({z: join(base, f"z{z}.parquet") for z in zoom_levels})
         return files
 
-    # ---- zoom -> file ---------------------------------------------------------------
-
     def _is_full_res(self, zoom: int | float) -> bool:
         """True when this zoom renders the full-resolution parquet (no simplified table)."""
         layout = self.layout
@@ -241,9 +205,7 @@ class StorageMixin:
                 or not layout.zoom_levels)
 
     def _matched_zoom_level(self, zoom: int | float) -> int:
-        """The tile zoom level a render at `zoom` reads (the finest tile appropriate to the
-        map zoom); -1 when there are no simplified tiles, or one past the finest level when
-        the zoom renders full-resolution data."""
+        """The tile level a render at `zoom` reads: -1 with no tiles, finest + 1 at full res."""
         levels = self.layout.zoom_levels
         if not levels:
             return -1
@@ -255,9 +217,7 @@ class StorageMixin:
         return max(available)
 
     def matched_zoom_level(self, zoom: int | float) -> int:
-        """Public view of _matched_zoom_level: which render file (tile level) a render at
-        `zoom` uses. The view-update cache compares two zooms with this to decide whether
-        a zoom change actually changes the data fetched."""
+        """The tile level a render at `zoom` reads (see _matched_zoom_level)."""
         return self._matched_zoom_level(zoom)
 
     def _parquet_for_zoom(self, zoom: int | float) -> str:
@@ -270,20 +230,14 @@ class StorageMixin:
         return self._parquet_for_zoom(zoom), self._is_full_res(zoom)
 
     def renders_coarsest_tile(self, zoom: int | float) -> bool:
-        """
-        True when a render at `zoom` reads the coarsest (most aggregated) tile - whose
-        features cover the whole world, so the map can hold that whole-world dataset on the
-        layer once instead of re-fetching per viewport. False for full-resolution zooms and
-        for sources with no aggregated tiles (there, the 'whole world' is the full dataset).
-        """
+        """True when a render at `zoom` reads the coarsest tile (held once, for the whole world)."""
         levels = self.layout.zoom_levels
         if not levels or self._is_full_res(zoom):
             return False
         return self._matched_zoom_level(zoom) == min(levels)
 
     def describe_zoom_regime(self, zoom: int | float) -> str:
-        """A human-readable description of what a render at `zoom` would read (for
-        _debug_summary)."""
+        """What a render at `zoom` would read, for _debug_summary."""
         levels = self.layout.zoom_levels
         if not levels:
             return "full-res parquet (no aggregated tiles)"

@@ -1,5 +1,4 @@
-"""InteractionMixin: interaction methods for Map (see map.py). Mixed into Map; relies on the
-shared instance state set up in Map.__init__."""
+"""InteractionMixin: view updates, widget events and the render cache, for Map."""
 
 import os
 from collections.abc import Callable
@@ -28,21 +27,11 @@ if TYPE_CHECKING:  # the mixin is only ever mixed into Map, which imports this m
 class InteractionMixin:
 
     def _handle_view_update(self, new_zoom: float, new_bounds_wkt: str, new_bounds_nums: tuple | None = None):
-        """
-        Update the map's data after a view change. Two regimes, per source:
+        """Update each source's rendered data and bounds selection after a view change.
 
-        - WORLD (the render at this zoom reads the coarsest, most aggregated tile): the
-          layer holds the whole-world dataset, set once - re-pushed from the world cache
-          only when it is currently showing per-viewport data instead, or its filters
-          changed. No per-pan fetches.
-        - DYNAMIC (any finer zoom): the layer holds a BUFFERED superset of the viewport
-          (Map.render_buffer_fraction, per side). A refetch happens only when the viewport
-          leaves that superset or the zoom moves more than Map.zoom_hysteresis levels -
-          small pans/zooms cost nothing.
-
-        The bounds selection (data_in_bounds) is independent of both: it always tracks the
-        exact current viewport, pinned to the render's file choice so it costs no count
-        scans (it's lazy - materialized only when a user reads it).
+        At the coarsest tile a layer holds the whole-world dataset, set once; finer, it
+        holds a buffered superset of the viewport, refetched only when the viewport leaves
+        it or the zoom moves at least Map.zoom_hysteresis levels.
         """
         self.bounds_wkt = new_bounds_wkt
         self.current_zoom = new_zoom
@@ -58,7 +47,7 @@ class InteractionMixin:
                 LOGGER.debug("zoom %s -> %s", self.prev_zoom, self.current_zoom)
                 filter_sql = self._build_source_filter_sql(source_name, self.current_zoom)
                 weight_sql = self._build_time_weight_sql(source_name, self.current_zoom)
-                # raw (un-widened) filter for the full-resolution / selective-fallback path
+                # raw (un-widened) filter for the full-resolution path
                 raw_filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM)
 
                 if self._is_tiled(source_name):  # vector tiles: the browser fetches its own
@@ -106,17 +95,10 @@ class InteractionMixin:
                             source.matched_zoom_level(state["zoom"])
                             != source.matched_zoom_level(self.current_zoom)
                         )
-                        # the last fetch may have been DOWNGRADED by the feature budget
-                        # (plan_render stepped to a coarser tile than the zoom implies). The
-                        # viewport shrinks as the user zooms in, so the budget may now allow
-                        # the finer source - that plan is stale even though the zoom-matched
-                        # level did not change (past the pyramid top it never changes).
+                        # a fetch downgraded by the feature budget may fit a finer tile now
                         plan_downgraded = state["plan"] != source.path_for_zoom(self.current_zoom)
                         zoom_reason = ""
                         if dz >= self.zoom_hysteresis and (level_changed or plan_downgraded):
-                            # the hysteresis band only matters when the zoom actually picks a
-                            # different file; a source with no simplified tiles (or past its
-                            # last level) renders the same data at every zoom
                             what = "render level changed" if level_changed else "last plan was over budget"
                             zoom_reason = f"zoom moved {dz:.2f} >= {self.zoom_hysteresis} ({what})"
                         bounds_reason = ""
@@ -154,8 +136,7 @@ class InteractionMixin:
                     self.last_source_update[source_name] = {"regime": "dynamic", "action": action, "reason": reason}
                     sel_plan = self.render_state[source_name]["plan"]
 
-                # bounds selection: always the exact current viewport, pinned to the
-                # render's file choice (no count scans; lazy until materialized)
+                # bounds selection: the exact viewport, on the render's file (lazy)
                 self.data_in_bounds[source_name] = source.build_relation(
                     *sel_plan,
                     source.bbox_sql_from_numbers(west, south, east, north),
@@ -164,32 +145,23 @@ class InteractionMixin:
                     raw_filter_sql,
                 )
 
-            # synced controls follow the viewport (crossfilter, ControlsMixin)
+            # synced controls follow the viewport (crossfilter)
             self._refresh_controls()
 
         self.old_bounds_wkt = self.bounds_wkt
         self.prev_zoom = self.current_zoom
 
     def on_update(self, callback: Callable[["Map"], None]) -> "Map":
-        """
-        Register a function to run after each map interaction (pan, click, polygon
-        draw/select). Useful in non-reactive frontends like Jupyter to refresh an
-        output when the selection changes. Returns self so calls can be chained.
+        """Register a function to run after each map interaction (pan, click, polygon draw).
+
+        Useful in non-reactive frontends like Jupyter to refresh an output when the
+        selection changes. Returns self so calls can be chained.
         """
         self._update_callbacks.append(callback)
         return self
 
     def _debug_summary(self) -> str:
-        """
-        A human-readable summary of the map's current state, for debugging what the
-        view-update logic is doing: the last widget event, the current view, and per
-        source the regime, what the last view update did (refetch / skipped / world
-        cache push, and why), the render-cache state, and the world-cache freshness.
-
-        In a marimo notebook, put this in a cell that references the map (e.g. just
-        ``m._debug_summary()``) and it refreshes on every map interaction, since the
-        map is a reactive UI element.
-        """
+        """A readable summary of the view state and what each source's last update did."""
         lines = [
             f"last event   : {self.last_event}",
             f"zoom         : {self.current_zoom}  (prev: {self.prev_zoom})",
@@ -235,10 +207,7 @@ class InteractionMixin:
         return "\n".join(lines)
 
     def _handle_update(self, change: dict):
-        """
-        Apply a maplibre widget trait change to the map's state. Wired to the widget in
-        show(); frontends may also call it from their own observers.
-        """
+        """Apply a widget trait change to the map's state."""
         name = change.get("name")
         if change["type"] == "change" and name:
             self.last_event = name
@@ -251,8 +220,7 @@ class InteractionMixin:
         if change["type"] == "change" and name == "clicked":
             self._stamp_gesture("click")
             self.new_click = np.array([change["new"]["lng"], change["new"]["lat"]])
-            # the view doesn't change on a click, so this is exactly the click's zoom -
-            # the click selection's default pick radius is a screen-pixel count at THIS zoom
+            # the pick radius is in screen px at the click's zoom
             self.click_zoom = self.current_zoom
             self.old_click = np.array([181, 91])
             if "old" in change and len(change["old"]) > 0:
@@ -274,8 +242,7 @@ class InteractionMixin:
                 if deleted["id"] in self.drawn_polygons:
                     self._delete_polygon_selection_data(deleted["id"])
 
-        # a 'created' event can also change the selection without a separate
-        # 'selected' event, so this branch handles 'created' too
+        # 'created' can change the selection without a 'selected' event
         if change["type"] == "change" and name in ("draw_features_selected", "draw_features_created"):
             self.selected_polygon_ids = set()
             self.not_selected_polygon_ids = set()
@@ -302,36 +269,27 @@ class InteractionMixin:
         for callback in self._update_callbacks:
             callback(self)
 
-    # -----------------------------------------------------
-    # Functions for checking if bounds or drawn polygons have updated
-
     @property
     def view_bounds(self) -> tuple[float, float, float, float] | None:
-        """The map's current view as ``(west, south, east, north)``, rounded to 4 decimals
-        (~10 m), or None before a view has reported one. Pass it back as ``Map(bounds=...)``
-        to open on this view; the docs gallery (docs/gallery.toml) takes it too."""
+        """The map's current view as ``(west, south, east, north)``, rounded to 4 decimals.
+
+        None before a view has reported one. Pass it back as ``Map(bounds=...)`` to open
+        on this view.
+        """
         view = getattr(getattr(self, "m", None), "view_state", None) or {}
         if "bounds" not in view:
             return None
         return tuple(round(v, 4) for v in maplibre_bounds_to_numbers(view["bounds"]))
 
     def _bounds_have_updated(self):
-        """
-        A one time check, which returns true only if the map bounds have been updated
-        since this last time this function was called. If returns true, perhaps this
-        could be used to trigger a set_data() call, updating a DynamicLayer?
-        """
+        """Whether the bounds changed since the last call."""
         have_updated = (self.bounds_wkt != self.old_bounds_wkt) or self.bound_updated_needed
         self.old_bounds_wkt = self.bounds_wkt
         self.bound_updated_needed = False
         return have_updated
 
     def _polygons_have_updated(self):
-        """
-        A one time check, which returns true only if the drawn polygons have been updated
-        since this last time this function was called. If returns true, perhaps this
-        could be used to trigger a set_data() call, updating a DynamicLayer?
-        """
+        """Whether the drawn or selected polygons changed since the last call."""
         have_updated = self.drawn_polygons != self.old_drawn_polygons
         have_updated = have_updated or (self.selected_polygon_ids != self.old_selected_polygon_ids)
         have_updated = have_updated or self.polygon_selection_update_needed

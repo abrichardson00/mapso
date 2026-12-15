@@ -11,7 +11,6 @@ def test_generator_shape(name):
     assert len(df) > 0
     assert {"geom", "category", "region", "value"} <= set(df.columns)
     assert str(df["geom"][0]).upper().startswith(_PREFIXES)
-    # category is a low-cardinality dimension
     assert df["category"].n_unique() <= len(synthetic.CATEGORIES)
 
 

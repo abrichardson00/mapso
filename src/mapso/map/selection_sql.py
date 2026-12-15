@@ -1,18 +1,9 @@
 """
-The geometry SQL a drawn-polygon or click selection runs (mixins/selection.py), in two
-dialects - one per kind of source:
+The geometry SQL of polygon and click selections, in two dialects with the same results:
 
-- SpatialSelectionSQL: DuckDB's spatial extension (ST_Intersects, ST_Intersection, ...).
-  Every source built by mapso uses it.
-- ShapelySelectionSQL: no spatial extension at all - the same operations as DuckDB
-  functions backed by shapely (vectorised, as arrow UDFs), plus a numeric bbox prefilter on
-  the stored xmin/xmax/ymin/ymax so shapely only sees the candidates. A tile set
-  (sources/tileset.py) uses it, which is what gives a map in Pyodide, where spatial has no
-  build, polygon and click selections.
-
-The two agree on results for the selections' purposes: planar (lon/lat degree) geometry,
-geometry returned as WKT text. A source chooses its dialect (`selection_sql()`); the
-selection code only composes SQL from these methods.
+- SpatialSelectionSQL: DuckDB's spatial extension, for built sources.
+- ShapelySelectionSQL: shapely arrow UDFs behind a numeric bbox prefilter, for tile sets
+  (and so for Pyodide, which has no spatial).
 """
 
 from __future__ import annotations
@@ -35,8 +26,7 @@ class SpatialSelectionSQL:
         ensure_spatial(con)  # selections clip/pick with ST_* functions
 
     def envelope(self, wkt: str, pad: float = 0.0) -> Bbox | None:
-        """A bbox to narrow the read with, or None (the spatial predicates are exact and
-        a built source's read is already viewport-independent)."""
+        """A bbox to narrow the read with; None, as the spatial predicates are exact."""
         return None
 
     def _shape(self, wkt: str) -> str:
@@ -64,10 +54,10 @@ class SpatialSelectionSQL:
         return f"ST_Distance({geom}, {self._shape(wkt)})"
 
 
-# ---- without spatial ---------------------------------------------------------------------
+# ---- without spatial ----
 
 def _geoms(wkb: pa.Array):
-    import shapely  # Pyodide ships it; imported lazily like tileset._wkb_to_geojson
+    import shapely
 
     return shapely.from_wkb(wkb.to_numpy(zero_copy_only=False))
 
@@ -121,8 +111,7 @@ def _distance(wkb: pa.Array, wkt: pa.Array) -> pa.Array:
 
 
 class ShapelySelectionSQL(SpatialSelectionSQL):
-    """Selections without the spatial extension: `geom` is core DuckDB's GEOMETRY (as a
-    GeoParquet tile set stores it), read as WKB with core's ST_AsWKB."""
+    """Selections without spatial: `geom` is core DuckDB's GEOMETRY, read as WKB."""
 
     FUNCTIONS = {
         "mapso_intersects": (_intersects, ["BLOB", "VARCHAR"], "BOOLEAN"),

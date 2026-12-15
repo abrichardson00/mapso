@@ -1,15 +1,9 @@
-"""
-Load a page written by Map.export_html in headless Chromium and check that it draws.
+"""Load a page written by Map.export_html in headless Chromium and check that it draws.
 
     uv run --with playwright python scripts/check_static_embed.py site/ [--screenshot out.png]
 
-Serves `site/` with scripts/serve_site.py (which answers the HTTP Range requests the
-pmtiles protocol makes), opens index.html, waits for the map to go idle, and asserts:
-every layer of the page drew features (``map.queryRenderedFeatures``), the PMTiles files
-were read with range requests, hovering a point shows its tooltip, and the console
-logged no errors. Zooms in once and checks again, so the deeper tiles are read too.
-
-Browser: Playwright's Chromium (`uv run --with playwright playwright install chromium`),
+Asserts every layer drew features, PMTiles were range-read, a point's tooltip shows and
+the console logged no errors, then zooms in and checks again. Uses Playwright's Chromium
 or MAPSO_CHROME=<path to a chrome binary>.
 """
 
@@ -34,10 +28,8 @@ COUNTS = """() => Object.fromEntries(map.getStyle().layers
 
 
 def _fetch_with_retries(route) -> None:
-    """Fetch the page's CDN / basemap requests through Playwright's own HTTP client, with
-    retries: headless Chromium's sockets here dropped the odd request
-    (ERR_SOCKET_NOT_CONNECTED), which would fail the check for a reason that isn't the
-    page's. The local server's requests (the PMTiles range reads) are not routed."""
+    """Fetch a CDN / basemap request through Playwright, with retries: headless Chromium
+    dropped the odd request (ERR_SOCKET_NOT_CONNECTED)."""
     error = None
     for _ in range(3):
         try:
@@ -62,8 +54,7 @@ TOOLTIP_TARGET = """() => {
 
 
 def _hover_tooltip(page) -> str | None:
-    """Hover a point feature of a layer with a tooltip; the tooltip's text, or None when
-    the page has no such layer. Raises if the tooltip does not show."""
+    """Hover a point with a tooltip and return its text (None if no layer has tooltips)."""
     target = page.evaluate(TOOLTIP_TARGET)
     if target is None:
         return None

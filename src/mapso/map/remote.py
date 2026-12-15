@@ -1,24 +1,14 @@
 """
-Remote tile access: a source's parquet tiles can live behind an http(s) URL or in Azure
-Blob Storage instead of on local disk. DuckDB serves those reads natively through two
-extensions (see mapso/map/sources/parquet_source.py, parquet_url=):
+Remote reads: map a URL scheme to the DuckDB extension that serves it (httpfs or azure),
+installed and loaded lazily on first use.
 
-- httpfs: http://, https:// (plus s3:// and gs:// for free)
-- azure:  az://, abfss://
-
-Only READING is supported here. One limitation of the httpfs side: plain http(s) servers
-cannot list directories, so a pattern with * is sent to the server literally (and 404s) -
-which is why partitioned sources (whose reads are a glob over the {col}={value} dirs)
-require an az:// / abfss:// (or s3:// / gs://) location. The extensions are installed and
-loaded lazily - only when a remote location is actually used - so local-only maps never
-touch the network for them.
+Plain http(s) can't list directories, so partitioned tiles need az://, s3:// or gs://.
 """
 import sys
 from urllib.parse import urlsplit
 
 from mapso.logs import LOGGER
 
-# URL scheme -> the DuckDB extension that serves it
 SCHEME_TO_EXTENSION = {
     "http": "httpfs",
     "https": "httpfs",
@@ -46,11 +36,9 @@ def remote_extension(path: str) -> str | None:
 
 
 def ensure_remote_extension(con, path: str) -> None:
-    """
-    INSTALL + LOAD the extension that serves `path` (idempotent; a no-op for local paths).
-    Raises a RuntimeError with context if the extension can't be installed/loaded (e.g.
-    no network on first install), so a remote source fails at add_data time rather than
-    mid-render.
+    """INSTALL + LOAD the extension that serves `path`; a no-op for local paths.
+
+    Raises RuntimeError if it can't be loaded, so a remote source fails at add_data time.
     """
     ext = remote_extension(path)
     if ext is None:
@@ -67,11 +55,10 @@ def ensure_remote_extension(con, path: str) -> None:
 
 
 def readable_path(con, path: str) -> str:
-    """The path DuckDB should read `path` by, ready for a read_parquet / read_csv call on
-    `con`: a local path or a URL as given (loading httpfs / azure for a URL), except an
-    http(s) URL in Pyodide - which has no httpfs - becomes a range-read path
-    (map/range_fs.py), so a filtered query still fetches only the footer and the row
-    groups it needs."""
+    """The path DuckDB should read `path` by on `con`, loading the extension for a URL.
+
+    In Pyodide (no httpfs) an http(s) URL becomes a range_fs path.
+    """
     if sys.platform == "emscripten" and url_scheme(path) in ("http", "https"):
         from mapso.map.range_fs import range_url, register_range_fs
 

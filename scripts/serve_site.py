@@ -1,13 +1,6 @@
 """
-A static file server that behaves like GitHub Pages where mapso's WASM pages care:
-
-- `Access-Control-Allow-Origin: *` on every response. A marimo-studio WASM view runs its
-  notebook in a worker started from a data: URL, whose origin is opaque, so even the
-  view's own public/ files are a cross-origin fetch to it.
-- single `Range: bytes=a-b` requests answered with 206, which DuckDB's range reads need
-  (scripts/check_pyodide_range_reads.py).
-
-`zensical serve` does neither, and neither does `python -m http.server`.
+A static file server that behaves like GitHub Pages where mapso's WASM pages care: CORS
+on every response (a Studio view's worker has an opaque origin), and single Range requests.
 
     uv run python scripts/serve_site.py site/ [--port 8000]
 """
@@ -35,9 +28,7 @@ class PagesLikeHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
     def handle(self) -> None:
-        # a browser that drops a request mid-response (a cancelled fetch: shinylive's
-        # service worker and MapLibre both do it while loading) is routine, not an error:
-        # without this every one prints a BrokenPipeError traceback
+        # a cancelled fetch mid-response is routine, not a BrokenPipeError traceback
         try:
             super().handle()
         except (BrokenPipeError, ConnectionResetError):
@@ -87,13 +78,7 @@ def free_port(preferred: int) -> int:
 
 
 class PagesLikeServer(http.server.ThreadingHTTPServer):
-    # socketserver's default listen backlog is 5. A page load is a burst of parallel
-    # requests (a Studio view asks this server for ~60 files, ~40 of them script chunks
-    # within 200 ms), and HTTP/1.0 opens a connection per file, so a burst can arrive
-    # faster than the accept loop takes connections: past 5 pending, macOS resets the rest
-    # ("Connection reset by peer"). At Chrome's 6 parallel requests that was ~1 request in
-    # 500 - and a reset script chunk kills the view ("Failed to fetch dynamically imported
-    # module"). With 128 (macOS's default somaxconn) none failed in the same test.
+    # the default backlog of 5 makes macOS reset connections in a page load's burst
     request_queue_size = 128
 
 

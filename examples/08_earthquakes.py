@@ -26,8 +26,8 @@ async def imports():
     public = PUBLIC_URL or str(mo.notebook_location() / "public")
 
     if WASM:
-        # mapso isn't on PyPI yet: install its wheel from the site. Its dependencies
-        # resolve as with pip: Pyodide's builds of the compiled ones, PyPI for the rest.
+        # mapso's wheel from the docs site (scripts/export_wasm_demo.py writes its name).
+        # Outside the docs site, `await micropip.install("mapso")`.
         import micropip
 
         await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl")
@@ -56,8 +56,8 @@ def intro(mo):
 def build_map(Map, WASM, public):
     m = Map(height=560, bounds=(-125.0, 32.0, -114.0, 42.1))
     if WASM:
-        # the browser can't build tiles (no DuckDB spatial extension), so it reads the
-        # ones the docs build made from the same file with m.export_tiles
+        # the browser can't build tiles (no DuckDB spatial extension), so it reads a
+        # tile set the docs build made with m.export_tiles
         m.add_tiles("quakes", f"{public}/tiles/quakes", selected_by=["bounds", "polygon", "click"])
     else:
         from example_data import dataset
@@ -112,16 +112,14 @@ def map_view(m):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def selection(m, magnitude_histogram, mode, time_histogram):
-    # re-runs when the map moves (it references m), a histogram's range changes or the mode
-    # changes. Every raw quake in the selection, with the filters applied.
+    # every raw quake in the selection, filtered; re-runs on map moves, brushes and mode
     selected = m.get_selection("quakes", mode.value).pl()
     filtered = time_histogram.value is not None or magnitude_histogram.value is not None
     return filtered, selected

@@ -7,32 +7,12 @@ marimo-studio views as pages of their own.
     uv run python scripts/build_docs.py --no-demos   # pages only (keeps exported demos)
     uv run zensical serve                            # edit pages with live reload
 
-What goes where (scripts/export_wasm_demo.py: DEMOS):
+Exports go to gitignored folders Zensical copies as static files: docs/demos/ (marimo
+html-wasm), docs/studio/ (Studio views), docs/shinylive/ and docs/jupyterlite/. Gallery
+pictures (scripts/gallery.py) are taken only when missing.
 
-- each notebook, `marimo export html-wasm`ed into docs/demos/{name}/, shown full screen
-  by examples/earthquakes/marimo.md and linked from its Studio view ("notebook");
-- each Studio view, `marimo-studio view export --runtime wasm`ed into docs/studio/{name}/,
-  shown full screen by examples/earthquakes/dashboard.md;
-- the Shiny example (examples/shiny/app.py), `shinylive export`ed into docs/shinylive/
-  (scripts/export_shinylive.py), shown full screen by examples/earthquakes/shiny.md;
-- the Jupyter example (examples/jupyter/earthquakes.ipynb), `jupyter lite build` into
-  docs/jupyterlite/ (scripts/export_jupyterlite.py), shown full screen by
-  examples/earthquakes/jupyter.md;
-- the landing page's gallery (docs/gallery.toml): pictures of the examples it lists, taken
-  by scripts/gallery.py into docs/assets/gallery/ only when missing (they are committed),
-  and the gallery.json the page reads.
-
-All are gitignored and copied through by Zensical as plain static files, so the site is
-self-contained: a reader's browser runs Python (Pyodide), DuckDB and mapso itself.
-
-A Studio view has the absolute URL of its public/ folder baked in (see
-export_wasm_demo.py), so the build must know where the site is served: --base-url, by
-default zensical.toml's site_url; --serve builds for http://127.0.0.1:{port}/ instead.
-That is also why the site is served by scripts/serve_site.py, not `zensical serve`: a
-Studio view needs CORS headers (as GitHub Pages sends), and range reads need Range.
-
-The brand tokens (docs/stylesheets/tokens.css) are copied into every Studio view as
-src/tokens.css before exporting, so the docs and the views share one theme.
+Studio views bake in their public/ URL, so the build needs --base-url (default: site_url).
+Serve with scripts/serve_site.py, not `zensical serve`: views need CORS, range reads Range.
 """
 
 from __future__ import annotations
@@ -80,9 +60,7 @@ def sync_tokens() -> None:
 
 
 def gallery() -> None:
-    """Take the gallery's missing pictures (scripts/gallery.py, with Playwright) and
-    rewrite its gallery.json. A failure leaves the example out of the gallery, not the
-    build broken."""
+    """Take the gallery's missing pictures and rewrite gallery.json; failures only warn."""
     examples = load_examples()
     if todo := missing(examples):
         print(f"gallery: taking pictures of {[e.id for e in todo]} ...", flush=True)
@@ -120,8 +98,8 @@ def main() -> int:
     tools = [Path(sys.executable).parent / tool for tool in ("marimo-studio", "shinylive", "zensical")]
     if missing_tools := [tool.name for tool in tools if not tool.exists()]:
         raise SystemExit(f"{', '.join(missing_tools)} not installed: the docs build needs the "
-                         "`docs` extra (`uv sync`, whose dev group includes it, or "
-                         "`uv sync --extra docs`)")
+                         "`docs` dependency group (`uv sync`, whose dev group includes "
+                         "it, or `uv sync --group docs`)")
     sync_tokens()
     gallery()
     if not args.no_demos:

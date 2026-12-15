@@ -6,27 +6,10 @@ JupyterLab with a Python kernel running in the reader's browser (Pyodide), no se
     uv run python scripts/export_jupyterlite.py --no-serve # into temp/jupyterlite/site
     uv run python scripts/build_docs.py                    # the docs, which include it
 
-What the export holds (docs/jupyterlite/ in the docs build, gitignored):
-
-- JupyterLite itself (`jupyter lite build`), with the frontend extensions of the build
-  environment: anywidget's and ipywidgets', which the map and its controls need. The
-  build runs in its OWN environment (`uvx`: JupyterLite at JUPYTERLITE_VERSION, plus
-  anywidget and ipywidgets at uv.lock's versions, and jupyter-server), not the project's: installing
-  jupyterlite-pyodide-kernel into .venv also installs a JupyterLab extension that works
-  only inside JupyterLite, and a local `jupyter lab` then fails to load it (a console
-  error on every start);
-- the notebook, as the site's only file (`files/earthquakes.ipynb`). Its first cell
-  installs, under `WASM`, mapso and fsspec with piplite; piplite resolves mapso's
-  dependencies like pip would: compiled ones from Pyodide's CDN, pure-Python ones from
-  PyPI (maplibre, pypalettes, anywidget, ...);
-- `pypi/`: mapso's wheel (built here), since mapso isn't on PyPI yet. Once it is, the
-  wheel and `--piplite-wheels` can go, and the notebook's install line stays the same;
-- `tiles/quakes/`: the tile set (Map.export_tiles of the committed catalogue), which the
-  notebook range-reads from the site. The host must answer Range requests (GitHub Pages
-  and scripts/serve_site.py do).
-
-The page to open is `notebooks/index.html?path=earthquakes.ipynb` (the single-notebook
-interface; `lab/` is the full JupyterLab).
+The site holds JupyterLite, the notebook, mapso's wheel (`pypi/`, until mapso is on PyPI)
+and the tile set (`tiles/quakes/`, range-read, so the host must answer Range requests).
+JupyterLite is built in its own `uvx` environment: installing jupyterlite-pyodide-kernel
+into .venv breaks a local `jupyter lab`.
 """
 
 from __future__ import annotations
@@ -50,9 +33,7 @@ OUT = ROOT / "temp" / "jupyterlite"
 CATALOGUE = ROOT / "data" / "california_earthquakes.parquet"
 # the page the docs embed, relative to the export
 PAGE = "notebooks/index.html?path=earthquakes.ipynb"
-# jupyterlite-core and jupyterlite-pyodide-kernel (released together). 0.8.8's kernel is
-# Pyodide 314.0.8, the version mapso's WASM support is verified on: check the Pyodide
-# version before moving this.
+# its kernel is Pyodide 314.0.8, the version mapso's WASM support is verified on
 JUPYTERLITE_VERSION = "0.8.8"
 LITE_CONFIG = {
     "jupyter-config-data": {
@@ -91,7 +72,7 @@ def export_jupyterlite(out: Path, work: Path | None = None) -> Path:
     wheel = build_wheel(work / "wheel")
     shutil.rmtree(out, ignore_errors=True)
     print("jupyterlite: building the site ...", flush=True)
-    # the frontend extensions come from this environment's share/jupyter (see the docstring)
+    # the frontend extensions come from this environment's share/jupyter
     env = ["uvx", "--from", f"jupyterlite-core=={JUPYTERLITE_VERSION}",
            "--with", f"jupyterlite-pyodide-kernel=={JUPYTERLITE_VERSION}",
            "--with", f"anywidget=={locked_version('anywidget')}",

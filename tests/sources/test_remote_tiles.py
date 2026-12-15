@@ -1,12 +1,8 @@
 """
-Remote tile reads (add_data(parquet_url=...)): the source's parquet tiles are read over
-http(s) (DuckDB's httpfs extension) at render time instead of from local disk.
+Remote tile reads (add_data(parquet_url=...)) render exactly what the local build does.
 
-The tiles are built locally (persisted), served by a plain local http.server, and a
-second Map attaches to them via parquet_url - the remote source must render exactly what
-the local one does (same tiles, same plan). az:// / abfss:// take the same code path
-(served by the azure extension) but can't be integration-tested here without an Azure
-account; their scheme routing is covered by the unit tests at the bottom.
+Tiles are built locally, served over http, and attached by a second Map. az:// is only
+covered by the scheme-routing unit tests.
 """
 import http.server
 import math
@@ -49,9 +45,7 @@ def http_tile_server():
 
 
 def _rows(frame: pl.DataFrame):
-    """A frame's rows as a sorted list of tuples (order-independent comparison). NaNs
-    (e.g. in `area` of some unions) are normalised to a sentinel: nan != nan would
-    otherwise make otherwise-identical rows unequal."""
+    """A frame's rows as sorted tuples, NaN replaced by a sentinel (nan != nan)."""
     def clean(v):
         if isinstance(v, float) and math.isnan(v):
             return "__nan__"
@@ -61,8 +55,7 @@ def _rows(frame: pl.DataFrame):
 
 
 def _build_local_and_remote(name: str, df, storage: str, http_tile_server, **kwargs):
-    """Build the same source twice: locally (tiles persisted to temp/{name}) and by
-    attaching to those tiles over http. Returns (local_map, remote_map)."""
+    """Build a source locally (persisted) and attach to its tiles over http: (local, remote)."""
     m_local = Map()
     m_local.add_data(name, df, storage=storage, persist_parquet_files=True,
                      simplification=AGG_POLICY, **kwargs)
@@ -73,7 +66,7 @@ def _build_local_and_remote(name: str, df, storage: str, http_tile_server, **kwa
     return m_local, m_remote
 
 
-# ---- parity: the remote source renders exactly what the local one does -------------
+# parity with the local source
 
 @pytest.mark.parametrize("storage", ["geoparquet", "parquet"])
 @pytest.mark.parametrize("dataset", ["grid_points", "clustered_points", "grid_polygons", "lines"])
@@ -127,7 +120,7 @@ def test_remote_attach_bounds_selection(http_tile_server):
     assert _rows(sel_local) == _rows(sel_remote)
 
 
-# ---- guards: bad combinations fail fast, before any build work ----------------------
+# guards: bad combinations fail before any build work
 
 def test_parquet_url_rejects_local_path():
     with pytest.raises(ValueError, match="not a supported remote URL"):
@@ -147,7 +140,7 @@ def test_partitioned_remote_tiles_rejected_over_http():
                        parquet_url="http://127.0.0.1:1/x")
 
 
-# ---- local builds must stay extension-free (no implicit network dependency) --------
+# local builds load no remote extension
 
 def test_local_build_does_not_load_remote_extension():
     m = Map()
@@ -157,7 +150,7 @@ def test_local_build_does_not_load_remote_extension():
     assert not loaded & {"httpfs", "azure"}
 
 
-# ---- mapso.map.remote units ----------------------------------------------------------
+# mapso.map.remote units
 
 def test_scheme_routing():
     assert url_scheme("az://acct/container/x") == "az"

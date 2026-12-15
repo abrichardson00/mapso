@@ -1,8 +1,4 @@
-"""
-Core types shared by every simplification policy: the one-time dataset scan (DatasetStats),
-the policy's output (ZoomPlan), the policy interface, and the Web-Mercator tile math that
-converts screen-pixel targets into degrees at a given zoom.
-"""
+"""Types shared by every simplification policy, and the tile math from screen px to degrees."""
 
 import math
 from abc import ABC, abstractmethod
@@ -30,10 +26,8 @@ class DatasetStats:
 class ZoomPlan:
     """A policy's output: the zoom range to pre-simplify and the per-zoom bin/tolerance.
 
-    The bin grid is per geometry family: point features bin on the ``POINT`` scale,
-    lines/polygons on their own (usually coarser) scale, so a plan can merge line/polygon
-    fragments more aggressively without touching point behaviour. `lon_bin`/`lat_bin`
-    values are family-local grid indices - never comparable across families.
+    The bin grid is per geometry family, so `lon_bin`/`lat_bin` are not comparable across
+    families.
     """
 
     def __init__(
@@ -49,12 +43,9 @@ class ZoomPlan:
         self.max_zoom = max_zoom
         self._bin_length = bin_length
         self._simplify_tolerance = simplify_tolerance
-        # optional per-group detail budget: only the N largest non-point members join the
-        # drawn union (counts/measures still cover every member); None = keep all
+        # keep only the N largest non-point members in a group's drawn union (None = all)
         self.max_features_per_bin = max_features_per_bin
-        # whether the source may push `max_zoom` deeper when the densest bin at it still
-        # holds many features. Policies that state a FINAL max zoom (e.g. NoSimplification's
-        # 0 = always full resolution) opt out, so the deepener can't override their intent.
+        # False when max_zoom is final (NoSimplification's 0)
         self.deepen_for_clustering = deepen_for_clustering
 
     def bin_length(self, zoom, family: str = "POINT"):
@@ -64,15 +55,11 @@ class ZoomPlan:
         return self._simplify_tolerance(zoom)
 
 
-# the coarse geometry families (see the backend _family_expr mapping), in the order
-# per-family values are supplied / consumed
 FAMILIES = ("POINT", "LINE", "POLYGON", "OTHER")
 
 
 def tile_bin_length(zoom, family: str = "POINT"):
-    """Grid cell size (deg lon) for a bin ~TARGET_BIN_PX wide on screen at this zoom.
-    `family` is part of the ZoomPlan signature; this global helper uses one scale for all
-    families (per-family scales are a DensityPolicy feature)."""
+    """Grid cell size (deg lon) for a bin ~TARGET_BIN_PX wide on screen, for every family."""
     return WORLD_LON_DEGREES / (2**zoom) * (TARGET_BIN_PX / TILE_PX)
 
 
@@ -88,14 +75,8 @@ class SimplificationPolicy(ABC):
 
 
 def deepen_max_zoom(max_zoom: int, max_per_bin: int, dense_bin_target: int, max_zoom_cap: int) -> int:
-    """
-    Clustering deepening, shared by every compute backend: a policy's max zoom is driven
-    by the dataset's AVERAGE spatial density, which is far too shallow for clustered data
-    (a dense city looks sparse averaged over the globe). If the densest bin at the chosen
-    max zoom still holds more than `dense_bin_target` features, push the max zoom deeper
-    (so tiles keep binning the dense regions) - capped, and a no-op for sparse data, which
-    measures ~1 per bin.
-    """
+    """Deepen `max_zoom` for clustered data whose densest bin still holds more than
+    `dense_bin_target` features (average density understates a dense city)."""
     if max_zoom >= max_zoom_cap or max_per_bin <= dense_bin_target:
         return max_zoom
     extra = math.ceil(0.5 * math.log2(max_per_bin / dense_bin_target))

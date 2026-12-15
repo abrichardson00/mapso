@@ -45,8 +45,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 LARGE_DIR = DATA_DIR / "large"
 CACHE_DIR = LARGE_DIR / "downloads"
 
-# The Overture extracts cover the Benelux: the Netherlands, Belgium and Luxembourg, cut to
-# their borders. This is their bounding box (west, south, east, north).
+# The Overture extracts cover the Benelux, cut to its borders; this is its bounding box
 BENELUX = (2.5, 49.44, 7.23, 53.56)
 
 _USER_AGENT = {"User-Agent": "mapso-examples"}
@@ -74,8 +73,7 @@ def dataset(name: str, rebuild: bool = False) -> Path:
     if rebuild or not ds.path.exists():
         ds.path.parent.mkdir(parents=True, exist_ok=True)
         print(f"[example_data] building {name} -> {ds.path} ({ds.source}) ...", flush=True)
-        # write to a temp name first, so an interrupted build never leaves a half file
-        # that the next call would take for a finished one
+        # write to a temp name first, so an interrupted build leaves no half-written file
         tmp = ds.path.with_name(ds.path.name + ".partial")
         tmp.unlink(missing_ok=True)
         ds.build(tmp)
@@ -119,8 +117,7 @@ def _download(url: str, name: str | None = None) -> Path:
 
 
 def _copy(con, query: str, out: Path):
-    # GeoParquet (GEOMETRY -> WKB with geo metadata), sorted by location so row-group
-    # statistics are tight, zstd-compressed
+    # writes GeoParquet: GEOMETRY columns become WKB with geo metadata
     con.sql(f"COPY ({query}) TO '{out}' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)")
 
 
@@ -137,9 +134,7 @@ def _bbox_where(bbox) -> str:
 
 
 def _benelux_sql() -> str:
-    """A scalar subquery: the outline of the Benelux (Natural Earth 1:10m), so an extract
-    keeps the features that touch those countries instead of a rectangle. (The box drops
-    the Caribbean Netherlands.)"""
+    """A scalar subquery: the outline of the Benelux (Natural Earth 1:10m)."""
     zip_path = _download(
         "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_countries.zip"
     )
@@ -178,9 +173,8 @@ def _build_countries(out: Path):
     """, out)
 
 
-# UN/LOCODE "Function" is an 8-character mask; a digit in position i means the location
-# has that function: 1 port, 2 rail, 3 road, 4 airport, 5 postal, 6 multimodal,
-# 7 fixed transport (pipelines, cables), B border crossing.
+# UN/LOCODE "Function" is an 8-character mask: 1 port, 2 rail, 3 road, 4 airport,
+# 5 postal, 6 multimodal, 7 fixed transport (pipelines, cables), B border crossing
 def _build_ports(out: Path):
     csv = _download(
         "https://raw.githubusercontent.com/datasets/un-locode/main/data/code-list.csv",
@@ -258,7 +252,7 @@ def _build_earthquakes(out: Path):
             "&minlatitude=32&maxlatitude=42.1&minlongitude=-125&maxlongitude=-114&minmagnitude=2.5"
         )
         files.append(str(_download(url, f"usgs-california-{year}.csv")))
-    # column names follow the NCEDC catalogue the earlier version of these notebooks used
+    # column names follow the NCEDC catalogue
     _copy(con, f"""
         SELECT
             CAST(time AS TIMESTAMP) AS DateTime,
@@ -317,8 +311,7 @@ def _build_roads(out: Path):
 
 
 def _build_land_use(out: Path):
-    # land use across the Benelux, minus the ~half of Overture's polygons that are
-    # 'managed grass' verges and lawns (mostly a few metres across): ~1.4M polygons
+    # land use across the Benelux, minus 'managed grass' verges and lawns: ~1.4M polygons
     urls = _overture_urls("base", "land_use", BENELUX)
     con = _connect()
     con.sql(f"CREATE TABLE benelux AS SELECT {_benelux_sql()} AS geom")
@@ -355,8 +348,7 @@ def _ais_csv(day: str = AIS_DAY) -> Path:
     return csv
 
 
-# AIS ship-type codes (ITU-R M.1371) plus the US-only 1001-1025 range NOAA's data carries,
-# reduced to a handful of groups a legend can hold
+# AIS ship-type codes (ITU-R M.1371, plus NOAA's US-only 1001-1025) in a few groups
 _VESSEL_GROUP_SQL = """
     CASE
         WHEN VesselType IS NULL OR VesselType = 0 THEN 'unknown'
@@ -417,8 +409,7 @@ def _build_ais(out: Path):
 
 def ais_positions(days: list[str]) -> list[Path]:
     """Every AIS position of each of `days` (ISO dates), one GeoParquet per day in
-    data/large/ais/ (built once). Each day's CSV is deleted once converted - they are
-    ~940 MB each - except AIS_DAY's, which the `ais` dataset keeps using; the zips stay."""
+    data/large/ais/. Each day's CSV (~940 MB) is deleted once converted, except AIS_DAY's."""
     out_dir = LARGE_DIR / "ais"
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -436,23 +427,16 @@ def ais_positions(days: list[str]) -> list[Path]:
 
 
 def _build_ais_tracks(out: Path):
-    # the same day as vessel TRACKS: a vessel's positions in time order, split into voyage
-    # legs wherever it went silent for over an hour, or jumped further than ~60 knots could
-    # take it (a bad GPS fix) - either would otherwise be drawn as a straight line across
-    # land - and each leg cut into HOURLY pieces, so a time filter can show where vessels
-    # were in a window rather than whole-day voyages. A piece starts at the previous
-    # piece's last position, so the pieces of a leg still join up on the map. `time` is the
-    # piece's hour. Pieces with no movement (a moored vessel repeating one position)
-    # are dropped: a line needs two distinct points.
+    # the same day as vessel tracks: each vessel's positions in time order, split into legs
+    # at a silence over an hour or an impossible jump (a bad GPS fix), and each leg cut into
+    # hourly pieces so a time filter can show where vessels were in a window
     con = _connect()
     _copy(con, ais_tracks_sql(f"read_parquet('{dataset('ais')}')"), out)
 
 
 def ais_tracks_sql(positions: str, piece: str = "1 hour") -> str:
     """The tracks query (see _build_ais_tracks) over `positions`, a FROM fragment of AIS
-    positions - one day, or several (a vessel's legs then run across midnight). `piece`
-    is the length a leg is cut into (a DuckDB interval: "1 hour", "5 minutes"); `time` is
-    each piece's start."""
+    positions. `piece` is the length a leg is cut into (a DuckDB interval, e.g. "5 minutes")."""
     return f"""
         WITH steps AS (
             SELECT *,
@@ -518,8 +502,7 @@ def ais_tracks_sql(positions: str, piece: str = "1 hour") -> str:
 
 
 def _build_population(out: Path):
-    # Meta's high-resolution population density for Australia (30m grid cells with
-    # people in them): ~13M points
+    # Meta's population density for Australia (30m grid cells with people in them): ~13M points
     zip_path = _download(
         "https://data.humdata.org/dataset/5ac850be-31be-4b6d-848c-c477b89b1c85/resource/"
         "b36cce9b-d707-4328-96a8-240b1b26781f/download/population_aus_2018-10-01.csv.zip",

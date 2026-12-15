@@ -34,8 +34,7 @@ class LineLayer(Layer):
         elif max_value - min_value < 0.00000001:
             return width
     
-        # from 20% of the width at the column's min (not 0: those lines would vanish) to
-        # the full width at its max
+        # 20% of the width at the min, not 0, so those lines don't vanish
         paired_list = [
             [float(val), float((0.2 + 0.8 * (val - min_value) / (max_value - min_value)) * width)]
             for val in np.linspace(

@@ -1,32 +1,12 @@
 """
-Can Pyodide's DuckDB read a parquet file over HTTP RANGE requests - fetching only the
-footer and the row groups a viewport needs, instead of the whole file?
+Check that Pyodide's DuckDB reads a parquet file over HTTP Range requests, fetching only
+the footer and the row groups a viewport needs, through mapso's range filesystem.
 
     uv run --with playwright python scripts/check_pyodide_range_reads.py temp/roads/z12.parquet
     uv run --with playwright python scripts/check_pyodide_range_reads.py FILE --bbox 4.85 52.34 4.95 52.40
 
-Why it matters: a tile set read from a URL in WASM (TileSetSource) downloads each file
-whole, into Pyodide's in-memory filesystem, because Pyodide's DuckDB has no httpfs. That
-caps a WASM demo at small pyramids. This script serves FILE from a Range-capable local
-server, boots Pyodide in headless Chromium, registers mapso's fsspec filesystem whose reads
-are synchronous XHR range requests (src/mapso/map/range_fs.py, `con.register_filesystem` -
-the one TileSetSource uses for a URL tile set in Pyodide), and runs a metadata count and
-a viewport query (the numeric bbox prune the render uses), printing the bytes served
-after each.
-
-Findings (2026-12-09, Pyodide 314.0.8, DuckDB 1.5.1) on the Benelux roads pyramid:
-- register_filesystem works in Pyodide. DuckDB needs info/glob/modified/_open from the
-  filesystem; nothing else.
-- COUNT(*) is one range request (the footer).
-- An Amsterdam viewport over z12.parquet (403 MB, 3.0M rows) transfers 26 MB in 0.3s, over
-  z7.parquet (53 MB) 9 MB.
-- Most of that is the SORT ORDER, not the row-group size: the build writes
-  ORDER BY ST_Y(centroid), ST_X(centroid), so each row group is a latitude band spanning
-  the whole dataset's width. 10k-row groups alone: 25 MB. Hilbert order
-  (ST_Hilbert on the bbox centre): 11 MB. See TODO -> "Large WASM demos".
-- Since then the build writes Hilbert order in 10k-row groups (config.
-  PARQUET_ROW_GROUP_SIZE): the same Amsterdam viewport over z12 fetches ~8 MB, and the
-  range filesystem's block cache serves a repeated read without a request.
+Serves FILE from a Range-capable local server, boots Pyodide in headless Chromium, and runs
+a metadata count and a viewport query, printing the bytes served after each.
 """
 
 from __future__ import annotations

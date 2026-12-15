@@ -30,8 +30,7 @@ class TextLayer(Layer):
             'is_layout_property' : True
         }
 
-        # where the label sits relative to its point (ems; +y is down, so (0, 1) puts it
-        # below), and an outline that keeps it readable over any basemap
+        # label offset in ems (+y is down), and a halo for readability
         self.properties['offset'] = {
             'value' : [0, 0],
             'by' : None,
@@ -66,11 +65,8 @@ class TextLayer(Layer):
         }
 
     def make_maplibre_text_field_property(self, text, text_by_col) -> list | str:
-        # label by the column even when the source's stats don't list it (a dynamic
-        # source's first set_data may be empty, and an empty frame's scan skips columns
-        # without values): a feature lacking it just draws no label, while a null
-        # text-field makes MapLibre reject the whole layer - and every later update of it
-        # then fails with "non-existing layer"
+        # always ['get', col], even if the stats lack the column: a null text-field makes
+        # MapLibre reject the layer for good
         if text_by_col is not None:
             return ['get', text_by_col]
         return "" if text is None else text
@@ -88,8 +84,7 @@ class TextLayer(Layer):
         elif max_value - min_value < 0.00000001:
             return size
 
-        # 60% of the base value at the column's min, 140% at its max (ten stops: a count
-        # taken from the max left a column whose max is below 1 with none)
+        # 60% of the base value at the column's min, 140% at its max
         paired_list = [
             [float(val), float(round((0.6 + 0.8 * (val - min_value) / (max_value - min_value)) * size, 2))]
             for val in np.linspace(min_value, max_value, 10)
@@ -116,8 +111,7 @@ class TextLayer(Layer):
         elif max_value - min_value < 0.00000001:
             return max_width
 
-        # 60% of the base value at the column's min, 140% at its max (ten stops: a count
-        # taken from the max left a column whose max is below 1 with none)
+        # 60% of the base value at the column's min, 140% at its max
         paired_list = [
             [float(val), float(round((0.6 + 0.8 * (val - min_value) / (max_value - min_value)) * max_width, 2))]
             for val in np.linspace(min_value, max_value, 10)

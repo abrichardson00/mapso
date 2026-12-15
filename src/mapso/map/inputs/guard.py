@@ -1,18 +1,9 @@
 """
-The big-input guard, as SQL over the input relation. Two limits, two failure modes:
+The big-input guard, as SQL over the input relation.
 
-- ``max_input_gb`` guards the BUILD: it materialises the data into an in-memory DuckDB
-  table plus a per-zoom cascade, so an input well above available RAM can take the whole
-  environment down. With partitions the build processes one partition at a time, so the
-  LARGEST partition (not the total) is what's measured.
-- ``max_input_vertices`` guards the BROWSER: line/polygon vertices are what make the
-  rendered GeoJSON large (the whole dataset is rendered at coarsest zoom on load), and
-  tens of MB of JSON can OOM the browser from a small input. Measured over the WHOLE input
-  (partitioning doesn't shrink the rendered payload); POINT rows don't count. Counted with
-  ``ST_NPoints`` on a reservoir sample and scaled, so it costs a fraction of the build's
-  own geometry parse.
-
-Either limit tripping raises unless overridden.
+``max_input_gb`` guards the build's memory (the largest partition, when partitioned);
+``max_input_vertices`` guards the browser, counting line/polygon vertices over the whole input.
+Either raises unless overridden.
 """
 
 from __future__ import annotations

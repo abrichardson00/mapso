@@ -6,30 +6,17 @@ entirely in the browser (Pyodide), from a tile set built here.
     uv run python scripts/export_wasm_demo.py --no-serve # just export into temp/wasm_demo/
     uv run python scripts/build_docs.py                  # the docs site, which includes them
 
-A demo is a notebook plus a `prepare` function that builds the tile sets it reads into its
-`public/` folder, and optionally a marimo-studio view of it (see DEMOS). Each demo is
-exported twice, both as self-contained static folders:
-
-- `marimo export html-wasm`: the notebook as a page, small enough to embed in a docs page
-  with an iframe.
-- `marimo-studio view export --runtime wasm`: the Studio view (examples/studio/{notebook}/
-  {view}/), a designed page of its own. Studio runs the notebook in a worker started from
-  a data: URL, so the notebook can't find public/ relative to itself (notebook_location()
-  is that data: URL): the export writes the absolute URL the view will be served at into
-  the notebook's `PUBLIC_URL = None` line. The host must also send CORS headers (the
-  worker's origin is opaque): GitHub Pages does, and so does scripts/serve_site.py.
-
-Exporting needs the wheel and the tile sets (Map.export_tiles - building needs DuckDB's
-spatial extension, so it happens natively), staged next to a copy of the notebook. The
-page reads the tile set with Map.add_tiles, which needs no spatial extension (see
-mapso/map/sources/tileset.py). The first load downloads Pyodide and its packages from a
-CDN (~100 MB, then cached by the browser).
+Each demo in DEMOS is exported with `marimo export html-wasm` and, if it has one, as its
+marimo-studio view. Studio runs the notebook from a data: URL, so the export writes the
+view's absolute URL into the notebook's `PUBLIC_URL = None` line, and the host must send
+CORS headers.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -43,10 +30,9 @@ from serve_site import free_port, serve_forever  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
 OUT = ROOT / "temp" / "wasm_demo"
-# the notebooks install the wheel by this exact name (a WASM page can't list a directory)
-WHEEL = "mapso-0.1.0-py3-none-any.whl"
+# the staged notebook gets the name of the wheel just built (a WASM page can't list a dir)
+WHEEL_NAME = re.compile(r"mapso-[^\s\"'/]+-py3-none-any\.whl")
 # files `marimo export html-wasm` writes that a published page doesn't need
-# (CLAUDE.md is marimo's AI-assistant prompt, not ours)
 UNPUBLISHED = ["CLAUDE.md"]
 # the line a Studio export rewrites (see the module docstring)
 PUBLIC_URL_LINE = "    PUBLIC_URL = None\n"
@@ -63,8 +49,7 @@ def _earthquakes(public: Path) -> None:
 
 
 def _remote_data(public: Path) -> None:
-    """Nothing to build: the notebook reads its data from a git repository over HTTP
-    (github.com/abrichardson00/mapso-example-data: its ais/build.py makes it)."""
+    """Nothing to build: the notebook reads its data from a git repository over HTTP."""
 
 
 @dataclass(frozen=True)
@@ -91,14 +76,21 @@ def build_wheel(out: Path) -> Path:
     subprocess.run(["uv", "build", "--wheel", "--out-dir", str(out)], cwd=ROOT, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wheels = sorted(out.glob("*.whl"))
-    if [w.name for w in wheels] != [WHEEL]:
-        raise SystemExit(f"unexpected wheel(s) {wheels}: update WHEEL here and in the demo notebooks")
+    if len(wheels) != 1:
+        raise SystemExit(f"expected one wheel in {out}, found {wheels}")
     return wheels[0]
 
 
+def with_wheel(source: str, wheel_name: str) -> str:
+    """The notebook `source` installing the wheel `wheel_name` (see WHEEL_NAME)."""
+    if len(WHEEL_NAME.findall(source)) != 1:
+        raise SystemExit("the notebook needs exactly one mapso-{version}-py3-none-any.whl "
+                         "to install (see examples/08_earthquakes.py)")
+    return WHEEL_NAME.sub(wheel_name, source)
+
+
 def stage_demo(name: str, work: Path, wheel: Path) -> Path:
-    """Stage demo `name` in `work/{name}/`: the notebook, its Studio views and its public/
-    folder (the wheel + freshly built tile sets). Returns the stage directory."""
+    """Stage demo `name` (notebook, Studio views, public/) in `work/{name}/` and return it."""
     demo = DEMOS[name]
     stage = work / name
     shutil.rmtree(stage, ignore_errors=True)
@@ -108,10 +100,9 @@ def stage_demo(name: str, work: Path, wheel: Path) -> Path:
     print(f"{name}: building its tile sets ...", flush=True)
     logging.getLogger("maplibre").setLevel(logging.ERROR)  # its "no module named shiny" noise
     demo.prepare(public)
-    shutil.copy(EXAMPLES / demo.notebook, stage / demo.notebook)
+    (stage / demo.notebook).write_text(with_wheel((EXAMPLES / demo.notebook).read_text(), wheel.name))
     views = EXAMPLES / "studio" / Path(demo.notebook).stem
     if views.is_dir():
-        # .locks is Studio's per-checkout state; it is recreated
         shutil.copytree(views, stage / "studio" / views.name, ignore=shutil.ignore_patterns(".locks"))
     return stage
 
@@ -121,13 +112,11 @@ def export_html_wasm(name: str, stage: Path, site: Path) -> Path:
     notebook = stage / DEMOS[name].notebook
     print(f"{name}: exporting the notebook to WebAssembly ...", flush=True)
     shutil.rmtree(site, ignore_errors=True)
-    # edit mode: the reader sees the code and can change and re-run cells in the page.
-    # It keeps marimo's own light theme: the docs' theme (light/dark) is not applied.
-    # marimo's own output tells you to start `python -m http.server`: not needed here
+    # stdout dropped: marimo suggests `python -m http.server`, not needed here
     subprocess.run([sys.executable, "-m", "marimo", "export", "html-wasm", str(notebook),
                     "-o", str(site), "--mode", "edit"], check=True,
                    stdout=subprocess.DEVNULL)
-    if not (site / "public" / WHEEL).exists():
+    if not any((site / "public").glob("*.whl")):
         shutil.copytree(stage / "public", site / "public", dirs_exist_ok=True)
     for extra in UNPUBLISHED:
         (site / extra).unlink(missing_ok=True)
@@ -136,9 +125,7 @@ def export_html_wasm(name: str, stage: Path, site: Path) -> Path:
 
 
 def run_on_open(page: Path) -> None:
-    """Make an edit-mode page run its cells when it opens. The export writes marimo's
-    DEFAULT config into the page (not the exporting user's), whose auto_instantiate is
-    false, and an edit-mode page obeys it: nothing ran until the reader pressed run."""
+    """Make an edit-mode page run its cells when it opens (the exported default doesn't)."""
     html = page.read_text()
     off = '"auto_instantiate": false'
     if html.count(off) != 1:
@@ -159,7 +146,7 @@ def export_studio_view(name: str, stage: Path, site: Path, site_url: str) -> Pat
     (replaced), which will be served at `site_url` (absolute, ending in /)."""
     demo = DEMOS[name]
     notebook = stage / demo.notebook
-    notebook.write_text(with_public_url((EXAMPLES / demo.notebook).read_text(), f"{site_url}public"))
+    notebook.write_text(with_public_url(notebook.read_text(), f"{site_url}public"))
     print(f"{name}: exporting the Studio view {demo.studio_view!r} to WebAssembly ...", flush=True)
     site.parent.mkdir(parents=True, exist_ok=True)
     studio = Path(sys.executable).parent / "marimo-studio"
@@ -171,9 +158,8 @@ def export_studio_view(name: str, stage: Path, site: Path, site_url: str) -> Pat
 
 def export_demos(html_out: Path, studio_out: Path | None = None, studio_url: str | None = None,
                  names: list[str] | None = None, work: Path | None = None) -> None:
-    """Export demos (default: all): each notebook into `html_out/{name}/` and, when
-    `studio_out` is given, its Studio view into `studio_out/{name}/`, which is served at
-    `studio_url` + `{name}/`. The wheel is built once, each demo's tile sets once."""
+    """Export demos (default: all) into `html_out/{name}/`, and their Studio views into
+    `studio_out/{name}/`, served at `studio_url` + `{name}/`."""
     if studio_out is not None and not (studio_url or "").endswith("/"):
         raise ValueError(f"studio_url must be an absolute URL ending in '/', not {studio_url!r}")
     work = work or OUT / "stage"

@@ -21,8 +21,6 @@ class PointLayer(Layer, ABC):
         }
 
     def _add_zoom_scaling_to_radius_property(self, radius_property) -> list:
-        # ref_zoom = 10
-        # ref_scale = 1.0  # looks "normal" at zoom 10
         return [
             "interpolate",
             ["exponential", 2.0],
@@ -46,10 +44,7 @@ class PointLayer(Layer, ABC):
         elif max_value - min_value < 0.00000001:
             return self._add_zoom_scaling_to_radius_property(radius)
 
-        # radius grows with the column (x1 at its min, x3 at its max), but never below the
-        # base radius, so single (count=1) features at full resolution stay visible. Ten
-        # stops whatever the column's values: a stop count taken from the max (as this
-        # once did) left a column whose max is below 1 with none - an invalid expression.
+        # x1 at the column's min to x3 at its max, so single features stay visible
         paired_list = [
             [float(val), float(radius * (1.0 + 2.0 * (val - min_value) / (max_value - min_value)))]
             for val in np.linspace(min_value, max_value, 10)

@@ -1,5 +1,4 @@
-"""mapso.widget.MapWidget: the Python side owns the map state, and every view that mounts
-gets all of it from one snapshot - whatever was added, updated or displayed before."""
+"""MapWidget: Python owns the map state, and every view that mounts gets it in one snapshot."""
 
 from maplibre import LayerType
 from maplibre.layer import Layer
@@ -105,8 +104,7 @@ def test_map_show_returns_a_populated_widget():
 
 
 def test_each_view_is_answered_once():
-    # a view repeats "ready" until it hears back; repeats queued behind a long build must
-    # not each trigger a full snapshot (every snapshot carries all the GeoJSON)
+    # repeated "ready" messages from one view must not each trigger a full snapshot
     w = MapWidget()
     sent = _capture(w)
     w.add_source("a", {"type": "geojson", "data": _fc(3)})

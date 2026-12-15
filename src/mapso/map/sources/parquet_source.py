@@ -1,5 +1,4 @@
-"""Back-compatibility shim: the source now lives in the ``mapso.map.sources.parquet``
-package (one module per responsibility). Import from there."""
+"""Back-compatibility shim: import from ``mapso.map.sources.parquet`` instead."""
 
 from mapso.map.sources.parquet import (  # noqa: F401
     MANIFEST_VERSION,

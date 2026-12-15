@@ -1,8 +1,6 @@
 """
-Per-family binning: points bin on the point scale (centroid placement, unchanged behaviour),
-lines/polygons bin on their own (usually coarser) scale by bbox center. Unit tests hit the
-DuckDBBackend directly on small hand-built tables; one integration test runs the full
-build/render path.
+Per-family binning: points bin by centroid on the point scale, lines/polygons by bbox
+center on their own scale. Mostly DuckDBBackend unit tests on hand-built tables.
 """
 import pytest
 
@@ -43,8 +41,9 @@ def _make_table(con, name, rows):
 
 def _build_tile(con, name, rows, point_deg, nonpoint_deg, top_n=None, dims=("tag",)):
     """One zoom level (z2) built straight from the base table; returns its rows.
-    `dims` = columns grouped into the (bin x family) groups (the tag, unless testing
-    top-N, which needs one group per cell)."""
+
+    `dims` are the group columns besides the bin and family.
+    """
     _make_table(con, name, rows)
     plan = ZoomPlan(
         2, 2,
@@ -62,7 +61,7 @@ def _build_bins(con, name, rows, point_deg, nonpoint_deg):
     return {row["tag"]: (row["lon_bin"], row["lat_bin"]) for row in tile.iter_rows(named=True)}
 
 
-# ---- policy: per-family bin scales ----------------------------------------------
+# policy: per-family bin scales
 
 def test_density_policy_family_bin_scales():
     stats = DatasetStats(feature_count=1000, extent_x=10, extent_y=10, is_point_like=False,
@@ -73,8 +72,7 @@ def test_density_policy_family_bin_scales():
         assert plan.bin_length(z, "LINE") == 8 * plan.bin_length(z, "POINT")
         assert plan.bin_length(z, "POLYGON") == plan.bin_length(z, "LINE")
 
-    # a pinned target_bin_px is a single-scale shorthand (pins every family, previous
-    # behaviour); a bare policy takes the global defaults from mapso.config
+    # a pinned target_bin_px pins every family; a bare policy takes mapso.config's defaults
     flat = DensityPolicy(target_bin_px=24).plan(stats)
     assert flat.bin_length(3, "LINE") == flat.bin_length(3, "POINT")
     bare = DensityPolicy().plan(stats)
@@ -85,14 +83,12 @@ def test_density_policy_family_bin_scales():
     assert plan.max_zoom == DensityPolicy(target_bin_px=1).plan(stats).max_zoom
 
 
-# ---- backend: placement rule ------------------------------------------------------
+# backend: placement rule
 
 def test_nonpoints_placed_by_bbox_center(con):
-    # (bin coords avoid .5 ties: DuckDB rounds double->int, half-to-even)
-    # line: bbox center (5.5, 1.5) -> (3, 1) on the 2 deg grid; no centroid of this
-    # L-shape lands there (arc midpoint (7,0) -> (4, 0), vertex mean -> elsewhere).
-    # mp: MULTIPOINT stays on the point rule (mean of points (6.67, 0.33) -> (7, 0), not
-    # the bbox center (5, 0.5) -> (5, 0)); a plain point is trivially its own bbox center.
+    # coords avoid .5 ties (DuckDB rounds half-to-even). line: bbox center (5.5, 1.5) ->
+    # (3, 1) on the 2 deg grid, where no centroid of the L lands. mp: MULTIPOINT keeps the
+    # point rule, mean (6.67, 0.33) -> (7, 0), not bbox center (5, 0.5) -> (5, 0).
     bins = _build_bins(con, "t_place", [
         ("line_l", "LINESTRING (0 0, 11 0, 11 3)"),
         ("mp", "MULTIPOINT ((0 0), (10 0), (10 1))"),
@@ -117,7 +113,7 @@ def test_per_family_bin_grids(con):
     assert bins["p2"] == (3, 0)
 
 
-# ---- backend: family-aware densest-bin probe --------------------------------------
+# backend: family-aware densest-bin probe
 
 def test_densest_bin_is_family_aware(con):
     # 5 points, one per 1 deg cell, all inside one 4 deg cell; 2 lines sharing one 4 deg cell.
@@ -132,7 +128,7 @@ def test_densest_bin_is_family_aware(con):
     assert probe("t_probe", {"POINT": 4.0, "LINE": 4.0, "POLYGON": 4.0, "OTHER": 4.0}) == 5
 
 
-# ---- integration: coarser non-point grid merges line features, loses none ----------
+# integration: coarser non-point grid merges line features, loses none
 
 def test_coarser_nonpoint_bin_merges_line_features_not_detail():
     import polars as pl
@@ -158,7 +154,7 @@ def test_coarser_nonpoint_bin_merges_line_features_not_detail():
     assert pts_fine == pts_coarse           # identical point grid -> identical point result
 
 
-# ---- backend: per-group top-N detail budget ------------------------------------------
+# backend: per-group top-N detail budget
 
 def test_top_n_keeps_largest_lines_but_counts_all(con):
     # three disjoint lines (10 / 5 / 1 deg long) sharing one 100 deg cell.
@@ -212,7 +208,7 @@ def test_policy_max_features_per_bin_default_and_override():
     assert DensityPolicy().plan(stats).max_features_per_bin == MAX_FEATURES_PER_BIN
 
 
-# ---- integration: top-N budgets drawn detail, conserves counts -----------------------
+# integration: top-N budgets drawn detail, conserves counts
 
 def test_top_n_budgets_line_detail_without_losing_features():
     import json
@@ -245,9 +241,7 @@ def test_top_n_budgets_line_detail_without_losing_features():
 
 
 def test_detail_budget_bounds_the_parts_of_every_level():
-    # above the base level a member is a whole multi-part union of the level below, so
-    # ranking members alone kept every part all the way up; each member is now also
-    # trimmed to its N largest parts, so the coarse levels stop carrying the fine ones
+    # above the base level each member (a multi-part union) is trimmed to its N largest parts
     from mapso import synthetic
     from mapso.map import Map
     from testutil import FixedPlanPolicy
@@ -262,8 +256,7 @@ def test_detail_budget_bounds_the_parts_of_every_level():
     parts, rows = m.duckdb_con.sql(
         f"SELECT sum(ST_NumGeometries(geom)), count(*) FROM read_parquet('{coarsest}')"
     ).fetchone()
-    # a group draws at most n members of at most n parts each - though a union still
-    # nodes crossing parts into a few more (before the trim: ~14 parts per row here)
+    # at most n members of at most n parts each, plus a few from the union noding crossings
     assert parts <= rows * n * n * 2
     total = m.duckdb_con.sql(
         f"SELECT sum(n_geoms_aggregated) FROM read_parquet('{coarsest}')").fetchone()[0]

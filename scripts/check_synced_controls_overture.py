@@ -1,8 +1,6 @@
 """
-Browser check for the synced CATEGORY control: drive the notebook and the marimo-studio
-view of examples/12_overture.py (live Overture data, needs network) in two headless pages
-on ONE marimo session. Clicks categories in each page and asserts the other page's
-control, the view's KPI tiles, the all/none buttons and a late-mounting view all agree.
+Browser check for the synced category control in examples/12_overture.py (needs network):
+the notebook and its marimo-studio view, on one marimo session, must stay in step.
 
 Run (two terminals, or background the server):
 

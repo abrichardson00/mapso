@@ -1,13 +1,6 @@
 """
-Geometry without DuckDB's spatial extension, for the places mapso has to run where it
-has no build - Pyodide (WASM). Core DuckDB (1.5+) has a GEOMETRY type and converts it
-to and from WKB (``ST_GeomFromWKB`` / ``ST_AsWKB``); everything else is shapely,
-registered as vectorised arrow UDFs on the connection (like the tile set's GeoJSON
-function and the selections' ShapelySelectionSQL).
-
-``wkb_sql(spec, types)`` turns a GeometrySpec found by ``detect_geometry`` (the resolver's
-detection, which needs no spatial) into an expression yielding WKB, so a dynamic source
-can store a real GEOMETRY column - which ShapelySelectionSQL then selects on.
+Geometry without DuckDB's spatial extension (Pyodide): shapely functions registered as
+arrow UDFs, with core DuckDB's GEOMETRY <-> WKB conversion.
 """
 
 from __future__ import annotations
@@ -24,7 +17,7 @@ _TYPE_NAMES = ["POINT", "LINESTRING", "LINESTRING", "POLYGON", "MULTIPOINT",
 
 
 def _from_wkb(wkb: pa.Array):
-    import shapely  # Pyodide ships it; imported lazily so a plain map never pays for it
+    import shapely  # lazy: a plain map never needs it
 
     return shapely.from_wkb(wkb.to_numpy(zero_copy_only=False))
 
@@ -131,7 +124,9 @@ def register_geometry_functions(con: DuckDBPyConnection) -> None:
 
 def wkb_sql(spec: GeometrySpec, types: dict[str, str]) -> str:
     """A SQL expression yielding the WKB of `spec`'s geometry, with no spatial extension.
-    Raises for what needs spatial (H3 cells, a reprojection, a hand-written expression)."""
+
+    Raises for what needs spatial (H3 cells, a reprojection, a hand-written expression).
+    """
     if spec.crs:
         raise RuntimeError(f"reprojecting from {spec.crs} needs DuckDB's spatial extension, "
                            "which is not available here: pass EPSG:4326 coordinates")

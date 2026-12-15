@@ -1,24 +1,9 @@
-"""
-Browser check for the WebAssembly export of examples/17_vessel_trajectories.py: open the
-exported notebook in headless Chromium, wait for the map, and assert that
+"""Browser check for the WebAssembly export of examples/17_vessel_trajectories.py.
 
-- no cell fails, and the vessels tile set renders;
-- the map offers no polygon draw tool (vessels are picked by clicking);
-- a click on a busy port selects the one trajectory nearest it (its vessel's card appears),
-  and the time histogram switches to its km sailed per hour;
-- with only tankers kept in the vessel type filter, a click picks a tanker;
-- brushing the histogram re-draws the trajectory for the new window;
-- the layer control picks one of the map's four layers at a time;
-- the data came by range requests (no file was downloaded whole).
-
-Screenshots of each step go to --shots. With --view the same steps drive the marimo-studio
-dashboard of the notebook (examples/studio/17_vessel_trajectories/dashboard), whose
-clicked vessel is in the header's tiles rather than the notebook's card.
-
-The data is served from the data repository's checkout next to this one
-(../mapso-example-data/ais, built by its ais/build.py) unless --remote is given: the
-exported page's data URL is rewritten to point at it, so a build is checked before it is
-pushed.
+Asserts no cell fails, the tile set renders, there is no draw tool, a click selects the
+nearest vessel, the type filter and time brush apply, the layer control works, and the
+data came by range requests. --shots saves screenshots; --view checks the Studio
+dashboard instead. Data is served from ../mapso-example-data/ais unless --remote.
 
     uv run python scripts/export_wasm_demo.py 17_vessel_trajectories --no-serve
     uv run --with playwright python scripts/check_vessel_trajectories.py [--shots DIR] [--remote] [--view]
@@ -47,9 +32,7 @@ VIEW = EXPORT / "studio" / "17_vessel_trajectories"
 DATA = ROOT.parent / "mapso-example-data" / "ais"
 DATA_URL = re.compile(r"https://raw\.githubusercontent\.com/[^\"'\\]+/ais")
 DATA_URL_QUOTED = re.compile(r"https%3A%2F%2Fraw\.githubusercontent\.com%2F[\w.%-]+?%2Fais(?=%22)")
-# spots on the initial view (fractions of the canvas: the map opens as a globe fitted to
-# US waters) that are dense with vessels - the Gulf coast off Houston, New Orleans, the
-# Florida straits, New York: the check clicks them in turn until one finds a vessel
+# busy spots on the initial view, as fractions of the canvas, clicked until one hits a vessel
 BUSY_SPOTS = [(0.55, 0.68), (0.57, 0.66), (0.60, 0.65), (0.53, 0.70), (0.50, 0.70), (0.62, 0.64),
               (0.66, 0.62), (0.70, 0.75), (0.80, 0.33), (0.83, 0.36), (0.21, 0.52), (0.23, 0.55)]
 
@@ -79,8 +62,7 @@ def main() -> int:
     parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     args.site = args.site or (VIEW if args.view else SITE)
-    # what tells the clicked vessel apart: the notebook's card (a heading, a "{type} · MMSI"
-    # line, "Trajectory from ... UTC") or the dashboard's tiles
+    # where the clicked vessel shows: the notebook's card or the dashboard's tiles
     if args.view:
         ready_text = "Click a trajectory"
         name_sel, kind_sel = ".kpi strong.name", ".kpi.lead .kpi-label"
@@ -97,7 +79,7 @@ def main() -> int:
     shutil.copytree(args.site, root / "page")
     port = free_port(8093)
     if args.view:
-        # the export wrote the URL it would be served at (for mapso's wheel): this server's
+        # point the view's PUBLIC_URL (mapso's wheel) at this server
         config = root / "page" / "_marimo-studio" / "views" / "dashboard" / "config"
         text, n = re.subn(r"PUBLIC_URL = '[^']*'", f"PUBLIC_URL = 'http://127.0.0.1:{port}/page/public'",
                           config.read_text())

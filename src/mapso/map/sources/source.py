@@ -10,16 +10,14 @@ class Source(ABC):
     """
     Base class for a data source on the map.
 
-    Every source exposes ``columns`` (per-column stats layers and filters read - see
-    ``mapso.map.sources.parquet.stats.scan_column_stats``) and ``geometry_types`` (a
-    census of the geometry types present), plus the GeoJSON currently on its layers
-    (``data_geojson`` / ``data_centroid_geojson``) and that data's polars ``schema``.
+    Exposes ``columns`` (per-column stats), ``geometry_types`` (counts per geometry type),
+    the GeoJSON on its layers and that data's polars ``schema``.
     """
 
     def __init__(self, name: str):
         self.name = name
         self.centroid_name = f"centroid_{name}"
-        self.maplibre_source_layer_name = None  # Only required by vector tile sources as these can be multi source/layer
+        self.maplibre_source_layer_name = None  # vector tile sources only
 
         self.columns: dict = {}  # populated by the source's column scan
         self.geometry_types: dict = {}  # populated by the source's column scan
@@ -37,9 +35,7 @@ class Source(ABC):
         return DUCKDB_GEOM_TYPES_TO_DEFAULT_LAYER[most_common_geom_type]
 
     def possible_layer_types(self) -> list:
-        """
-        Returns list of possible layer types, starting with the proposed layer type
-        """
+        """Possible layer types, the proposed one first."""
         possible_types = []
         for g in list(self.geometry_types):
             possible_types += DUCKDB_GEOM_TYPES_TO_POSSIBLE_LAYER_VIA_CENTROID[g]

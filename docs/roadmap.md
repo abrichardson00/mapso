@@ -12,8 +12,9 @@ A WASM page can show and query a tile set built beforehand, but not build one: t
 DuckDB's spatial extension, which has no build for Pyodide yet.
 
 - **Build maps in the browser**, as soon as a spatial extension for Pyodide exists
-  (`scripts/check_wasm_extensions.sh` checks for one). Vector tiles in WASM come with it,
-  instead of the dynamic geojson sources the WASM demos are currently using. 
+  (`scripts/check_wasm_extensions.sh` checks for one), or by compiling it for Pyodide
+  ourselves. Vector tiles in WASM come with it, instead of the GeoJSON the WASM demos
+  use now.
 - **Re-aggregate tile sets per screen bin**, so a set with many category combinations
   sends no more features than the native render.
 - **Export partitioned and Overture sources** as tile sets.
@@ -44,4 +45,12 @@ DuckDB's spatial extension, which has no build for Pyodide yet.
 
 - **Publish to PyPI**, so `pip install mapso` works and WASM notebooks can install it.
 - **Test in Colab and VS Code.** JupyterLab is verified.
+- **Warn when a marimo cell that adds data to a map also displays it**: the map belongs
+  in a cell of its own.
 - **Streamlit is not planned**: it has no anywidget support.
+
+## Docs and examples
+
+- **Vessel trajectories in Jupyter and Shiny**, as the earthquakes example already is.
+- **A fuller API reference**, and more diagrams.
+- **Test the Docker deployment** in `examples/deploy/`.

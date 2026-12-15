@@ -1,18 +1,8 @@
 """
-ibis tables as inputs: any backend ibis speaks (DuckDB, Postgres, BigQuery, Snowflake,
-Spark, ...) with one code path.
+ibis tables as inputs, on any ibis backend.
 
-The expression is executed on ITS backend and the result crosses over as Arrow, which
-DuckDB registers as a view - so the map never needs credentials or a driver for the
-source database, only ibis does. Materialisation is lazy: nothing is pulled until the
-pipeline first reads rows, and the cheap freshness check (``fingerprint`` with a version
-column) needs no pull at all.
-
-Freshness: the default fingerprint hashes the pulled rows when there are few enough and
-falls back to the compiled SQL + row count otherwise. Passing ``version_column`` (an
-updated-at timestamp or a monotonically increasing id) makes the check a single
-``SELECT count(*), max(col)`` on the database - the right tool for a table that is
-rebuilt nightly and mapped every morning.
+The expression runs on its own backend and arrives lazily as Arrow, registered as a view.
+With ``version_column`` the freshness check is one ``count(*), max(col)`` query, no pull.
 """
 
 from __future__ import annotations

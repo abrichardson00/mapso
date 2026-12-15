@@ -1,13 +1,6 @@
 """
-DataFrameSource: a small, un-tiled source whose whole dataset is pushed to the map as one
-GeoJSON FeatureCollection, and can be replaced any time with ``set_data``. It shares the
-input resolver and geometry detection with ParquetSource (so it accepts the same inputs:
-frames, files, queries...) and the same GeoJSON assembly and column statistics - it just
-skips the zoom pyramid, which is why it is only for small data.
-
-The current data is also kept as a table on the map's connection (`table`: the columns
-plus real `geom` / `centroid` GEOMETRY), so the selections - click, drawn polygon,
-viewport - run on a dynamic source exactly as they do on a built one.
+DataFrameSource: a small un-tiled source, pushed whole as GeoJSON and replaceable with
+``set_data``. Its data is kept as a table on the map's connection, so selections run on it.
 """
 
 from __future__ import annotations
@@ -26,9 +19,7 @@ from mapso.map.sources.source import Source
 from mapso.map.sources.tileset import WKB_TO_GEOJSON
 
 EMPTY_GEOM = "POLYGON EMPTY"
-# columns the source derives itself (the table's geometry, the pushed frame's extras): an
-# input column of one of these names is dropped when the data is empty (with rows, the
-# geometry resolver consumes the geometry column)
+# columns the source derives itself; dropped from an empty input
 _DERIVED = ("geom", "centroid", "geometry", "centroid_lng", "centroid_lat",
             "n_geoms_aggregated", "area", "geom_type")
 
@@ -41,22 +32,18 @@ class DataFrameSource(Source):
         if con is None:
             con = duckdb.connect()
             con.execute("SET arrow_large_buffer_size=true;")
-        # without the spatial extension (Pyodide), geometry is shapely behind arrow UDFs
-        # and core DuckDB's GEOMETRY type (shapely_geometry.py)
+        # without spatial (Pyodide), geometry goes through shapely UDFs
         self.spatial = helpers.spatial_available()
         self.con = helpers.ensure_spatial(con) if self.spatial else con
         self.table = f"_mapso_dynamic_{name}"
         self.has_data = False
-        # an empty FeatureCollection, not {}: MapLibre rejects {} ("not a valid GeoJSON
-        # object") for a layer shown before set_data
+        # MapLibre rejects {} as GeoJSON
         empty = {"type": "FeatureCollection", "features": []}
         self.maplibre_source = GeoJSONSource(data=empty)
         self.maplibre_centroid_source = GeoJSONSource(data=dict(empty))
 
     def _set_data(self, data, geometry=None, crs=None):
-        """Replace the source's data with `data` (anything add_data accepts), or empty it
-        with None - keeping its columns, so layers styled or labelled by one keep working.
-        Only DynamicDataFrameSource exposes this publicly."""
+        """Replace the data (anything add_data accepts), or empty it with None (keeps columns)."""
         con = self.con
         if data is None:
             self._empty_table()
@@ -95,8 +82,7 @@ class DataFrameSource(Source):
                 FROM {self.table}
             """
 
-        # the stats scan reads a DuckDB table, not the polars frame registered back: in
-        # Pyodide polars' to_arrow panics ("capacity overflow") on these frames
+        # a table, not a registered polars frame: polars' to_arrow panics in Pyodide
         view = f"_mapso_dyn_{self.name}"
         con.execute(f"CREATE OR REPLACE TEMP TABLE {view} AS {frame_sql}")
         try:
@@ -130,9 +116,7 @@ class DataFrameSource(Source):
         return f"ST_GeomFromWKB(mapso_wkt_to_wkb('{EMPTY_GEOM}'))"
 
     def _empty_table(self, from_sql: str | None = None, columns=()):
-        """Make the table empty, with the columns of `from_sql` (an empty input: there is
-        no sample to detect its geometry from, so every column is kept but the derived
-        names), or - with no `from_sql` - the columns it has now."""
+        """Empty the table, with the columns of `from_sql` (all but derived ones) or its own."""
         con = self.con
         exists = con.sql(f"SELECT count(*) FROM duckdb_tables() "
                          f"WHERE table_name = '{self.table}'").fetchone()[0]
@@ -164,8 +148,7 @@ class DataFrameSource(Source):
         """)
 
     def _create_table_shapely(self, data_input, from_sql, geometry, crs):
-        """As _create_table_spatial, with the geometry decoded by shapely: the table holds
-        core GEOMETRY columns, which ShapelySelectionSQL reads back as WKB."""
+        """As _create_table_spatial, with the geometry decoded by shapely."""
         from mapso.map.shapely_geometry import register_geometry_functions, wkb_sql
 
         con = self.con
@@ -186,7 +169,7 @@ class DataFrameSource(Source):
             WHERE __wkb IS NOT NULL AND NOT mapso_is_empty(__wkb)
         """)
 
-    # ---- selection (the same hooks ParquetSource offers; mixins/selection.py) ---------
+    # ---- selection (the same hooks ParquetSource offers) ---------
 
     def _require_data(self):
         if not self.has_data:
@@ -194,21 +177,18 @@ class DataFrameSource(Source):
                              f"set_data({self.name!r}, ...) first")
 
     def selection_sql(self):
-        """Selections on a dynamic source run on DuckDB's spatial extension, or on shapely
-        where it has none (the table's GEOMETRY columns are core DuckDB's either way)."""
+        """Spatial selection SQL, or shapely's where the extension is unavailable."""
         from mapso.map.selection_sql import ShapelySelectionSQL, SpatialSelectionSQL
 
         return SpatialSelectionSQL() if self.spatial else ShapelySelectionSQL()
 
     def table_to_fetch(self, zoom=None, bbox=None) -> str:
-        """The table holding the current data (there is one resolution, so `zoom` and
-        `bbox` are ignored)."""
+        """The table holding the current data (one resolution: `zoom` and `bbox` are ignored)."""
         self._require_data()
         return self.table
 
     def get_full_resolution_data(self, bounds_wkt: str, filter_sql_string: str = ""):
-        """Every feature intersecting `bounds_wkt`, as a lazy relation (geometry as WKT,
-        like the other selections)."""
+        """Every feature intersecting `bounds_wkt`, as a lazy relation (geometry as WKT)."""
         self._require_data()
         geo = self.selection_sql()
         geo.prepare(self.con)
@@ -222,6 +202,6 @@ class DataFrameSource(Source):
 
     def get_data(self, zoom, bounds_wkt: str, filter_sql_string: str = "", *_args):
         """As get_full_resolution_data: a dynamic source has no coarser levels."""
-        if not self.has_data:  # e.g. the empty schema add_dynamic_data starts from
+        if not self.has_data:  # e.g. before the first set_data
             return self.con.sql("SELECT NULL::VARCHAR AS geom, NULL::VARCHAR AS centroid LIMIT 0")
         return self.get_full_resolution_data(bounds_wkt, filter_sql_string)

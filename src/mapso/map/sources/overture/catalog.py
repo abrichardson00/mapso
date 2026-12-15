@@ -1,24 +1,9 @@
 """
-Overture STAC catalogue client: which part files does a viewport actually need?
+Overture STAC catalogue client: which part files does a viewport need?
 
-Overture publishes each theme/type as a few hundred GeoParquet part files on public S3
-(plain HTTPS URLs - no credentials, no region config). A naive glob over all of them
-scans every file's metadata: 112s for a single bbox count over the 512 buildings files.
-The STAC catalogue turns that into a metadata lookup:
-
-- ``{stac}/{release}/{theme}/{type}/collection.json`` carries one bbox PER PART FILE in
-  ``extent.spatial.bbox``, in the same order as its ``item`` links, plus ``table:columns``
-  (the schema) and ``table:row_count``. One ~160KB GET.
-- the S3 bucket listing maps each ``part-{NNNNN}-`` index to its full object key in ONE
-  request, so the per-item JSONs (512 of them) never have to be fetched.
-
-Together that is 2 HTTP requests to learn, for any viewport, exactly which files
-intersect it and how many rows they hold - both answered offline afterwards. A London
-bbox touches 2 of 512 buildings files: 7.1s instead of 112s.
-
-Everything here is metadata only; no feature data is read. Both responses are cached on
-disk (``$MAPSO_CACHE_DIR`` or ``~/.cache/mapso/overture``) so a rebuild or a second
-source on the same theme costs nothing.
+A collection.json gives one bbox per part file, and the S3 bucket listing maps each part
+index to its object key, so two cached requests answer every viewport offline.
+Responses are cached in ``$MAPSO_CACHE_DIR`` or ``~/.cache/mapso/overture``.
 """
 
 from __future__ import annotations
@@ -42,13 +27,7 @@ S3_NS = {"s": "http://s3.amazonaws.com/doc/2006-03-01/"}
 # the part index embedded in an Overture object key: part-00124-{uuid}-c000.zstd.parquet
 _PART_RE = re.compile(r"part-(\d{5})-")
 
-# How long a cached catalogue response stays fresh. A release's contents are IMMUTABLE -
-# s3://.../release/2026-08-19.0/ is a fixed set of files that never changes - so anything
-# cached under a release path can be kept indefinitely; 24h is just housekeeping.
-#
-# The one response that must not be served stale is the root catalogue, because it is the
-# pointer to what "latest" means: cache that and a new Overture release goes unnoticed.
-# It is 8KB and ~0.03s, so it is re-fetched every time (see resolve_release).
+# releases are immutable, so this is housekeeping; the root catalogue is never cached
 _CACHE_TTL_SECONDS = 24 * 60 * 60
 
 
@@ -62,9 +41,7 @@ def cache_dir() -> Path:
 def _fetch(url: str, cache_key: str | None = None, ttl: int = _CACHE_TTL_SECONDS) -> bytes:
     """GET `url`, memoised on disk under `cache_key` (no caching when it is None).
 
-    A failed fetch falls back to a stale cached copy when there is one, so losing the
-    network degrades to working-with-what-we-have rather than failing outright - which
-    matters because the freshness check below deliberately re-fetches every run.
+    A failed fetch falls back to a stale cached copy when there is one.
     """
     path = (cache_dir() / cache_key) if cache_key else None
     if path is not None and path.is_file():
@@ -91,18 +68,10 @@ def _fetch(url: str, cache_key: str | None = None, ttl: int = _CACHE_TTL_SECONDS
 
 
 def resolve_release(release: str = "latest") -> str:
-    """Turn 'latest' into a concrete release id (e.g. '2026-08-19.0').
-
-    Pinning matters: only the last couple of releases stay on S3, so a hardcoded release
-    in an example notebook stops resolving after a month or two. The STAC root always
-    names the current one.
-    """
+    """Turn 'latest' into a concrete release id (e.g. '2026-08-19.0')."""
     if release and release != "latest":
         return release
-    # ttl=0: the root catalogue is the one thing we must never serve stale - it IS the
-    # pointer to the current release, so caching it would hide a new Overture release
-    # behind an unchanged cache key. 8KB, ~0.03s, and _fetch still falls back to the
-    # cached copy if the network is down.
+    # ttl=0: a cached root would hide a new release
     root = json.loads(_fetch(f"{STAC_ROOT}/catalog.json", "root-catalog.json", ttl=0))
     resolved = root.get("latest")
     if not resolved:
@@ -121,12 +90,8 @@ _ITEM_RE = re.compile(r"/(\d{5})/\1\.json$")
 def part_bboxes(bboxes: list, items: list, what: str = "") -> list:
     """The per-part-file bboxes of a collection, in item order.
 
-    STAC puts the collection's OVERALL extent first in ``extent.spatial.bbox`` and the
-    finer per-item boxes after it. Overture's catalogue followed that from release
-    2026-10-21.0 (513 boxes for 512 buildings files); earlier releases listed exactly one
-    box per item. Accept both: drop a leading box that is the union of the rest, and
-    insist on one box per item afterwards, in the order of the item links (whose hrefs
-    carry the part index), since the by-index pairing is what the whole client rests on.
+    Drops a leading overall extent (STAC lists it first) and checks there is one box per
+    item, with the item links in part order.
     """
     if len(bboxes) == len(items) + 1 and len(items) > 0:
         rest = bboxes[1:]
@@ -195,9 +160,7 @@ class OvertureCatalog:
         self.row_count: int = collection.get("table:row_count") or 0
         self.columns: list[str] = [c["name"] for c in collection.get("table:columns", [])]
 
-        # per-item row counts live in the item JSONs, but the collection's summaries carry
-        # them in item order too; fall back to an even split when absent, since this only
-        # feeds a size ESTIMATE (the guard is deliberately conservative either way).
+        # per-item row counts; an even split when absent (they only feed an estimate)
         summaries = collection.get("summaries", {})
         num_rows = summaries.get("num_rows") or []
         if len(num_rows) != len(items):
@@ -208,8 +171,7 @@ class OvertureCatalog:
         for i, bbox in enumerate(bboxes):
             key = keys.get(i)
             if key is None:
-                # a bbox with no matching object means the listing and the catalogue
-                # disagree; skipping it would silently drop data, so fail loudly
+                # skipping it would silently drop data
                 raise RuntimeError(
                     f"Overture part {i:05d} of {self.theme}/{self.type} is in the STAC "
                     f"catalogue but not in the S3 listing for release {self.release}"
@@ -223,11 +185,7 @@ class OvertureCatalog:
                     self.theme, self.type, self.release, len(self.files), f"{self.row_count:,}")
 
     def _list_objects(self) -> dict[int, str]:
-        """part index -> S3 object key, from the bucket listing (1 request per 1000 files).
-
-        This is what makes the per-item STAC JSONs unnecessary: the object key embeds the
-        part index, and item N of the collection is part-{N:05d}.
-        """
+        """part index -> S3 object key, from the bucket listing (1 request per 1000 files)."""
         prefix = f"release/{self.release}/theme={self.theme}/type={self.type}/"
         keys: dict[int, str] = {}
         token = None
@@ -263,12 +221,7 @@ class OvertureCatalog:
         return [f for f in self.files if f.intersects(west, south, east, north)]
 
     def estimate(self, west: float, south: float, east: float, north: float) -> tuple[int, int]:
-        """(file count, upper-bound row count) for a viewport - pure metadata, no network.
-
-        The row count is the sum over intersecting files, so it is a genuine upper bound
-        rather than a projection: the actual number of features in the viewport is at most
-        this. That is exactly the property a "is this safe to stream?" guard wants.
-        """
+        """(file count, upper-bound row count) for a viewport, from metadata only."""
         hits = self.files_for(west, south, east, north)
         return len(hits), sum(f.num_rows for f in hits)
 

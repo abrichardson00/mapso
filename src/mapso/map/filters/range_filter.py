@@ -23,10 +23,7 @@ class RangeFilter(Filter):
         return f"TIMESTAMP '{value}'" if self.is_timestamp else f"{value}"
 
     def to_maplibre_property(self):
-        # Timestamps are filtered server-side (SQL, see to_sql_condition) on refetch: the
-        # GeoJSON stores them as strings whose format can differ from the range bounds'
-        # format, so a client-side string comparison here would wrongly hide points. A
-        # no-op ["all"] leaves the refetched, already-filtered data untouched.
+        # timestamps filter server-side: GeoJSON strings don't compare reliably with the bounds
         if self.is_timestamp:
             return ["all"]
         return [

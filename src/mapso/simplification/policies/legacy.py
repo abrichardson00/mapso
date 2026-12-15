@@ -1,5 +1,4 @@
-"""LegacyPolicy: the previous count-heuristic behaviour, kept for benchmarking against
-DensityPolicy."""
+"""LegacyPolicy: the old count heuristic, kept for benchmarking against DensityPolicy."""
 
 import math
 
@@ -13,8 +12,7 @@ from mapso.simplification.base import (
 
 
 class LegacyPolicy(SimplificationPolicy):
-    """Previous behaviour: a hard size threshold plus a log10(vertex-count) heuristic for
-    the top zoom. Kept for benchmarking against DensityPolicy."""
+    """A hard size threshold plus a log10(vertex count) heuristic for the top zoom."""
 
     def __init__(self, simplify_min_features: int = 10_000):
         self.simplify_min_features = simplify_min_features

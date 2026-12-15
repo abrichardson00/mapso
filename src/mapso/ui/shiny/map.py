@@ -1,24 +1,5 @@
-"""
-ShinyMap: a mapso map for Shiny for Python, rendered through ``shinywidgets``.
-
-The map's widget (``mapso.widget.MapWidget``) and its synced controls are ordinary
-anywidgets, so ``shinywidgets.render_widget`` shows them as they are: the map's state,
-vector tiles (custom comm messages with a binary buffer) and the controls' values all
-travel over shinywidgets' comm. What Shiny adds is reactivity, so this class turns the
-map's events into reactive values:
-
-- ``m.interactions()`` - ticks on every pan/zoom, click and polygon draw/edit/delete;
-- ``m.filters_changed()`` - ticks on every filter change (a control brushed in the page,
-  or ``update_filter``-style code);
-- ``m.selection(source, mode)`` - the map's selection as a lazy DuckDB relation, taking a
-  reactive dependency on both, and on the selection-mode control when ``mode`` is one.
-
-Construct it INSIDE the server function: shinywidgets opens a widget's comm in the
-session that constructs it (a widget built at import time has no session to talk to), so
-each session gets its own map. Create the controls in the server function too (or in a
-``@render_widget`` with no reactive dependencies): a widget created by a render function
-is closed when that render re-runs.
-"""
+"""ShinyMap: a mapso map for Shiny for Python, shown through ``shinywidgets``, whose
+interactions and filter changes are reactive values."""
 
 from __future__ import annotations
 
@@ -55,7 +36,9 @@ class ShinyMap(Map):
             def table():
                 return m.selection("quakes").limit(500).pl()   # re-runs on pan/zoom/draw
 
-    The widget exists from construction (like MarimoMap), so sources and layers can be
+    Build the map, and its controls, inside the server function: shinywidgets ties a
+    widget to the session that creates it, and closes one created by a render function
+    when that re-runs. The widget exists from construction, so sources and layers can be
     added before or after it is shown.
     """
 
@@ -71,13 +54,11 @@ class ShinyMap(Map):
         Map.__init__(self, globe=globe, theme=theme, height=height, **kwargs)
         self._interactions = reactive.value(0)
         self._filter_ticks = reactive.value(0)
-        self._create_maplibre_shell()  # the widget, empty: sources/layers are pushed as added
+        self._create_maplibre_shell()  # sources/layers are pushed as added
         self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
         #: the map's anywidget: return it from a ``@render_widget`` function
         self.widget: MapWidget = self.m
-        # _handle_update runs these after it applied a view/click/draw change; a browser
-        # message is handled inside a Shiny reactive effect, so setting a value here
-        # invalidates whatever read it, in the same flush
+        # run inside a Shiny reactive effect, so readers are invalidated in the same flush
         self.on_update(lambda _m: self._tick(self._interactions))
         self.on_filter_change(lambda *_: self._tick(self._filter_ticks))
 
@@ -89,13 +70,12 @@ class ShinyMap(Map):
     # ---- display ----------------------------------------------------------------------
 
     def show(self) -> MapWidget:
-        """The widget (already built; unlike Map.show this never builds a new one)."""
+        """The widget, built at construction."""
         return self.m
 
     def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
                   maplibre_filter=None, tooltip=True):
-        # the widget already exists, so a new layer goes straight to it (Map.add_layer
-        # only records it, for show() to build). A re-add is a no-op, like Map's.
+        # the widget exists, so a new layer goes straight to it
         existed = (self._resolve_layer_name(source_name, layer_type, layer_name)
                    in self.layers.get(source_name, {}))
         layer = super().add_layer(source_name, layer_type, layer_name,
@@ -113,12 +93,14 @@ class ShinyMap(Map):
 
     def interactions(self) -> int:
         """A counter of map interactions (view change, click, polygon draw/edit/delete).
+
         Reading it in a reactive context re-runs that context on the next one."""
         return self._interactions()
 
     def filters_changed(self) -> int:
-        """A counter of filter changes. Reading it in a reactive context re-runs that
-        context when a filter changes - from a control in the page, or from code."""
+        """A counter of filter changes, from a control or from code.
+
+        Reading it in a reactive context re-runs that context on the next one."""
         return self._filter_ticks()
 
     def changed(self) -> None:
@@ -136,12 +118,15 @@ class ShinyMap(Map):
     def selection(self, source_name: str, mode: str | SelectControl | None = None,
                   full_resolution: bool = True) -> DuckDBPyRelation:
         """
-        ``Map.get_selection`` read reactively: the source's features in view, in the drawn
-        polygons or at the last click (``mode``: 'viewport', 'polygons', 'click', None for
-        the source's first mode, or a selection-mode control whose value is read
-        reactively), with every filter applied. A lazy relation - materialise it with
-        ``.pl()``/``.df()``. Call it from a render function or ``@reactive.calc``; it
-        re-runs on every map interaction and filter change.
+        ``Map.get_selection`` read reactively, as a lazy relation (``.pl()``/``.df()``).
+
+        Re-runs the calling render function or ``@reactive.calc`` on every map
+        interaction and filter change.
+
+        :param mode: 'viewport', 'polygons', 'click', None for the source's first mode,
+            or a selection-mode control whose value is read reactively.
+        :param full_resolution: read the raw features (default) rather than the
+            current zoom's aggregation.
         """
         self.changed()
         if isinstance(mode, SelectControl):
@@ -152,8 +137,9 @@ class ShinyMap(Map):
 
     def selection_calc(self, source_name: str, mode: str | SelectControl | None = None,
                        full_resolution: bool = True):
-        """``selection`` as a ``reactive.calc``, for several outputs sharing one
-        selection. Create it in the server function."""
+        """``selection`` as a ``reactive.calc``, for outputs sharing one selection.
+
+        Create it in the server function."""
 
         @reactive.calc
         def _selection() -> DuckDBPyRelation:

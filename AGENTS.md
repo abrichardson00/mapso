@@ -57,7 +57,7 @@ uv run python scripts/build_docs.py --serve    # docs site + WASM demos, served 
 uv run zensical serve   # edit the pages with live reload (Studio views won't load: no CORS)
 uv run marimo edit examples/08_earthquakes.py   # walkthrough notebooks
 (cd js && npm install && npm run build)          # rebuild the map widget's JS/CSS bundle
-scripts/check_wasm_extensions.sh                # can mapso run in Pyodide yet? (TODO -> WASM export)
+scripts/check_wasm_extensions.sh                # can mapso build maps in Pyodide yet?
 uv run --with playwright python scripts/check_pyodide.py   # run mapso in Pyodide (headless Chromium)
 uv run python scripts/check_pyodide.py --serve             # the same, as a page in your browser
 uv run python scripts/export_wasm_demo.py                  # examples/08 as WASM page + Studio view
@@ -70,7 +70,7 @@ uv run --with playwright python scripts/check_static_embed.py            # PMTil
 uv run --with playwright python scripts/gallery.py [--only ID] [--view]  # docs gallery pictures (missing only)
 uv run --extra shiny shiny run examples/shiny/app.py                     # the Shiny example app
 uv run --with playwright python scripts/check_shiny.py [shots_dir]       # drive it headless
-uv run --extra docs python scripts/export_shinylive.py                   # it in WASM (shinylive)
+uv run python scripts/export_shinylive.py                   # it in WASM (shinylive)
 uv run --with playwright python scripts/check_shinylive.py [--proxy]     # drive that headless
 uv run python scripts/export_jupyterlite.py                              # the Jupyter one in JupyterLite
 uv run --with playwright python scripts/check_jupyterlite.py [--proxy]   # drive that headless
@@ -80,9 +80,26 @@ Packaging: core deps are only what `from mapso.map import Map` needs. marimo is 
 `marimo` extra (the wrappers in ui/marimo import it), marimo-studio is in `docs` (the docs
 build exports Studio views), Shiny is the `shiny` extra. The dev group includes `docs`: `uv sync`
 drops every extra it isn't asked for, so `uv sync --extra jupyter` once removed
-marimo-studio and broke the docs build. Not yet published to PyPI: the
-WASM demos still ship the wheel in `public/` (`WHEEL` in scripts/export_wasm_demo.py and
-the micropip line in examples 08/15 carry its file name, `mapso-0.1.0-...whl`).
+marimo-studio and broke the docs build. `docs` is a dependency GROUP, not an extra (it is
+the site's build, not something a user installs); dev includes it. The docs site's WASM
+demos (08, 17) install the wheel built from the same commit, from `public/`: the
+exporter rewrites the `mapso-{version}-py3-none-any.whl` in the staged notebook to the
+wheel it built (`with_wheel`), so a version bump needs no edit there. 15 installs mapso
+from PyPI.
+
+**Versioning and releases.** The version lives in ONE place, `pyproject.toml`
+(`mapso.__version__` reads the installed metadata). 0.x semver: a minor bump (0.2.0) for
+features or anything breaking, a patch (0.1.1) for fixes. Release: on `develop`, `uv
+version --bump minor|patch`, move CHANGELOG.md's Unreleased section under the new
+version, merge to `main`, then tag `vX.Y.Z` on main and push the tag:
+.github/workflows/release.yml checks the tag matches the version, runs the tests, builds
+and publishes to PyPI by Trusted Publishing (no token). A push to `main` also deploys the
+docs (docs.yml), so main = the latest release and the docs describe it. The tile-set
+format (`tileset.json`'s version, `BUILD_FORMAT_VERSION`) is versioned separately:
+note a change to it in the changelog, since hosted tile sets (mapso-example-data) must
+stay readable by the released version. The sdist carries `src/mapso` and the top-level
+docs only (`[tool.hatch.build.targets.sdist]`), not js/node_modules or data.
+.github/workflows/tests.yml runs ruff and pytest on Python 3.11 and 3.14.
 
 - Tests: pytest, `testpaths = ["tests"]`, `pythonpath = ["tests"]` so the shared
   `tests/testutil.py` helper imports from any test folder.
@@ -143,7 +160,7 @@ examples/studio/      marimo-studio views of example notebooks ({notebook}/{view
 examples/deploy/      Dockerfile serving a notebook with `marimo run` (port 7860, HF Spaces)
 data/                 example datasets: small committed GeoParquet (also used by tests);
                       data/large/ is built by examples/example_data.py (gitignored)
-TODO                  working backlog
+CHANGELOG.md          release notes (see **Versioning and releases**)
 ```
 
 ## Architecture: inputs (any input -> one DuckDB relation)
@@ -425,9 +442,9 @@ re-export shim for the old import path. Its `__init__` runs the whole build:
     simplification collapses it — do NOT fall back to the envelope: the bbox of a
     scattered/antimeridian union becomes a giant rectangle). Binning is on PER-FAMILY
     grids: points on `TARGET_BIN_PX`, lines/polygons on `TARGET_BIN_PX_NONPOINT`
-    (per-source: `DensityPolicy(target_bin_px_nonpoint=...)`; both default to 1 px —
-    line-heavy datasets usually want the non-point one coarser, since a 1px bin merges
-    almost nothing for features far bigger than a px). Placement is
+    (per-source: `DensityPolicy(target_bin_px_nonpoint=...)`; 1 px for points, 2 px for
+    lines/polygons — line-heavy datasets may want it coarser still, since a small bin
+    merges almost nothing for features far bigger than a px). Placement is
     centroid for points, bbox-center for lines/polygons (a centroid can fall outside its
     own geometry), so `lon_bin`/`lat_bin` are family-local grid indices — never compare
    them across families. An optional per-group detail budget
@@ -672,8 +689,7 @@ WASM status (scripts/check_pyodide.py): `import mapso` and tile sets work in Pyo
 314.0.8; building does not (no `wasm_eh_pyodide` spatial). examples/08_earthquakes.py is
 the demo (examples/15_wasm_tiles.py is a smaller one), exported by
 scripts/export_wasm_demo.py: under `WASM` it micropip-installs mapso's wheel from
-`public/` with `deps=False` (marimo-studio[deno] etc. have no Pyodide build) plus the
-runtime deps by name, and `add_tiles` the tile set the export built instead of
+`public/` (its dependencies resolve normally), and `add_tiles` the tile set the export built instead of
 `add_data`. Verified in headless Chromium: map, zoom, synced controls, crossfilter, and
 viewport and click selections all run in the page.
 

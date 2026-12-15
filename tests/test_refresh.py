@@ -1,6 +1,4 @@
-"""Map.refresh(): rebuild only when the input changed - for a persisted build (the
-manifest's fingerprint) and for the default throwaway one (the fingerprint taken at
-build time)."""
+"""Map.refresh() rebuilds only when the input changed, persisted or not."""
 
 import polars as pl
 import pytest

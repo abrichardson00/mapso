@@ -1,8 +1,5 @@
-"""mapso.ui.shiny: ShinyMap turns map interactions and filter changes into Shiny reactive
-values. Skipped unless shiny is installed (it is not a core dependency).
-
-The browser side (shinywidgets' comm carrying the widget, its tiles and the controls) is
-checked by scripts/check_shiny.py."""
+"""mapso.ui.shiny: ShinyMap turns map interactions and filter changes into reactive values.
+The browser side is checked by scripts/check_shiny.py."""
 
 import pytest
 
@@ -23,8 +20,7 @@ def _view(m, bounds, zoom=5):
 
 @pytest.fixture
 def m():
-    # ShinyMap is constructed outside a Shiny session here, which works as long as
-    # shinywidgets is not imported (it refuses widgets built outside a session)
+    # works outside a session only while shinywidgets is not imported
     m = ShinyMap(render="geojson")
     m.add_data("ev", synthetic.uniform_points(n=2000, bbox=(-10, 35, 30, 65)),
                selected_by=["bounds", "polygon"])

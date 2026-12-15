@@ -1,6 +1,5 @@
-"""Restyling layers after they are added: Map.update_layer, the synced layer control (a
-view's edit restyles the map in every view, and the control's state follows the map), and
-the hover tooltip's theme (Map(tooltip_style=...))."""
+"""Restyling layers after they are added: Map.update_layer, the synced layer control and
+the tooltip theme."""
 
 import polars as pl
 import pytest
@@ -171,7 +170,7 @@ def test_visibility_is_kept_through_a_widget_rebuild(m):
 
 
 def test_graded_sizes_are_valid_for_a_column_below_one():
-    # the stop count used to be min(max, 10): a column whose max is below 1 got NO stops
+    # a column whose max is below 1 still gets stops
     df = synthetic.clustered_points(n=200).with_columns((pl.col("value") / 1000).alias("small"))
     m = Map(render="geojson")
     m.add_data("pts", df, simplification=NoSimplification())

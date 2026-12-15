@@ -1,5 +1,4 @@
-"""LayerApiMixin: layer_api methods for Map (see map.py). Mixed into Map; relies on the
-shared instance state set up in Map.__init__."""
+"""Map's layer methods: adding, restyling and switching layers, and the layer control."""
 import time
 
 from mapso.logs import LOGGER
@@ -13,8 +12,7 @@ class LayerApiMixin:
 
 
     def _resolve_layer_name(self, source_name: str, layer_type: str, layer_name: str | None = None) -> str:
-        """The dictionary key a layer is stored under: the explicit layer_name, or
-        {source_name}_{layer_type}_layer when omitted."""
+        """The layer's key: layer_name, or {source_name}_{layer_type}_layer."""
         if layer_name is None or layer_name == "":
             return f"{source_name}_{layer_type}_layer"
         return layer_name
@@ -22,30 +20,23 @@ class LayerApiMixin:
     def add_layer(self, source_name: str, layer_type: str, layer_name: str | None = None,
                   properties: dict | None = None, maplibre_filter: list | None = None, tooltip=True):
         """
-        Add a layer for a data source. Generic, low-level entry point; the per-type helpers
-        (add_circle_layer / add_line_layer / add_fill_layer / add_fill_extrusion_layer /
-        add_text_layer / add_heatmap_layer / add_geometry_layer) are the friendly way in.
+        Add a layer for a data source. The ``add_*_layer`` helpers are the friendlier way in.
 
-        layer_type is one of: 'fill', 'fill extrusion', 'line', 'circle', 'heatmap', 'text'.
+        There is one layer per name: re-adding an existing name returns the existing layer,
+        so re-running a notebook cell is safe. To stack several layers of the same type on
+        a source, give each its own layer_name.
 
-        There is at most ONE layer per name: re-adding an existing name is a no-op (the
-        existing layer is returned), so re-running a notebook cell doesn't pile up
-        _2/_3 duplicates. To add several layers of the same type to a source, give each
-        an explicit, distinct layer_name.
-
-        :param source_name: The source to use for the layer.
-        :param layer_type: Which layer type to use.
-        :param layer_name: Identifier for the layer; defaults to
-            {source_name}_{layer_type}_layer. If a layer with this name already exists this
-            is a no-op (the existing layer is returned).
-        :param properties: Optional {property: {'value':.., 'by':..}} to set on the layer
-            before it's rendered (property names are layer-specific, e.g. 'radius', 'width',
-            'color', 'opacity', 'height'). None entries are ignored.
-        :param maplibre_filter: Optional static maplibre filter expression baked into the
-            layer (e.g. a geometry-type filter, see add_geometry_layer).
-        :param tooltip: Hover tooltip. True (default) shows the source's real data columns +
-            feature count; a list of column names shows only those; a mustache-template
-            string ("{{ col }}") is used verbatim; False disables it.
+        :param source_name: the source the layer draws.
+        :param layer_type: 'fill', 'fill extrusion', 'line', 'circle', 'heatmap' or 'text'.
+        :param layer_name: the layer's name; defaults to {source_name}_{layer_type}_layer.
+        :param properties: optional {property: {'value':.., 'by':..}} to set on the layer
+            (names are layer-specific, e.g. 'radius', 'width', 'color', 'opacity',
+            'height'). None entries are ignored.
+        :param maplibre_filter: an optional static MapLibre filter expression for the layer
+            (e.g. a geometry-type filter, see add_geometry_layer).
+        :param tooltip: the hover tooltip. True (default) shows the source's data columns
+            and feature count; a list of column names shows only those; a template string
+            ("{{ col }}") is used as it is; False disables it.
         """
         layer_name = self._resolve_layer_name(source_name, layer_type, layer_name)
 
@@ -63,13 +54,12 @@ class LayerApiMixin:
         LOGGER.info("add_layer %r: %.3fs (layer object only; widget push logged separately)",
                     layer_name, time.perf_counter() - t)
         self._sync_layer_control()
-        return layer  # so subclasses (e.g. MarimoMap) can add it straight to a live widget
+        return layer  # subclasses add it straight to a live widget
 
     # ---- restyling a layer after it is added ---------------------------------------
 
     def _find_layer(self, layer_name: str):
-        """(source name, layer) for a layer name (names are unique across the map: they
-        are MapLibre layer ids)."""
+        """(source name, layer) for a layer name, unique across the map."""
         for source_name, layers in self.layers.items():
             if layer_name in layers:
                 return source_name, layers[layer_name]
@@ -81,26 +71,27 @@ class LayerApiMixin:
                      width_by=KEEP, height=KEEP, height_by=KEEP, weight=KEEP,
                      weight_by=KEEP, text_by=KEEP):
         """
-        Restyle a layer that is already on the map; every view of the map (and every
-        view of its layer control) updates. Arguments are those of the ``add_*_layer``
-        call that made the layer, plus ``visible``; only the ones passed change, and an
-        argument the layer type does not have raises ValueError (a line has ``width``,
-        not ``size``).
+        Restyle a layer already on the map, in every view of the map and its layer control.
+
+        Arguments are those of the ``add_*_layer`` call that made the layer, plus
+        ``visible``; only the ones passed change. An argument the layer type does not have
+        raises ValueError (a line has ``width``, not ``size``).
 
         Colour: ``color_by="col"`` grades by a column with ``colormap`` (or the current
         palette); ``color="#hex"`` (or ``color_by=None``) makes the layer one colour;
         ``colormap`` alone swaps the palette. ``*_by=None`` turns a graded size (or a faded
         opacity) back into a fixed one. ``opacity_by`` is for circle, line, fill and text
-        layers (MapLibre can't grade a heatmap's or an extrusion's opacity).
+        layers only.
 
             m.update_layer("quakes_circle_layer", colormap="Tiepolo", size=5, size_by=None)
         """
-        changes = {k: v for k, v in dict(
-            visible=visible, opacity=opacity, opacity_by=opacity_by, color=color, colormap=colormap,
-            color_by=color_by, size=size, size_by=size_by, width=width, width_by=width_by,
-            height=height, height_by=height_by, weight=weight, weight_by=weight_by,
-            text_by=text_by,
-        ).items() if v is not KEEP}
+        changes = {
+            "visible": visible, "opacity": opacity, "opacity_by": opacity_by, "color": color,
+            "colormap": colormap, "color_by": color_by, "size": size, "size_by": size_by,
+            "width": width, "width_by": width_by, "height": height, "height_by": height_by,
+            "weight": weight, "weight_by": weight_by, "text_by": text_by,
+        }
+        changes = {k: v for k, v in changes.items() if v is not KEEP}
         source_name, layer = self._find_layer(layer_name)
         updates = layer_style.property_changes(layer, changes)  # validates before changing
         for prop, value, by in updates:
@@ -115,14 +106,11 @@ class LayerApiMixin:
 
     def set_layer_type(self, layer_name: str, layer_type: str):
         """
-        Draw a layer as another type - circles as a heatmap, polygons as 3D extrusions -
-        under the same name, in the same place in the drawing order, without rebuilding
-        the map: every view swaps the MapLibre layer in place.
+        Draw a layer as another type (circles as a heatmap, polygons as 3D extrusions),
+        keeping its name and place in the drawing order.
 
-        The map keeps one layer object per type under the name, so switching back
-        restores that type's style as it was. A type the layer has not been yet starts
-        from the current one's colour and opacity, with that type's default sizes.
-        Returns the layer now on the map.
+        Switching back restores that type's earlier style. A type the layer has not been
+        yet starts from the current colour and opacity. Returns the layer now on the map.
         """
         from mapso.map.layers import LAYERS
 
@@ -139,8 +127,7 @@ class LayerApiMixin:
             new = LAYERS[layer_type](self.sources[source_name], layer_name)
             layer_style.carry_style(old, new, variants)
             new.maplibre_filter = old.maplibre_filter
-            # a heatmap has no single feature under the cursor to describe; any other
-            # type takes the tooltip the layer was given (by a non-heatmap variant)
+            # heatmaps get no tooltip; other types take the one a non-heatmap variant had
             given = next((v.tooltip for t, v in variants.items() if t != "heatmap"), True)
             new.tooltip = False if layer_type == "heatmap" else given
         else:
@@ -167,20 +154,16 @@ class LayerApiMixin:
 
     def layer_control(self, layout: str | None = None) -> LayerControl:
         """
-        A synced widget for restyling the map's layers while it is shown: per layer,
-        its type (circles, heatmap, labels, lines, fill, 3D extrusion - those that suit
-        its geometry; see set_layer_type), visibility, colour (a solid colour, or graded
-        by a column with a colormap),
-        opacity and the type's sizes (circle size, line width, text size, extrusion
-        height, heatmap radius/weight), each optionally graded by a column.
+        A synced widget for restyling the map's layers while it is shown.
 
-        Like the filter controls, its state lives in the kernel: a change in any view
-        goes through ``update_layer`` and is pushed to every view of the map and of the
-        control. Built once per map; layers added later appear in it.
+        Per layer it sets the type (those that suit its geometry), visibility, colour
+        (solid, or graded by a column with a colormap), opacity and the type's sizes, each
+        optionally graded by a column. A change in any view goes through ``update_layer``
+        and reaches every view. Built once per map; layers added later appear in it.
 
-        ``layout``: ``"dropdown"`` (the default) shows a layer picker and the picked
-        layer's controls, ``"list"`` every layer's controls stacked. None keeps the
-        control's current layout.
+        :param layout: ``"dropdown"`` (default) shows a layer picker and the picked
+            layer's controls, ``"list"`` every layer's controls stacked. None keeps the
+            current layout.
         """
         if self._layer_control is None:
             self._layer_control = LayerControl(on_edit=self._on_layer_edit)
@@ -190,8 +173,7 @@ class LayerApiMixin:
         return self._layer_control
 
     def _on_layer_edit(self, layer_name: str, changes: dict) -> None:
-        """A layer control's edit, from a view: anything wrong is logged and the views
-        are put back to the map's actual state (an edit is never half applied)."""
+        """Apply a layer control edit; a refused one is logged and the views reset."""
         try:
             if "type" in changes:
                 self.set_layer_type(layer_name, str(changes["type"]))
@@ -211,30 +193,27 @@ class LayerApiMixin:
         control.set_value(layer_style.layers_state(self))
 
 
-    # columns that are internal geometry/aggregation bookkeeping, never shown in a tooltip
     _TOOLTIP_HIDDEN_COLUMNS = {"geom", "centroid", "geom_type", "geom_family", "area",
                                "centroid_lng", "centroid_lat"}
 
 
     def _default_tooltip_columns(self, source) -> list[str]:
-        """The source's real data columns (dimensions/measures/passthrough) plus the feature
-        count, excluding internal geometry/aggregation bookkeeping and measure `_sum` dupes."""
+        """The source's data columns and feature count, without bookkeeping or `_sum` columns."""
         return [c for c in source.columns
                 if c not in self._TOOLTIP_HIDDEN_COLUMNS and not c.endswith("_sum")]
 
 
     def _tooltip_template(self, layer) -> str | None:
-        """The mustache template for a layer's tooltip, or None to add no tooltip."""
+        """The template for a layer's tooltip, or None for no tooltip."""
         spec = layer.tooltip
         if not spec:
             return None
         if isinstance(spec, str):
-            return spec  # caller-supplied mustache template, used verbatim
+            return spec
         cols = list(spec) if isinstance(spec, (list, tuple)) else self._default_tooltip_columns(layer.source)
         if not cols:
             return None
-        # a two-column table (column | value) that the tooltip stylesheet aligns and themes
-        # (js/src/widget.css: table.mapso-tt); the aggregation count reads as "features"
+        # styled by table.mapso-tt in js/src/widget.css
         rows = "".join(
             f"<tr><th>{'features' if c == 'n_geoms_aggregated' else c}</th><td>{{{{ {c} }}}}</td></tr>"
             for c in cols)
@@ -242,7 +221,7 @@ class LayerApiMixin:
 
 
     def _apply_layer_tooltip(self, layer):
-        """Register the layer's hover tooltip on the maplibre widget (no-op if disabled)."""
+        """Register the layer's hover tooltip on the widget, if it has one."""
         template = self._tooltip_template(layer)
         if template is not None:
             self.m.add_tooltip(layer.name, template=template)
@@ -266,13 +245,7 @@ class LayerApiMixin:
 
     @staticmethod
     def _color_cfg(color, colormap, color_by):
-        """
-        Build the 'color' property cfg from the split colour arguments:
-          - `colormap` is a colormap NAME, used to shade a `color_by` column;
-          - `color` is a fixed solid colour (hex / named), used when nothing is mapped.
-        When `color_by` is set the colormap drives it (a solid `color` is ignored); with no
-        `color_by`, the solid `color` is used. Leaving both None keeps the layer default.
-        """
+        """The 'color' property cfg: `colormap` with a `color_by` column, else `color`."""
         return {"value": (colormap if color_by is not None else color), "by": color_by}
 
 
@@ -280,11 +253,10 @@ class LayerApiMixin:
                          opacity=None, opacity_by=None, size=None, size_by=None, tooltip=True,
                          name: str | None = None):
         """
-        A circle (point) layer. `color` is a fixed solid colour; `colormap` is a colormap name
-        used with `color_by` to shade by a column (categorical -> distinct colours, numeric ->
-        quantile gradient). `size` is the base circle radius; `size_by` grades it by a column.
-        `opacity_by` fades it by a column (see add_line_layer). `tooltip` controls the hover
-        tooltip (see add_layer).
+        A circle (point) layer. `color` is a fixed colour; `colormap` shades a `color_by`
+        column (categorical: distinct colours, numeric: quantile gradient). `size` is the
+        circle radius; `size_by` grades it by a column. `opacity_by` fades it by a column
+        (see add_line_layer). `tooltip`: see add_layer.
         """
         return self.add_layer(source_name, "circle", name, tooltip=tooltip, properties={
             "color": self._color_cfg(color, colormap, color_by),
@@ -380,15 +352,12 @@ class LayerApiMixin:
                            opacity=None, size=None, size_by=None, width=None, width_by=None,
                            tooltip=True, name: str | None = None):
         """
-        Render a mixed-geometry source with the right layer per geometry type, in one call:
-        polygons get a fill, lines get a line, and points get circles - each a real sublayer
-        filtered by the feature's geom_type. The LINE sublayer also covers polygons, so
-        polygon OUTLINES and line features share the same `width`. Returns a dict of the
-        created sublayers keyed 'fill'/'line'/'circle'.
+        Draw a mixed-geometry source with a layer per geometry type: a fill for polygons, a
+        line for lines and polygon outlines, circles for points.
 
-        Handy when a source has more than one geometry type (or when you don't want to think
-        about which layer type to pick). All the styling args apply to whichever sublayers
-        use them (e.g. `width` -> lines + polygon outlines, `size` -> point circles).
+        Each styling argument applies to the sublayers that use it (`width` to lines and
+        polygon outlines, `size` to circles). Returns the sublayers keyed
+        'fill'/'line'/'circle'.
         """
         base = name or f"{source_name}_geometry"
 
@@ -402,7 +371,6 @@ class LayerApiMixin:
                 properties={"color": color_cfg, "opacity": {"value": opacity}},
                 maplibre_filter=in_types(self._POLYGON_TYPES),
             ),
-            # lines AND polygon outlines, so line width is consistent across both
             "line": self.add_layer(
                 source_name, "line", f"{base}_line", tooltip=tooltip,
                 properties={"color": color_cfg, "opacity": {"value": opacity},

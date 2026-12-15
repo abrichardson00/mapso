@@ -1,11 +1,4 @@
-"""
-The geometry resolver (mapso.map.inputs.geometry), which replaced preprocess_df: from an
-input's schema + a peek at its rows to ONE SQL expression yielding EPSG:4326 GEOMETRY.
-
-The resolver never materialises a frame, so these tests go through the same two calls
-add_data makes - resolve() to get a FROM fragment, resolve_geometry() to get the
-expression - and then evaluate the expression in DuckDB.
-"""
+"""The geometry resolver: an input's schema and sample rows to one EPSG:4326 expression."""
 
 import geopandas as gpd
 import pandas as pd
@@ -51,8 +44,7 @@ def test_latlon_aliases(con, lat_name, lon_name):
 
 
 def test_latlon_columns_are_kept_as_data(con):
-    """Unlike an existing geometry column, lat/lon are ordinary columns too - a user may
-    well want to filter or colour by them."""
+    """lat/lon columns stay in the data (unlike an existing geometry column)."""
     _, spec = spec_for(con, pl.DataFrame({"lat": [1.0], "lon": [2.0]}))
     assert spec.kind == "latlon" and spec.consumed == ()
 
@@ -152,8 +144,7 @@ def test_explicit_lon_lat_pair(con):
 
 
 def test_explicit_pair_the_wrong_way_round_is_caught(con):
-    # lon out of latitude's range: unambiguously swapped, so say so rather than build
-    # points in the sea
+    # lon out of latitude's range: unambiguously swapped
     df = pl.DataFrame({"lat": [1.0], "lon": [170.0]})
     with pytest.raises(ValueError, match="looks swapped"):
         geoms(con, df, geometry=("lat", "lon"))

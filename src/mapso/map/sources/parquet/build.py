@@ -1,15 +1,5 @@
-"""
-The build pipeline: input relation -> base table (geometry decoded, dates normalised,
-derived columns) -> stats scan (zoom plan) -> column classification -> per-zoom cascade ->
-parquet export -> drop the in-memory tables. Or, per option: the same cascade one
-partition at a time into hive directories, or no cascade at all and an attach to tiles
-that already exist at a remote URL.
-
-Everything reads the input through ``DataInput.from_sql`` - one FROM fragment - so a
-frame, a file and a query are built by identical SQL. The base table's projection does
-the geometry decode, the ISO date casts and the derived columns in ONE pass (the old
-per-column ``ALTER TABLE`` is gone).
-"""
+"""The build pipeline: input relation -> base table -> zoom plan -> column classification
+-> per-zoom cascade -> parquet export, or partitioned, or attached to remote tiles."""
 
 from __future__ import annotations
 
@@ -33,20 +23,12 @@ def _q(col: str) -> str:
 
 
 class BuildMixin:
-    """Expects on ``self``: ``name``, ``con``, ``layout``, ``_policy``, ``_backend``,
-    ``_parse_dates``, ``_partition_columns``, ``_partition_specs``, ``_parquet_url``,
-    ``_src_dir``, ``_dimension_max_cardinality`` plus the Storage/Cache/Classify/Stats/
-    Render mixins."""
+    """The build steps of ParquetSource; uses the other parquet mixins."""
 
-    # Clustering deepening (see _deepen_for_clustering): if the densest bin at the policy's
-    # max zoom holds more than this, push the max zoom deeper, up to the cap.
-    DENSE_BIN_TARGET = 8
+    DENSE_BIN_TARGET = 8  # a densest bin above this deepens the max zoom (up to the cap)
     MAX_ZOOM_CAP = 16
 
-    # whether the full-resolution rows are spilled to local parquet. A source that streams
-    # full resolution from a remote catalogue sets this False: it keeps only the zoom
-    # pyramid locally and leaves parquet_files['full'] pointing at the remote read.
-    _persist_full_res = True
+    _persist_full_res = True  # False for a source that streams full resolution remotely
 
     # ---- orchestration ----------------------------------------------------------------
 
@@ -58,17 +40,13 @@ class BuildMixin:
         LOGGER.info("%s: %-28s %8.3fs", self.name, label, dt)
 
     def _run_build(self, data: DataInput, geometry: GeometrySpec, rebuild: bool):
-        """The whole constructor-time pipeline (see module docstring)."""
+        """Build the source, or load a matching cached build."""
         t_start = time.perf_counter()
         steps: list[tuple[str, float]] = []
         timed = lambda label, fn: self._timed(steps, label, fn)  # noqa: E731
         self._geometry = geometry
 
-        # A cached build is reused only when the DATA and the pipeline settings both still
-        # match (see _load_cached_build); otherwise everything below runs as normal.
-        # Taken for a throwaway build too (cheap next to the build: row hashes for small
-        # inputs, file stats / a count for big ones), so Map.refresh() can tell whether
-        # the input changed even when nothing is persisted (is_stale).
+        # taken for a throwaway build too, so refresh() can tell whether the input changed
         fingerprint = None if self._parquet_url is not None else self._data_fingerprint(data)
         self._built_fingerprint = fingerprint
         if (self._cache_is_usable() and fingerprint is not None and not rebuild
@@ -82,8 +60,6 @@ class BuildMixin:
 
         from_sql = data.from_sql(self.con)
         if self._partition_columns:
-            # validates columns/nulls/cardinality/path-safe values; returns the existing
-            # (col -> value) combinations, one per partition directory
             self._partition_specs = validate_partitions(
                 from_sql, self._partition_columns, self._dimension_max_cardinality,
                 RESERVED_COLUMNS, con=self.con,
@@ -95,14 +71,9 @@ class BuildMixin:
         timed("scan data (zoom plan)", self._scan_data)
         timed("classify columns", self._classify_columns)
         if self._parquet_url is not None:
-            # remote attach: the tiles already exist at the URL, so no cascade and no
-            # local export - just point the layout at the remote files (and drop the
-            # in-memory tables: everything downstream reads from the remote parquet)
             timed("attach remote tiles", self._attach_remote)
         elif self._partition_columns:
-            # the global table has done its job (zoom plan + classification); drop it so
-            # the per-partition builds peak at one partition + its cascade, not the whole
-            # dataset + its cascade
+            # so the build peaks at one partition, not the whole dataset
             timed("drop global base table", self._drop_tables)
             timed("partitioned build", lambda: self._build_partitions(from_sql))
         else:
@@ -135,11 +106,8 @@ class BuildMixin:
 
     def _plan_date_casts(self, from_sql: str, schema: list[tuple[str, str]]):
         """
-        Decide, ONCE over the whole input, which VARCHAR columns become TIMESTAMP in the
-        base table: those named in parse_dates (with their strptime format), and those
-        whose every non-null value is an unambiguous ISO-8601 date/time string. Ambiguous
-        formats (dd/mm/yyyy) are never auto-converted. One aggregate query probes every
-        candidate column in a single scan.
+        Pick the VARCHAR columns to cast to TIMESTAMP: those in parse_dates, and those whose
+        every non-null value is an ISO-8601 date/time (dd/mm/yyyy is never guessed).
         """
         casts: dict[str, str] = {}
         for col, fmt in self._parse_dates.items():
@@ -162,15 +130,12 @@ class BuildMixin:
         self._date_casts = casts
 
     def _base_projection(self) -> str:
-        """The SELECT list turning an input row into a base-table row: geometry decoded to
-        ``geom`` (its source column(s) consumed), date strings cast, everything else kept
-        in place."""
+        """The SELECT list for a base-table row: geometry as ``geom``, dates cast."""
         geometry = self._geometry
         consumed = list(geometry.consumed)
         replaces = [f"{expr} AS {_q(col)}" for col, expr in self._date_casts.items()]
         if consumed == ["geom"]:
-            # the geometry column already has the right name: replace it in place so the
-            # column order is untouched
+            # replace in place to keep the column order
             replaces.append(f"{geometry.expr} AS geom")
             consumed = []
             append_geom = ""
@@ -184,10 +149,7 @@ class BuildMixin:
         return star + append_geom
 
     def _create_base_table(self, from_sql: str, where: str = "", index: bool = True):
-        """Create the `{name}` base table from the input relation: geometry decoded, dates
-        normalised, derived columns added - one pass. The per-partition builds reuse this
-        with a WHERE on the partition columns (no RTREE index - nothing queries it
-        spatially before the parquet export)."""
+        """Create the `{name}` base table in one pass; partitions pass a WHERE and no index."""
         t = time.perf_counter()
         self.con.execute(f"""
             CREATE TABLE {self.name} AS (
@@ -222,22 +184,16 @@ class BuildMixin:
         layout.max_zoom_simplified = self._plan.max_zoom
         if self._plan.deepen_for_clustering:
             self._deepen_for_clustering()
-        # MIN_ZOOM_SIMPLIFIED is the pyramid floor: below it a zoom would render the
-        # coarsest tile anyway, so start the pre-simplified tiles there. Applied only when
-        # the (deepened) pyramid reaches the floor - a shallower pyramid keeps its own
-        # start, since there is no tile at the floor to start from.
+        # the pyramid floor, unless the pyramid is shallower than it
         if layout.max_zoom_simplified >= MIN_ZOOM_SIMPLIFIED:
             layout.min_zoom_simplified = max(layout.min_zoom_simplified, MIN_ZOOM_SIMPLIFIED)
 
     def _deepen_for_clustering(self):
         """
-        The policy's max zoom is driven by the dataset's AVERAGE spatial density, which is
-        far too shallow for CLUSTERED data (a dense city looks sparse averaged over the
-        globe): past that zoom get_data falls back to raw, so a dense viewport can dump
-        hundreds of thousands of features at the browser. Here we look at the DENSEST bin at
-        the policy's chosen max zoom; if it still holds many more than a target, we push the
-        max zoom deeper (so tiles keep binning the dense regions) - capped, and only when the
-        clustering actually warrants it (sparse data measures ~1 per bin -> no change).
+        Deepen the max zoom while the densest bin is still crowded.
+
+        The policy plans from average density, too shallow for clustered data: a dense
+        city past the max zoom would render raw.
         """
         layout = self.layout
         if layout.max_zoom_simplified >= self.MAX_ZOOM_CAP:
@@ -260,9 +216,7 @@ class BuildMixin:
     # ---- cascade + export -------------------------------------------------------------
 
     def _generate_simplified_tables(self):
-        """The per-zoom cascade, executed by the compute backend (DuckDB SQL today). Runs on
-        the FINALISED zoom range - after clustering deepening and the pyramid floor - with
-        the policy's per-zoom bin/tolerance functions."""
+        """Run the per-zoom cascade on the backend, over the finalised zoom range."""
         layout = self.layout
         plan = ZoomPlan(layout.min_zoom_simplified, layout.max_zoom_simplified,
                         self._plan.bin_length, self._plan.simplify_tolerance,
@@ -313,16 +267,8 @@ class BuildMixin:
     # ---- partitioned build ------------------------------------------------------------
 
     def _build_partitions(self, from_sql: str):
-        """
-        The partitioned build: the global base table is already dropped; here each
-        partition's rows are selected out of the input relation with a WHERE, run through
-        the SAME cascade (global zoom range, global column classification - so every
-        partition gets an identical schema and the same zoom levels), written to its own
-        hive directory, and dropped before the next partition. Peak memory is one
-        partition + its cascade, not the whole dataset + its cascade.
-        """
-        # a re-add may use different partition columns than before: stale {col}={value}
-        # dirs would otherwise be swept in by the partition globs
+        """Build each partition in turn, with the global plan, into its own hive directory."""
+        # stale {col}={value} dirs from an earlier partitioning would match the globs
         shutil.rmtree(self._src_dir, ignore_errors=True)
         layout = self.layout
         t_all = time.perf_counter()
@@ -336,8 +282,7 @@ class BuildMixin:
             self._generate_simplified_tables()
 
             if i == 0:
-                # the zoom set is identical for every partition (global plan); the read
-                # globs cover all partitions at once
+                # the same zoom levels for every partition
                 layout.zoom_levels = self._discover_zoom_levels()
                 layout.parquet_files = self._tile_files(layout.zoom_levels)
 
@@ -354,10 +299,7 @@ class BuildMixin:
     # ---- remote attach ----------------------------------------------------------------
 
     def _remote_zoom_levels(self) -> list[int]:
-        """The tile zoom levels the remote build produced, without running the cascade:
-        the exact set build_zoom_tables derives from the finalised plan (see
-        backends/duckdb.py) - safe because the remote tiles were built from the same data
-        and options, which finalise the same plan here."""
+        """The zoom levels build_zoom_tables would produce from the finalised plan."""
         layout = self.layout
         if layout.max_zoom_simplified == 0:
             return []
@@ -370,14 +312,7 @@ class BuildMixin:
         ]
 
     def _attach_remote(self):
-        """
-        Remote attach (parquet_url): no cascade, no local export. The zoom levels come
-        from the finalised plan and the layout points at the remote files (a single file
-        each, or the partition glob), so every render/selection/filter read streams from
-        the remote location via _read_sql. The initial render (right after this in the
-        pipeline) is the first real remote read - a missing file, bad auth or a tile set
-        built from different data/options fails here, at add_data time.
-        """
+        """Point the layout at the remote tiles (parquet_url) instead of building them."""
         layout = self.layout
         layout.zoom_levels = self._remote_zoom_levels()
         layout.parquet_files = self._tile_files(layout.zoom_levels)

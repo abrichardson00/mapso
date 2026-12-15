@@ -11,8 +11,7 @@ SRC = REPO_ROOT / "src" / "mapso"
 
 
 def test_core_import_does_not_pull_in_marimo():
-    # the base map must be framework-neutral; run in a clean subprocess so other test
-    # imports don't mask a leak.
+    # in a clean subprocess, so other tests' imports don't mask a leak
     code = (
         "import sys, map\n"
         "leaked = [m for m in sys.modules if m == 'marimo' or m.startswith('marimo.')]\n"
@@ -45,8 +44,7 @@ def test_adapters_are_map_subclasses():
 
 
 def test_public_import_paths():
-    # what users import: one `Map` per host (mapso.shiny is checked in test_shiny.py,
-    # which owns the shinywidgets import)
+    # mapso.shiny is checked in test_shiny.py
     import mapso
     import mapso.jupyter
     import mapso.marimo
@@ -74,8 +72,7 @@ def _literal_str_options(t):
 
 
 def test_theme_literal_stays_in_sync_with_maplibre_basemaps():
-    # The theme Literal in Map/MarimoMap.__init__ is hand-written so it shows on hover;
-    # this guards that it never drifts from the set derived from maplibre's enums.
+    # the hand-written theme Literal must match maplibre's enums
     import inspect
     import typing
 

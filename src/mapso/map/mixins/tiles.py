@@ -1,21 +1,7 @@
-"""TilesMixin: vector-tile rendering for Map (see map.py) - sources added with
-``add_data(..., render="mvt")``.
+"""TilesMixin: vector-tile rendering for Map (``render="mvt"``).
 
-A tiled source is drawn from a MapLibre vector source whose tiles the BROWSER requests,
-one z/x/y at a time, over the widget comm (no HTTP server - see mapso.widget.tile_url and
-js/src/index.js). Python answers each request with ``source.tile_mvt``: the same render
-read as the GeoJSON path (pyramid level, feature budget, selective full-res fallback,
-filters), encoded by DuckDB's ``ST_AsMVT``. So for a tiled source:
-
-- a view change pushes NOTHING: MapLibre works out which tiles it needs, caches them, and
-  drops them when they scroll away. The buffered-viewport / hysteresis machinery of the
-  GeoJSON path (interaction.py) is not involved.
-- a server-side filter change bumps the source's tile VERSION, which changes the tile URL,
-  so every view drops its cached tiles and asks again under the new filters.
-- client-side filters (MapLibre set_filter), selections and synced controls work as they
-  do for a GeoJSON source - they never read the pushed data.
-
-Relies on the shared instance state set up in Map.__init__.
+The browser requests tiles over the widget comm and Python answers each with
+``source.tile_mvt``. A server-side filter change bumps the source's tile version (a new URL).
 """
 
 
@@ -29,13 +15,10 @@ RENDER_MODES = ("geojson", "mvt")
 
 
 def default_render() -> str:
-    """Vector tiles where DuckDB can encode them; GeoJSON in Pyodide, which has no spatial
-    extension (and so no ST_AsMVT) yet."""
+    """Vector tiles where spatial is available (ST_AsMVT), else GeoJSON (Pyodide)."""
     return "mvt" if spatial_available() else "geojson"
 
-# tiles kept in Python, per map: a second view of the same map (a marimo-studio view next
-# to the notebook) asks for the same tiles, and MapLibre re-asks after a style reload
-TILE_CACHE_SIZE = 512
+TILE_CACHE_SIZE = 512  # per map: other views and style reloads re-ask for the same tiles
 
 
 def tile_source_id(source_name: str) -> str:
@@ -72,8 +55,7 @@ class TilesMixin:
         })
 
     def _serve_tile(self, source_id: str, z: int, x: int, y: int) -> bytes:
-        """The widget's tile handler: the MVT bytes of tile z/x/y of a tiled source, under
-        the source's current server-side filters."""
+        """The widget's tile handler: MVT bytes of tile z/x/y under the current filters."""
         name = next((n for n in self.sources if tile_source_id(n) == source_id), None)
         if name is None or not self._is_tiled(name):
             raise KeyError(f"no tiled source for {source_id!r}")
@@ -87,7 +69,7 @@ class TilesMixin:
             z, x, y,
             self._build_source_filter_sql(name, z),
             self._build_time_weight_sql(name, z),
-            # raw (un-widened) filter for the full-resolution / selective-fallback path
+            # un-widened filter, for the full-resolution fallback
             self._build_source_filter_sql(name, _FULL_RES_ZOOM),
         )
         self._tile_cache[key] = tile
@@ -108,9 +90,7 @@ class TilesMixin:
 
     def _tiled_view_update(self, source_name: str, filter_sql: str, weight_sql: str,
                            raw_filter_sql: str, bounds_nums: tuple) -> None:
-        """A view change for a tiled source: nothing to push (the browser fetches its own
-        tiles); only the bounds selection follows the viewport, read from the zoom-matched
-        level (lazy, no count scans)."""
+        """A view change for a tiled source: push nothing, only update the bounds selection."""
         source = self.sources[source_name]
         self.last_source_update[source_name] = {
             "regime": "tiles", "action": "no push", "reason": "the browser requests its own tiles"}

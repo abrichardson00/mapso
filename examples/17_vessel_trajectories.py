@@ -26,17 +26,15 @@ async def imports():
     public = PUBLIC_URL or str(mo.notebook_location() / "public")
 
     if WASM:
-        # mapso isn't on PyPI yet: install its wheel from the site. Its dependencies
-        # resolve as with pip: Pyodide's builds of the compiled ones, PyPI for the rest.
+        # install mapso's wheel from the site (outside it: `await micropip.install("mapso")`)
         import micropip
 
         await micropip.install(f"{public}/mapso-0.1.0-py3-none-any.whl")
 
     from mapso.marimo import Map, synced_range
 
-    # The data lives in a public git repository and is read from it over HTTP, here and
-    # in the browser alike: range requests, so nothing is downloaded whole. Built by
-    # ais/build.py in that repository (set MAPSO_AIS_DATA to try a local build).
+    # The data is read over HTTP from a public git repository, with range requests, so
+    # nothing is downloaded whole (set MAPSO_AIS_DATA to try a local build).
     DATA_URL = os.environ.get(
         "MAPSO_AIS_DATA",
         "https://raw.githubusercontent.com/abrichardson00/mapso-example-data/main/ais",
@@ -75,25 +73,19 @@ def build_map(DATA_URL, Map, PICKED, TEAL, US_WATERS):
     # (no polygon draw tool: vessels are picked by clicking)
     m = Map(height=600, bounds=US_WATERS, draw=False)
 
-    # every vessel's last 2 hours, in 5-minute pieces: a tile set (no build here, and no
-    # spatial extension needed), drawn from a zoom pyramid zoomed out and from full
-    # resolution zoomed in
+    # every vessel's last 2 hours, in 5-minute pieces: a pre-built tile set
     m.add_tiles("recent", f"{DATA_URL}/recent", selected_by="click")
-    # each trajectory fades out (and thins) back in time by its age, so it is faint but for
-    # its last hours, and its bright end is where the vessel is now
+    # each trajectory fades and thins back in time, so its bright end is where the vessel is now
     m.add_line_layer("recent", color=TEAL, width=1.6, width_by="minutes", opacity=0.8,
                      opacity_by="minutes", tooltip=["label", "mean_speed_knots"],
                      name="last 2 hours")
-    # vessel type, a dimension of the tiles: the filter is exact at every zoom, and a click
-    # picks only vessels of the types ticked. Its bars count the 5-minute trajectory pieces
-    # in view
+    # vessel type: exact at every zoom, and a click picks only vessels of the types ticked
     m.add_filter("recent", "vessel_group", filter_type="multiselect", label="Vessel type")
 
-    # the clicked vessel's trajectory and its latest position: dynamic sources, empty until
-    # a click. add_dynamic_data returns a handle to set their data with, so the cells that
-    # do never name `m` - and so don't re-run on every pan
+    # the clicked vessel's trajectory and latest position, empty until a click. The handles
+    # let other cells set their data without naming `m`, so they don't re-run on every pan
     trajectory = m.add_dynamic_data("trajectory")
-    # solid: faded like the 2 hours, most of five days would be barely visible
+    # solid, since a fade over five days would be barely visible
     m.add_line_layer("trajectory", color=PICKED, width=3, opacity=0.9,
                      tooltip=["label", "start_time", "mean_speed_knots"], name="trajectory")
     position = m.add_dynamic_data("position")
@@ -103,22 +95,17 @@ def build_map(DATA_URL, Map, PICKED, TEAL, US_WATERS):
                      offset=(0, 1.1), halo="rgba(0, 0, 0, 0.85)", tooltip=False,
                      name="label")
 
-    # the controls, each shown by a cell of its own below: the vessel type filter, and the
-    # layer control (restyle any layer)
+    # the controls, each shown by a cell of its own below
     vessel_types = m.controls()[("recent", "vessel_group")]
     layer_control = m.layer_control()
 
-    # the last click on the 2 hours: it changes only on a click, so the cells reading it
-    # don't re-run on pans
+    # the last click: cells reading it re-run on clicks, not pans
     clicked = m.selection_state("recent", "click")
 
-    # The rest of the data, as tables the SQL below can name. Each is read over HTTP only
-    # as far as a query needs, never downloaded whole:
-    # - trajectories: every vessel's five days in hourly pieces, in five files (a web server
-    #   can't list a folder, so the files are named). Sorted by vessel (mmsi), so one
-    #   vessel's five days cost a row group or two
-    # - vessels: one row per vessel (name, type, speed, last position, ...), sorted by mmsi
-    # - activity: how many vessels were broadcasting in each hour (120 rows)
+    # The rest of the data, as views the SQL below can name:
+    # - trajectories: every vessel's five days in hourly pieces, sorted by vessel (mmsi)
+    # - vessels: one row per vessel (name, type, speed, last position, ...)
+    # - activity: how many vessels were broadcasting in each hour
     con = m.duckdb_con
     m.read_parquet([f"{DATA_URL}/trajectories/trajectories_{k}.parquet"
                     for k in range(5)]).create_view("trajectories")
@@ -135,9 +122,8 @@ def type_filter(vessel_types):
 
 @app.cell
 def time_window(con, synced_range, timedelta):
-    # a range histogram over the five days, snapping to whole hours (the trajectories
-    # are hourly pieces); its range lives in the kernel, so every view of the notebook
-    # shows the same window. The bars change with the clicked vessel (set_bars).
+    # a time window over the five days, snapping to whole hours; the bars change with
+    # the clicked vessel (set_bars)
     activity = con.sql("""
         SELECT TIMESTAMP '2023-06-01' + hours * INTERVAL 1 HOUR AS hour, vessels
         FROM activity ORDER BY hours
@@ -145,7 +131,7 @@ def time_window(con, synced_range, timedelta):
     ALL_VESSELS = "Vessels broadcasting per hour (UTC)"
     window = synced_range(activity["hour"], activity["vessels"], width=timedelta(hours=1),
                           label=ALL_VESSELS, height=80, snap=True)
-    # for the cell that sets the bars: naming `window` there would re-run it on every range change
+    # so the cell setting the bars needn't name `window` (it would re-run on every brush)
     set_bars = window.set_bars
     window
     return ALL_VESSELS, activity, set_bars, window
@@ -165,16 +151,14 @@ def map_view(m):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def clicked_vessel(ALL_VESSELS, activity, clicked, con, set_bars):
-    # Re-runs on each click. The trajectory pieces near the click come nearest first, so
-    # the first one is the vessel clicked; a click on open water finds none.
+    # Re-runs on each click. Pieces near the click come nearest first; open water finds none.
     near_click = clicked().data.pl()
     vessel = None
     if near_click.is_empty():
@@ -182,8 +166,7 @@ def clicked_vessel(ALL_VESSELS, activity, clicked, con, set_bars):
     else:
         mmsi = near_click["mmsi"][0]
         vessel = con.sql(f"SELECT * FROM vessels WHERE mmsi = {mmsi}").pl().to_dicts()[0]
-        # its five days, copied into a table of their own: the time window below filters
-        # them without fetching again
+        # copy its five days into a table, so the time window filters them without refetching
         con.execute(f"""
             CREATE OR REPLACE TABLE vessel_trajectory AS
             SELECT * FROM trajectories WHERE mmsi = {mmsi}
@@ -213,8 +196,7 @@ def draw_vessel(con, position, trajectory, vessel, window):
             WHERE end_time > '{t0}' AND start_time < '{t1}'
         """)
         trajectory.set_data("SELECT * FROM in_window")
-        # where the trajectory in the window ends - or the vessel's last position, when it
-        # has none there (moored throughout)
+        # where the trajectory in the window ends, else the vessel's last position
         position.set_data(f"""
             WITH last_piece AS (
                 SELECT end_lon, end_lat FROM in_window ORDER BY end_time DESC LIMIT 1

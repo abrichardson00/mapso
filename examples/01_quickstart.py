@@ -37,8 +37,7 @@ def _(Map, synthetic):
                selected_by=["bounds", "polygon"])
     m.add_circle_layer("points", colormap="Hokusai1", color_by="category", size=3)
     m.add_filter("points", "category", filter_type="multiselect")
-    # a marimo state getter: a cell that references it (by this global name) re-runs on
-    # every filter change
+    # a cell that references this name re-runs on every filter change
     filters_changed = m.filters_changed
     return filters_changed, m
 
@@ -51,16 +50,14 @@ def _(m, mo):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml's `bounds`
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def _(filters_changed, m):
-    # re-runs on every pan/zoom (it references m) and filter change: the exact rows in
-    # view, as a DuckDB relation - aggregated here, materialised with .pl()
+    # the rows in view, as a DuckDB relation; re-runs on every pan, zoom and filter change
     filters_changed()
     m.get_data_in_bounds("points", full_resolution=True).aggregate(
         "category, count(*) AS points, round(avg(value), 2) AS mean_value", "category"

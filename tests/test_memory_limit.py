@@ -1,5 +1,4 @@
-"""DuckDB's memory_limit comes from memory AVAILABLE when the map is created (not DuckDB's
-default of 80% of total RAM), so a build spills to disk before the machine runs out."""
+"""DuckDB's memory_limit is a fraction of the memory available when the map is created."""
 
 import mapso.map.helpers as helpers
 from mapso import config

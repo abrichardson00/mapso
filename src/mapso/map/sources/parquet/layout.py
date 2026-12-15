@@ -1,21 +1,13 @@
 """
-SourceLayout: what a built parquet source IS, separated from how it was built.
-
-Everything the read path needs to serve renders, selections and filters from a set of
-parquet tiles lives here - and it is exactly what the build cache's ``manifest.json``
-serialises. That identity is the point: a cache hit restores a layout, a fresh build
-produces one, a remote attach constructs one without any build at all, and the Overture
-source assembles one from its own pipeline. None of them poke at a dozen private
-attributes on the source; they hand over a layout.
+SourceLayout: what the read path needs from a built parquet source, and exactly what the
+build cache's ``manifest.json`` serialises.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
-# Bumped when the tile layout or manifest shape changes, so a pyramid cached by an older
-# mapso is rebuilt rather than read with the wrong schema.
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 1  # bump when the layout or manifest shape changes
 
 
 @dataclass
@@ -46,11 +38,8 @@ class SourceLayout:
     time_bucket: dict[str, str] = field(default_factory=dict)
     partition_types: dict[str, str] = field(default_factory=dict)
 
-    # ---- (de)serialisation: the manifest body ------------------------------------
-
     def to_json(self) -> dict:
         d = asdict(self)
-        # JSON keys are strings; the zoom keys come back as ints in from_json
         d["parquet_files"] = {str(k): v for k, v in self.parquet_files.items()}
         return d
 

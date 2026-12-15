@@ -41,8 +41,7 @@ def _(Map, dataset):
     # pass the PATH: DuckDB reads the file from disk, so it never sits in Python memory
     m.add_data("pop", dataset("population"), selected_by=["bounds", "polygon"],
                persist_parquet_files=True)
-    # white -> teal by how many cells a circle holds (n_geoms_aggregated: "feature count"
-    # in the layer control), sized by it too, and faded by the cells' mean population
+    # coloured and sized by how many cells a circle holds, faded by mean population
     m.add_circle_layer(
         "pop", colormap=["#ffffff", "#00796b"], color_by="n_geoms_aggregated",
         opacity=1.0, opacity_by="population_2020",
@@ -60,16 +59,14 @@ def _(m, mo):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def _(m, mo):
-    # people in view: an exact sum over every cell in the viewport. Re-runs on every
-    # pan/zoom.
+    # people in view: an exact sum over every cell in the viewport
     _cells, _people_2015, _people_2020 = m.get_data_in_bounds("pop", full_resolution=True).aggregate(
         "count(*), sum(population_2015), sum(population_2020)"
     ).fetchone()

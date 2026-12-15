@@ -7,7 +7,7 @@ from mapso.logs import LOGGER
 from mapso.map import Map
 from mapso.map.mixins.selection import MODE_ALIASES, mode_value
 
-# selection_output's kinds: the get_selection modes (the older names too, MODE_ALIASES)
+# selection_output's kinds (MODE_ALIASES maps the older names)
 _KINDS = ("viewport", "polygons", "selected_polygons", "click", "latest")
 
 
@@ -26,29 +26,22 @@ class JupyterMap(Map):
         m.on_selection("ports", lambda rel: print(rel.count("*").fetchone()[0]))
         m.layout()                                 # the map with its controls beside it
 
-    Like ``MarimoMap``, the widget exists from the start (Python owns its state and every
-    view asks for it when it mounts), so sources and layers can be added before or after
-    the map is shown, and it can be shown any number of times. ``theme`` defaults to
-    "auto": each view picks the light or dark basemap from JupyterLab's theme.
+    Sources and layers can be added before or after the map is shown, and it can be shown
+    any number of times. ``theme="auto"`` picks the basemap from JupyterLab's theme.
 
     Jupyter re-runs nothing on its own: code that should follow the map is registered as
-    a callback (``on_selection``, ``on_update``, ``on_filter_change``) and runs in the
-    kernel on each interaction. The controls (``controls()``, ``layer_control()``,
-    ``selection_mode_control()``) are ordinary ipywidgets.
+    a callback (``on_selection``, ``on_update``, ``on_filter_change``). The controls
+    (``controls()``, ``layer_control()``, ``selection_mode_control()``) are ipywidgets.
     """
 
     def __init__(self, globe: bool = True, theme="auto", **kwargs):
-        # the same options as Map (height, bounds, render, map_options, ...)
         super().__init__(globe=globe, theme=theme, **kwargs)
         self._create_maplibre_shell()  # empty widget: projection, controls, draw
         self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
 
-    # ---- the widget --------------------------------------------------------------------
-
     def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
                   maplibre_filter=None, tooltip=True):
-        # the widget is live from the start: push a new layer straight to it (a re-add of
-        # an existing layer is a no-op, so a re-run cell queues no duplicate)
+        # push a new layer straight to the live widget; a re-add is a no-op
         existed = (self._resolve_layer_name(source_name, layer_type, layer_name)
                    in self.layers.get(source_name, {}))
         layer = super().add_layer(source_name, layer_type, layer_name,
@@ -63,14 +56,12 @@ class JupyterMap(Map):
         return layer
 
     def show(self):
-        """The map's widget (``mapso.widget.MapWidget``) - the same one every time."""
+        """The map's widget (``mapso.widget.MapWidget``), the same one every time."""
         return self.m
 
     def _repr_mimebundle_(self, **kwargs):
         # a bare `m` at the end of a cell displays the map
         return self.m._repr_mimebundle_(**kwargs)
-
-    # ---- selections --------------------------------------------------------------------
 
     def selection_output(self, source_name: str, kind: Any = "polygons",
                          full_resolution: bool = True, max_rows: int = 10,
@@ -91,9 +82,9 @@ class JupyterMap(Map):
         IPython's ``display``), e.g. a summary frame or a chart. ``full_resolution``
         (default True) selects the raw features; False the current zoom's aggregates.
 
-        Re-running the cell returns the SAME output (keyed by the arguments and the
-        render function's name), redrawn with the new ``render``, so callbacks don't
-        pile up one per run. Two outputs of one kind need differently named functions.
+        Re-running the cell returns the same output (keyed by the arguments and the
+        render function's name), so callbacks don't pile up. Two outputs of one kind
+        need differently named render functions.
         """
         from IPython.display import clear_output, display
         from ipywidgets import Output
@@ -103,8 +94,6 @@ class JupyterMap(Map):
             if kind not in _KINDS:
                 raise ValueError(f"unknown selection kind {kind!r}; expected one of {_KINDS}")
 
-        # re-running the cell returns the same output, with the new render: callbacks are
-        # not stacked up, one per run, each re-querying on every pan
         key = (source_name, kind if isinstance(kind, str) else id(kind), full_resolution,
                max_rows, getattr(render, "__qualname__", None))
         outputs = self.__dict__.setdefault("_selection_outputs", {})
@@ -154,21 +143,19 @@ class JupyterMap(Map):
         refresh()
         return out
 
-    # ---- layout ------------------------------------------------------------------------
-
     def layout(self, sidebar: list | None = None, below: list | tuple = (),
                sidebar_width: str = "340px"):
         """
-        The map and its controls laid out together, as one ipywidgets box: the map on the
-        left, ``sidebar`` (default: every filter control, then the layer control) in a
-        column on its right, and ``below`` (e.g. ``selection_output``s) under both.
+        The map and its controls as one ipywidgets box.
+
+        The map is on the left, ``sidebar`` (default: every filter control, then the layer
+        control) on its right, and ``below`` (e.g. ``selection_output``s) under both.
         """
         from ipywidgets import HBox, Layout, VBox
 
         if sidebar is None:
             sidebar = [*self.controls().values(), self.layer_control()]
-        # the map takes the width the sidebar leaves (min_width 0 lets it shrink: the map
-        # is created once its container has a real size, and follows every resize)
+        # the map takes the width the sidebar leaves (min_width 0 lets it shrink)
         self.m.layout.flex = "1 1 0%"
         self.m.layout.min_width = "0"
         row = HBox([self.m, VBox(list(sidebar), layout=Layout(

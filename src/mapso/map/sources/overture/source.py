@@ -1,34 +1,10 @@
 """
-OvertureSource: map Overture Maps data without downloading a planet.
+OvertureSource: Overture Maps data as a map source, without downloading a planet.
 
-Overture publishes every theme as GeoParquet on public S3 (2.5 billion buildings, 74
-million places). Two things make that usable as a live map source:
-
-1. **Full resolution is never copied.** ``layout.parquet_files['full']`` points at
-   Overture's own files, and each render picks only the part files the viewport intersects
-   using the STAC catalogue's per-file bboxes (see catalog.py). A London viewport reads 2
-   files of 512: 7s instead of 112s. Nothing full-resolution is written locally, so the
-   data is always current with the release and costs no disk.
-
-2. **Coarse zooms come from a local pyramid** built once over a bounding box. The bbox
-   subset is pulled down, run through the ORDINARY simplification cascade (this source
-   changes nothing about how tiles are built), and spilled to ``temp/{name}/``. Below the
-   pyramid's top zoom the map renders those local tiles; above it, renders stream live.
-   That cutoff is just ``max_zoom_simplified``, defaulting to zoom 12: deeper levels are
-   close to full resolution, which is what streaming already gives you, so building them
-   mostly costs disk. ``OvertureStorage(stream_cutoff_zoom=...)`` moves it, and ``None``
-   hands the choice back to the simplification policy.
-
-The split is configurable through :class:`OvertureStorage`, because it is a trade rather
-than a fact: streaming full resolution costs you the selective-filter fallback (a filter
-narrowing to one feature can't be rendered exactly from a viewport that is too wide to
-stream), which ``full_res='local'`` buys back by spilling full resolution to disk too.
-
-**The guard.** A viewport wider than the stream budget renders nothing rather than
-scanning hundreds of remote files - ``streaming_blocked`` says so, for a UI to surface as
-"zoom in". Zoom alone is not the test: a z14 viewport over Tokyo and one over open ocean
-differ by orders of magnitude, and the widget's size changes what a zoom covers. The STAC
-per-file row counts answer it for free, with no network and no query.
+Full resolution streams from Overture's own GeoParquet, reading only the part files a
+viewport intersects (per-file bboxes from the STAC catalogue, see catalog.py). Coarse zooms
+come from a local pyramid built once over ``bbox`` by the ordinary cascade. A viewport too
+wide to stream sets ``streaming_blocked`` and falls back to the finest local tile.
 """
 
 from __future__ import annotations
@@ -54,14 +30,9 @@ from mapso.map.sources.source import Source
 from mapso.simplification import DEFAULT_POLICY, SimplificationPolicy
 from mapso.simplification.backends.duckdb import DuckDBBackend
 
-# layout.parquet_files['full'] placeholder meaning "Overture's own files, chosen per
-# viewport". It is never a path on disk; _read_sql recognises it and expands it against
-# the catalogue.
-OVERTURE_REMOTE = "__overture_remote__"
+OVERTURE_REMOTE = "__overture_remote__"  # 'full' entry: Overture's files, chosen per viewport
 
-# The OvertureStorage fields that change what gets BUILT. The others (max_stream_files,
-# max_stream_area) only gate reads at render time, so tuning them must not throw away a
-# perfectly good pyramid.
+# OvertureStorage fields that change the build; the others only gate reads.
 _BUILD_AFFECTING_STORAGE = ("tiles", "stream_cutoff_zoom")
 
 
@@ -70,34 +41,16 @@ class OvertureStorage:
     """Where each resolution's bytes come from.
 
     :param full_res: ``'remote'`` streams full resolution from Overture (nothing written
-        locally, always current); ``'local'`` also spills it to parquet, which costs disk
-        but restores the selective-filter fallback at any viewport width.
-    :param tiles: ``'local'`` builds the zoom pyramid over ``bbox``; ``'none'`` skips it
-        entirely, so every zoom streams (only sensible for a small area).
-    :param stream_cutoff_zoom: the pyramid's top zoom - the zoom above which renders
-        stream live from Overture. Defaults to 12. Left to the simplification policy
-        (``None``) the pyramid runs much deeper, but those deepest levels are close to
-        full resolution and are the bulk of the cache, while full resolution is exactly
-        what streaming already provides: capping a London places extract at z12 took it
-        from ~115MB to ~38MB with nothing visibly different, because closer zooms simply
-        stream instead. Raise it to trade disk for fewer live reads, or set ``None`` to
-        let the policy choose.
-    :param max_stream_files: refuse to stream a viewport intersecting more remote part
-        files than this. File count is what drives remote I/O breadth: within a file
-        DuckDB prunes row groups by bbox effectively, so the scan is roughly linear in
-        files touched.
-    :param max_stream_area: refuse to stream a viewport wider than this many square
-        degrees. This is the screen-independent version of "zoom in far enough": a raw
-        zoom threshold is useless because the same zoom covers different ground on
-        different sized widgets, but viewport AREA is exactly what zoom was standing in
-        for. 25 sq deg is roughly a z8 viewport - far wider than any zoom that streams.
-
-        Note what is deliberately NOT used here: the summed row count of the intersecting
-        files. It is a true upper bound, but a terrible predictor - a London buildings
-        viewport bounds at 9.9M rows and streams in 7s, while a whole-world divisions
-        viewport bounds at 1.1M and takes 31s, because per-row cost varies by an order of
-        magnitude between themes (huge admin polygons vs points). Files and area both
-        measure the thing that actually costs: how much remote data is in scope.
+        locally); ``'local'`` also writes it to parquet, which costs disk but keeps the
+        selective-filter fallback at any viewport width.
+    :param tiles: ``'local'`` builds the zoom pyramid over ``bbox``; ``'none'`` skips it,
+        so every zoom streams (only sensible for a small area).
+    :param stream_cutoff_zoom: the pyramid's top zoom, above which renders stream from
+        Overture. Raise it to trade disk for fewer live reads; ``None`` lets the
+        simplification policy choose.
+    :param max_stream_files: don't stream a viewport intersecting more part files than this.
+    :param max_stream_area: don't stream a viewport wider than this many square degrees
+        (25 is roughly a z8 viewport).
     """
     full_res: Literal["remote", "local"] = "remote"
     tiles: Literal["local", "none"] = "local"
@@ -107,7 +60,7 @@ class OvertureStorage:
 
 
 class OvertureSource(GeoParquetSource):
-    """An Overture theme as a map source (see module docstring).
+    """An Overture theme as a map source.
 
     :param name: source name on the map.
     :param con: the map's DuckDB connection.
@@ -118,8 +71,7 @@ class OvertureSource(GeoParquetSource):
     :param release: Overture release id, or 'latest' to resolve the current one.
     :param storage: see :class:`OvertureStorage`.
     :param simplification: as for any source; defaults to DensityPolicy.
-    :param persist_parquet_files: keep the pyramid in ``temp/{name}/`` (reusable across
-        runs) rather than a throwaway temp dir.
+    :param persist_parquet_files: keep the pyramid in ``temp/{name}/``, reusable across runs.
     :param rebuild: ignore a cached pyramid and rebuild it.
     """
 
@@ -139,9 +91,7 @@ class OvertureSource(GeoParquetSource):
         rebuild: bool = False,
         render: str = "geojson",
     ):
-        # Source.__init__ directly: the ParquetSource constructor IS the local build
-        # pipeline (input -> base table -> cascade -> export), and an Overture source
-        # replaces that with its own. Everything below the constructor is inherited.
+        # skips ParquetSource.__init__, which is the local build pipeline
         Source.__init__(self, name)
         self.render = render
         self.con = ensure_spatial(con)
@@ -179,8 +129,7 @@ class OvertureSource(GeoParquetSource):
         else:
             self._parquet_dir = tempfile.mkdtemp(prefix=f"mapsrc_{name}_")
         self._stable_dir = persist_parquet_files
-        # one directory PER SOURCE NAME, not per bbox: re-running with a different box
-        # replaces the pyramid instead of accumulating one copy per box ever tried
+        # one directory per source name, so a new bbox replaces the pyramid
         self._src_dir = os.path.join(self._parquet_dir, self.name)
 
         t_start = time.perf_counter()
@@ -210,15 +159,8 @@ class OvertureSource(GeoParquetSource):
                     time.perf_counter() - t_start, self.layout.min_zoom_simplified,
                     self.layout.max_zoom_simplified, self.storage.full_res)
 
-    # ---- remote reads -------------------------------------------------------------
-
     def _remote_projection(self) -> str:
-        """Flatten Overture's nested schema to the columns the pipeline expects.
-
-        This is the whole adapter. Overture's `geometry` is already a DuckDB GEOMETRY and
-        its `bbox` is a STRUCT, so aliasing them to `geom` and flat xmin/xmax/ymin/ymax is
-        enough to make the WKB encoding's existing read/selection projections work unchanged.
-        """
+        """Flatten Overture's nested schema to the columns the WKB read path expects."""
         return ", ".join([
             *self._spec.select,
             "geometry AS geom",
@@ -232,12 +174,9 @@ class OvertureSource(GeoParquetSource):
         ])
 
     def _remote_urls(self, bbox=None) -> list[str]:
-        """The Overture part files a read for `bbox` should touch.
+        """The Overture part files a read for `bbox` (default: the source's bbox) touches.
 
-        Falls back to the source's configured bbox when the caller has none (the selection
-        path), and to a single file when nothing intersects - `read_parquet([])` is an
-        error, and one footer read is the cheapest way to keep the relation's schema valid
-        for a query that will return no rows anyway.
+        One file when nothing intersects, since `read_parquet([])` is an error.
         """
         numbers = bbox.numbers if bbox is not None else self.bbox
         urls = self._catalog.urls_for(*numbers) if numbers else []
@@ -268,8 +207,6 @@ class OvertureSource(GeoParquetSource):
             LOGGER.debug("%s: viewport too wide to stream (%d files, %.1f sq deg)",
                          self.name, n_files, area)
         return ok
-
-    # ---- build --------------------------------------------------------------------
 
     def _build_pyramid(self):
         """Pull the bbox subset once and run the ordinary cascade over it."""
@@ -315,19 +252,11 @@ class OvertureSource(GeoParquetSource):
         self._drop_tables()
 
     def _classify_columns(self):
-        """Roles come from the theme spec, not from probing.
-
-        The inherited version runs COUNT(DISTINCT) per column to sort dimensions from
-        measures - fine for a dataframe, impossible against Overture. The spec states them.
-        """
+        """Column roles from the theme spec (COUNT(DISTINCT) probes are impossible here)."""
         self._classify_declared(self._spec.dimensions, self._spec.measures, self._spec.passthrough)
 
     def _scan_sources(self):
-        """Column stats come off the local tiles, never the 2.5-billion-row remote table.
-
-        The finest tile is the closest thing to full resolution that is local and bounded;
-        the coarsest supplies the n_geoms_aggregated spread, exactly as for any source.
-        """
+        """Column stats from the local tiles (finest as base), never the remote table."""
         layout = self.layout
         if not layout.zoom_levels:
             sample = (f"(SELECT * FROM {self._read_sql(OVERTURE_REMOTE)} "
@@ -335,23 +264,15 @@ class OvertureSource(GeoParquetSource):
             return sample, None, f"DESCRIBE SELECT * FROM {sample}", self._SCAN_SKIP_COLUMNS
         base_src = self._read_sql(layout.parquet_files[max(layout.zoom_levels)])
         tile_src = self._read_sql(layout.parquet_files[min(layout.zoom_levels)])
-        # describing a TILE (rather than a full-resolution file, as every other source
-        # does) exposes the cube's own grouping columns - they are storage, not data
+        # a tile carries the cube's grouping columns, which are not data
         skip = self._SCAN_SKIP_COLUMNS | {"lon_bin", "lat_bin", "geom_family"}
         skip |= {f"{m}_sum" for m in layout.measures}
         return base_src, tile_src, f"DESCRIBE SELECT * FROM {base_src}", skip
 
-    # ---- build cache (the mechanism lives in ParquetSource) ----------------------
-
     def _data_fingerprint(self, data_input=None) -> str:
-        """Overture's content hash. There is no dataframe to hash - but a release is
-        IMMUTABLE (``release/2026-08-19.0/`` is a fixed set of files that never changes),
-        so the release plus the exact part files this bbox pulls from is a true content
-        hash of the input. A new Overture release changes it and the pyramid rebuilds.
-        """
+        """Release + theme/type + bbox + part files: a content hash, as a release is immutable."""
         urls = sorted(self._catalog.urls_for(*self.bbox)) if self.bbox else []
-        # hashlib, not hash(): the builtin randomises string hashing per process, so the
-        # fingerprint would differ on every run and never match the cache
+        # hashlib, not hash(): the builtin is salted per process
         files = hashlib.sha256("\n".join(urls).encode()).hexdigest()[:12]
         return "|".join([
             self.release, self.theme, self.type,
@@ -366,8 +287,7 @@ class OvertureSource(GeoParquetSource):
         return self._cached_fingerprint() != self._data_fingerprint()
 
     def _is_local_cache_file(self, path: str) -> bool:
-        """The full-resolution entry is the OVERTURE_REMOTE sentinel, not a file on disk -
-        there is nothing to check for, and checking would reject every cache hit."""
+        """The OVERTURE_REMOTE sentinel is not a file on disk."""
         return path != OVERTURE_REMOTE and super()._is_local_cache_file(path)
 
     def _build_signature(self) -> dict:
@@ -379,14 +299,10 @@ class OvertureSource(GeoParquetSource):
         signature["select"] = list(self._spec.select)
         return signature
 
-    # ---- reporting ----------------------------------------------------------------
-
     def describe_zoom_regime(self, zoom: int | float) -> str:
         if not self._is_full_res(zoom):
             return super().describe_zoom_regime(zoom)
-        # deliberately not evaluating the guard here: it depends on the VIEWPORT, which a
-        # zoom alone does not determine, and _can_read_raw updates streaming_blocked as a
-        # side effect - which a description has no business doing
+        # not the guard: it depends on the viewport and sets streaming_blocked
         where = "full-res parquet" if self._persist_full_res else "Overture (remote)"
         levels = self.layout.zoom_levels
         if not levels:

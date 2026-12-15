@@ -1,17 +1,6 @@
 """
-Per-(theme, type) specs: how to flatten an Overture table into columns the cube can use.
-
-Overture's GeoParquet is deeply nested - ``names`` is a STRUCT with a MAP inside it,
-``categories`` a STRUCT, ``road_surface`` a LIST of STRUCTs. None of that can go through
-the aggregation pipeline: a tile groups by its dimension columns, and you cannot GROUP BY
-a STRUCT or COUNT(DISTINCT) a LIST. So each supported type declares a flat projection.
-
-Declaring the column roles here has a second payoff: ``ParquetSource._classify_columns``
-normally probes ``COUNT(DISTINCT col)`` per column to sort dimensions from measures, which
-against a 2.5-billion-row remote table is not an option. A spec states the roles outright.
-
-Adding a type is a dict entry - no code. ``SELECT_EXPRESSIONS`` are plain SQL evaluated
-against the raw Overture parquet, so anything DuckDB can express is fair game.
+Per-(theme, type) specs: a flat projection of Overture's nested columns, and the column
+roles, declared because probing cardinality on billions of remote rows is not an option.
 """
 
 from __future__ import annotations
@@ -52,10 +41,7 @@ THEME_SPECS: dict[str, ThemeSpec] = {
             "height", "num_floors", "is_underground",
             "roof_shape", "roof_material", "facade_material",
         ],
-        # subtype (13 values) and class (73) are the ones worth colouring and filtering
-        # by. The roof/facade attributes stay passthrough on purpose: every extra
-        # dimension multiplies the tile group key, and adding those three turned a London
-        # extract into 5 fragmented dimensions that barely aggregated at all.
+        # roof/facade stay passthrough: extra dimensions fragment the tile groups
         dimensions=["subtype", "class"],
         measures=["height", "num_floors"],
         passthrough=["id", "name", "is_underground", "roof_shape", "roof_material",
@@ -65,13 +51,8 @@ THEME_SPECS: dict[str, ThemeSpec] = {
     "places/place": ThemeSpec(
         select=[
             "id", _NAME,
-            # the TOP of Overture's category hierarchy: 13 values (food_and_drink,
-            # shopping, health_care, ...) - a legend you can read and a dimension the cube
-            # can actually aggregate on. taxonomy.primary has ~1,500 values, which
-            # fragments every spatial bin down to single features: as a dimension it made
-            # the finest tile hold every row and the extract 180MB. (Release 2026-10-21.0
-            # dropped the old `categories` struct; `taxonomy` carries primary, hierarchy
-            # and alternates in both the old and the new schema.)
+            # top of the category hierarchy (13 values); taxonomy.primary (~1,500) is
+            # far too many for a dimension
             "taxonomy.hierarchy[1] AS category",
             'taxonomy."primary" AS subcategory',
             "confidence",

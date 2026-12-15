@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Is mapso runnable in a WASM (Pyodide) marimo notebook yet? See TODO -> "WASM export".
+# Can mapso build maps in a WASM (Pyodide) notebook yet? (docs/roadmap.md -> WebAssembly)
 #
 # mapso needs DuckDB's `spatial` extension (all ST_* functions) and wants `httpfs` (remote
 # range reads). Pyodide's DuckDB reports its extension platform as `wasm_eh_pyodide`, and as
@@ -32,7 +32,7 @@ for ext in spatial httpfs; do
 done
 
 if [[ $ok == 1 ]]; then
-  echo "=> Pyodide builds are published. Next: confirm INSTALL/LOAD spatial in a marimo WASM notebook (TODO -> WASM export)."
+  echo "=> Pyodide builds are published. Next: confirm INSTALL/LOAD spatial in a marimo WASM notebook."
 else
   echo "=> still blocked: no wasm_eh_pyodide build published."
 fi

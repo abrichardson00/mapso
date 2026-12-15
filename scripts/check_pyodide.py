@@ -4,26 +4,15 @@ Run mapso inside Pyodide (headless Chromium) and report how far it gets.
     uv run --with playwright python scripts/check_pyodide.py [--pyodide 314.0.8]
     uv run python scripts/check_pyodide.py --serve     # the same, as a page in your browser
 
-What it does: builds the mapso wheel, serves it on localhost, opens a blank page that
-boots Pyodide from the jsDelivr CDN, installs mapso's dependencies (Pyodide's own builds
-of duckdb / polars / pyarrow / shapely / ..., pure-Python ones via micropip) and the wheel
-(without its pinned dependency list: marimo-studio[deno] and friends do not exist for
-Pyodide and are not needed by the map), then runs a staged smoke test, printing one line
-per stage:
+Builds the mapso wheel, boots Pyodide from the jsDelivr CDN in a page, installs the wheel
+(without its dependency list) and its dependencies, then runs a staged smoke test:
 
   1. import mapso
   2. DuckDB in Pyodide: version, extension platform, the core geometry functions
-  3. a tile set built natively (Map.export_tiles), read with Map.add_tiles from a URL - no
-     spatial extension needed, so this is what works in WASM today; its files are read
-     with HTTP range requests (map/range_fs.py), not downloaded whole
+  3. a natively built tile set read with Map.add_tiles from a URL (range requests)
   4. a dynamic source (add_dynamic_data / set_data): shapely in place of spatial
-  5. the spatial extension: INSTALL/LOAD - the blocker for building in WASM
-  6. Map() + add_data + a vector tile (render="mvt") - only once 5 passes
-
-So when DuckDB publishes `wasm_eh_pyodide` builds of spatial (scripts/
-check_wasm_extensions.sh reports that), this is the script that shows whether mapso
-then works in WASM end to end - nothing in mapso needs switching: the vector-tile path
-goes over the widget comm, which in a Pyodide kernel is in-process.
+  5. the spatial extension: INSTALL/LOAD, the blocker for building in WASM
+  6. Map() + add_data + a vector tile (render="mvt"), only once 5 passes
 
 Browser: Playwright's Chromium (`uv run --with playwright playwright install chromium`),
 or MAPSO_CHROME=<path to a chrome binary>.
@@ -47,7 +36,6 @@ ROOT = Path(__file__).resolve().parent.parent
 PYODIDE_PACKAGES = ["micropip", "duckdb", "numpy", "pandas", "polars", "pyarrow", "shapely",
                     "matplotlib", "pydantic", "jinja2", "geopandas", "traitlets", "ipython"]
 # pure-Python dependencies, from PyPI (versions as pyproject pins them)
-# (fsspec: TileSetSource range-reads a URL tile set through it - map/range_fs.py)
 PYPI_PACKAGES = ["anywidget==0.9.19", "maplibre==0.3.5", "pypalettes", "fsspec"]
 
 PAGE = """<!doctype html><html><body><script src="{pyodide_url}pyodide.js"></script></body></html>"""
@@ -241,8 +229,7 @@ def build_wheel(out: Path) -> Path:
 
 
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
-    """Serve `directory` like GitHub Pages (CORS + Range requests, which the tile set's
-    range reads need)."""
+    """Serve `directory` like GitHub Pages (CORS + Range requests)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from serve_site import start
 

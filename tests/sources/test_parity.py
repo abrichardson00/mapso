@@ -1,8 +1,4 @@
-"""
-Storage behaviour of the unified ParquetSource: it is parquet-only (no in-memory tables
-survive construction), and its polygon-selection path reconstructs real geometry from the
-stored GeoJSON text (points and polygons alike).
-"""
+"""ParquetSource keeps no in-memory tables, and its polygon selections return real rows."""
 from mapso.map import Map
 from testutil import EUROPE_POLY, EUROPE_VIEW, EUROPE_WKT, SEA_POLY, SEA_WKT
 
@@ -31,7 +27,6 @@ def test_renders_and_selects(ports_df):
 
 
 def test_polygon_geometry_roundtrip(country_polygons_df):
-    # polygons must survive the GeoJSON-text -> geometry reconstruction on the selection path
     m = Map()
     m.add_data("src", country_polygons_df, selected_by=["polygon"])
     m.add_layer("src", "fill")

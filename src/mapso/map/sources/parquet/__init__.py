@@ -1,46 +1,9 @@
 """
-ParquetSource: the single, unified map data source.
+ParquetSource: the map data source for every geometry type.
 
-One source, one code path, for ALL geometry types (points, lines, polygons, and mixed):
-
-- **Parquet-only storage.** Tables are built in an in-memory DuckDB, each zoom is spilled
-  to spatially-sorted parquet, and the in-memory tables are dropped. Reads stream from
-  parquet with numeric bbox row-group pruning (rows sorted by location, so DuckDB skips
-  row groups outside the viewport). Geometry is stored as WKB in a GEOMETRY column by
-  default - standard GeoParquet - or as GeoJSON text (``storage='parquet'``); see
-  ``storage.GeometryEncoding``.
-
-- **Cube-style aggregation that KEEPS geometry type.** Each per-zoom table groups features
-  by (spatial bin x low-cardinality DIMENSION columns x geometry-type family). Every
-  feature is assigned to a bin by its centroid, so the binning works identically for
-  points, lines and polygons. Each group is reduced to ONE representative geometry, chosen
-  per family: a count-weighted POINT for points, ST_Simplify(ST_Union_Agg(...)) for lines
-  and polygons. Grouping by geometry family means a mixed bin yields one row per type, so
-  a fill / line / circle layer each still has something to draw at every zoom.
-
-- **Exact filtering on aggregated views for dimensions.** Because the dimension columns are
-  GROUP BY keys, filtering a zoomed-out view on a dimension is exact. Low-cardinality
-  categoricals and (bucketed) timestamps are auto-classified as dimensions;
-  higher-cardinality numerics become measures (mean + sum), everything else a
-  representative passthrough value (``classify.py``).
-
-- **Filter-ANY-column guarantee (the selective-filter fallback).** When a filter is active
-  and matches FEW features in the current viewport, get_data reads the ACTUAL matching
-  features from the full-resolution parquet rather than the aggregated tiles, so a narrow
-  filter always shows real data - at any zoom (``render.py``).
-
-- **Optional partitioned build (partitions=[...])**: one partition at a time into hive
-  ``{col}={value}`` directories, bounding build memory to the largest partition; reads
-  union the directories and prune on partition-column filters (``build.py``).
-
-- **Optional remote tiles (parquet_url=...)**: attach to tiles this pipeline built earlier
-  at an http(s) / az:// / s3:// location; nothing is written locally.
-
-- **A build cache** (``cache.py``) reuses a persisted build when the input's fingerprint
-  and the build settings both still match.
-
-The read side needs only a :class:`~mapso.map.sources.parquet.layout.SourceLayout` (the
-files, the zoom range, the column roles) - which is exactly what the manifest stores.
+The input is aggregated into a zoom pyramid of parquet files, grouped by spatial bin,
+dimension columns and geometry family, and every render reads from those files. One
+module per responsibility: build, cache, classify, stats, storage, render, tiles.
 """
 
 from __future__ import annotations
@@ -83,9 +46,7 @@ __all__ = [
 
 
 def _layout_property(field: str):
-    """A read/write alias onto ``self.layout.<field>`` - the layout is the one place read-
-    side state lives, and these keep the flat attribute names the rest of the code and
-    the tests use."""
+    """A read/write alias onto ``self.layout.<field>``."""
     return property(lambda self: getattr(self.layout, field),
                     lambda self, value: setattr(self.layout, field, value))
 
@@ -118,8 +79,7 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
     :param refresh: 'auto' / 'always' / 'never' - see Map.add_data.
     :param fingerprint: an explicit data fingerprint for the build cache.
     :param render: how the map draws the source: 'geojson' (viewport GeoJSON pushed over
-        the widget comm) or 'mvt' (vector tiles the browser requests, see tiles.py). Not
-        part of the build - both draw from the same tiles.
+        the widget comm) or 'mvt' (vector tiles). Not part of the build.
     """
 
     # layout-backed attributes (see SourceLayout)
@@ -180,11 +140,7 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
         self._run_build(self._input, spec, rebuild)
 
     def _configure_storage(self, parquet_dir, persist_parquet_files, parquet_url, partitions):
-        # parquet storage: by default a throwaway temp dir (never cleaned up); with
-        # persist_parquet_files the tiles land in ./temp/{name}/ so they can be inspected.
-        # With parquet_url there is NO local storage - the tiles already exist at the
-        # remote location (built by this same pipeline from the same data and options)
-        # and every render read streams from there (see _attach_remote, mapso.map.remote).
+        # with parquet_url nothing is stored locally: every read streams from the URL
         self._parquet_url = None
         if parquet_url is not None:
             if parquet_dir is not None or persist_parquet_files:
@@ -206,18 +162,14 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
             self._parquet_dir = os.path.join("temp")
         else:
             self._parquet_dir = tempfile.mkdtemp(prefix=f"mapsrc_{self.name}_")
-        # a throwaway mkdtemp is a new directory every run, so there is nothing a later run
-        # could find: the build cache is live only where the tiles persist
+        # the build cache is live only where the tiles persist
         self._stable_dir = parquet_dir is not None or persist_parquet_files
         self._src_dir = os.path.join(self._parquet_dir, self.name) if self._parquet_dir else None
 
-        # partitioning (see mapso.map.partitions): when set, the build runs one partition
-        # at a time and writes hive-style {col}={value} directories under _src_dir.
         self._partition_columns: list[str] = list(partitions) if partitions else []
         self._partition_specs: list[dict] = []
         if self._parquet_url is not None:
-            # partitioned remote tiles are read via a glob over the {col}={value} dirs, and
-            # plain http(s) servers can't list directories (the pattern is sent literally)
+            # a partition glob needs a directory listing, which http(s) can't do
             if self._partition_columns and url_scheme(self._parquet_url) in ("http", "https"):
                 raise ValueError(
                     f"partitioned remote tiles can't be read over {url_scheme(self._parquet_url)}:// "
@@ -225,8 +177,7 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
                     "plain http(s) servers can't list directories. Use an az:// or abfss:// "
                     "(or s3:// / gs://) location for partitioned remote tiles."
                 )
-            # fail fast on a missing/unreachable extension (e.g. no network on first
-            # install) at add_data time, not mid-render
+            # fail at add_data time, not mid-render
             ensure_remote_extension(self.con, self._parquet_url)
 
     # ---- freshness ----------------------------------------------------------------
@@ -248,9 +199,10 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
         return self._geometry
 
     def is_stale(self) -> bool:
-        """True when the input's current fingerprint differs from the one this build was
-        made from: the persisted manifest's, or for a throwaway build the one taken when
-        it was built. Tiles read from a URL (parquet_url=) are never stale."""
+        """True when the input's fingerprint differs from the one this build was made from.
+
+        Tiles read from a URL (parquet_url=) are never stale.
+        """
         built = (self._cached_fingerprint() if self._cache_is_usable()
                  else getattr(self, "_built_fingerprint", None))
         if built is None:
@@ -264,8 +216,7 @@ class ParquetSource(StorageMixin, BuildCacheMixin, ClassifyMixin, StatsMixin, Re
 
 
 class GeoParquetSource(ParquetSource):
-    """Kept for back-compatibility and as the OvertureSource base: a ParquetSource whose
-    tiles are standard GeoParquet (WKB geometry) - which is now the default encoding."""
+    """A ParquetSource with GeoParquet (WKB) tiles; the OvertureSource base."""
 
     def __init__(self, *args, storage="geoparquet", **kwargs):
         super().__init__(*args, storage=storage, **kwargs)

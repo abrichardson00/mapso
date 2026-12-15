@@ -1,5 +1,4 @@
-"""Tile sets (Map.export_tiles / Map.add_tiles): a built pyramid read back by a map that has
-neither the original data nor DuckDB's spatial extension - what makes WASM possible."""
+"""Tile sets: a built pyramid exported and read back without the data or spatial."""
 
 import json
 import math
@@ -45,8 +44,8 @@ def test_export_writes_files_and_a_relative_manifest(tmp_path):
 
 def test_a_tile_set_renders_filters_and_selects_without_spatial(tmp_path):
     _, out = _export(tmp_path, clustered_points(20_000))
-    m = Map()  # the default render (mvt) falls back to nothing: add_tiles says geojson below
-    assert not spatial_loaded(m)  # a Map no longer loads spatial up front
+    m = Map()
+    assert not spatial_loaded(m)
     m.add_tiles("pts", out, selected_by="bounds", render="geojson")
     m.add_layer("pts", "circle")
     f = m.add_filter("pts", "category", filter_type="multiselect")
@@ -63,7 +62,7 @@ def test_a_tile_set_renders_filters_and_selects_without_spatial(tmp_path):
     in_bounds = m.get_data_in_bounds("pts", full_resolution=False).pl()
     assert set(in_bounds["category"]) <= {f.selected[0]}
     assert "geometry" in in_bounds.columns
-    assert not spatial_loaded(m)  # ... and still never loaded
+    assert not spatial_loaded(m)
 
 
 @pytest.mark.parametrize("zoom", [0, 3, 6, 10 ** 9])
@@ -95,7 +94,7 @@ def test_geojson_text_storage_and_time_columns(tmp_path):
     ts = next(c for c, v in m.sources["ev"].columns.items() if "TIMESTAMP" in str(v.get("data_type")))
     m.add_filter("ev", ts, filter_type="range")
     m.show()
-    controls = m.controls("ev")  # synced controls + crossfilter counts read plain SQL too
+    controls = m.controls("ev")
     m._handle_update({"type": "change", "name": "view_state", "new": {"zoom": 3, "bounds": EUROPE}})
     assert controls and all(c is not None for c in controls.values())
     assert not spatial_loaded(m)
@@ -162,7 +161,7 @@ def test_a_url_tile_set_from_a_server_without_range_support(tmp_path):
         assert _n(m.sources["pts"].get_data(10 ** 9, GLOBAL_MAP_BOUNDS_WKT)) == 5_000
 
 
-# ---- the range filesystem Pyodide uses (natively over urllib, to test it) -----------------
+# ---- the range filesystem Pyodide uses (over urllib here) ----
 
 def test_the_range_filesystem_reads_exact_bytes_and_caches_blocks(tmp_path):
     pytest.importorskip("fsspec")
@@ -190,7 +189,6 @@ def test_the_range_filesystem_reads_exact_bytes_and_caches_blocks(tmp_path):
 
 
 def test_a_url_tile_set_range_reads_through_the_range_filesystem(tmp_path, monkeypatch):
-    # what Pyodide does (an XHR transport there; urllib here)
     pytest.importorskip("fsspec")
     from mapso.map.range_fs import register_range_fs, urllib_transport
     from mapso.map.sources.tileset import TileSetSource
@@ -217,7 +215,6 @@ def test_a_url_tile_set_range_reads_through_the_range_filesystem(tmp_path, monke
 
 
 def test_tiles_are_hilbert_ordered_so_row_groups_are_compact(tmp_path):
-    # ORDER BY lat, lon made every row group a band spanning the data's whole width
     import duckdb
 
     builder, out = _export(tmp_path, uniform_points(100_000))
@@ -234,7 +231,6 @@ def test_tiles_are_hilbert_ordered_so_row_groups_are_compact(tmp_path):
     assert len(groups) >= 8
     full_width = sum(1 for _, x0, x1, _, _ in groups if x1 - x0 > 0.9 * 360)
     assert full_width <= len(groups) // 4
-    # a small viewport's bbox overlaps few row groups (the numeric prune still works)
     w, s, e, n = 0, 0, 20, 15
     hit = sum(1 for _, x0, x1, y0, y1 in groups if x0 <= e and x1 >= w and y0 <= n and y1 >= s)
     assert hit <= 3
@@ -242,7 +238,7 @@ def test_tiles_are_hilbert_ordered_so_row_groups_are_compact(tmp_path):
 
 def test_a_tile_set_can_still_be_vector_tiles_where_spatial_exists(tmp_path):
     _, out = _export(tmp_path, clustered_points(5_000))
-    m = Map()  # render="mvt" by default
+    m = Map()
     m.add_tiles("pts", out)
     m.show()
     assert m._is_tiled("pts")
@@ -262,8 +258,7 @@ def _draw(m, wkt):
 
 
 def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path):
-    # the same selections on the built source (spatial's ST_*) and on its tile set
-    # (shapely, spatial never loaded) - what gives a WASM map polygon and click selections
+    # spatial's ST_* on the built source and shapely on the tile set return the same rows
     builder, out = _export(tmp_path, str(QUAKES), name="quakes",
                            selected_by=["bounds", "polygon", "click"], render="geojson")
     tiles = Map()
@@ -286,7 +281,6 @@ def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path)
     tile_sel = tiles._get_data_in_polygon("quakes", "p1").pl()
     assert set(tile_sel.columns) == set(exact.pl().columns)
     assert str(tile_sel["geom"][0]).startswith("POINT") and str(tile_sel["centroid"][0]).startswith("POINT")
-    # the current-zoom approximation reads the same stored tile on both
     assert (_n(tiles._get_data_in_polygon("quakes", "p1", full_resolution=False))
             == _n(builder._get_data_in_polygon("quakes", "p1", full_resolution=False)))
 
@@ -295,7 +289,7 @@ def test_polygon_and_click_selections_match_the_source_without_spatial(tmp_path)
     native_click = builder.get_clicked_data("quakes").pl()
     tile_click = tiles.get_clicked_data("quakes").pl()
     assert len(native_click) >= 1
-    # nearest first; features at the same distance (repeated coordinates) come in any order
+    # nearest first; ties come in any order
 
     def by_distance(df):
         return [(round(math.hypot(lng - first[0], lat - first[1]), 9), eid)

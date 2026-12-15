@@ -6,8 +6,7 @@ headless Chromium, run every cell and assert that
 - no cell fails, and the map renders with its two histograms;
 - the on_selection summary reports the whole catalogue in view;
 - zooming the map in narrows it (the kernel follows the map);
-- the tiles were range-read (the server answered Range requests: mapso's browser-only
-  fsspec dependency came along with `piplite.install("mapso")`).
+- the tiles were range-read (fsspec came along with `piplite.install("mapso")`).
 
     uv run python scripts/export_jupyterlite.py --no-serve
     uv run --with playwright python scripts/check_jupyterlite.py [site_dir] [--shots DIR] [--proxy]

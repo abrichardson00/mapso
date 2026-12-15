@@ -85,8 +85,7 @@ def _(m, mo):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 

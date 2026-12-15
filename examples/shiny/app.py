@@ -63,8 +63,7 @@ app_ui = ui.page_sidebar(
 
 
 def server(input, output, session):
-    # one map per session, built in the server function: shinywidgets opens a widget's
-    # comm in the session that constructs it
+    # one map per session, built in the server function (shinywidgets needs a session)
     m = Map(height=460, bounds=EXTENT)
     if WASM:
         m.add_tiles("quakes", tiles_url(), selected_by=["bounds", "polygon", "click"])
@@ -79,10 +78,8 @@ def server(input, output, session):
     _time = m.add_filter("quakes", "DateTime")  # a range filter on the (bucketed) timestamp
     _magnitude = m.add_filter("quakes", "Magnitude", filter_type="range")  # a histogram
 
-    # the controls are anywidgets too: build them here, not in a render function (which
-    # would close them when it re-runs). Their state IS the map's.
-    # one histogram per filter; each brush filters the map, and each re-counts its bars
-    # for the viewport and the OTHER filter (crossfilter)
+    # build the controls here too, not in a render function (which would close them).
+    # One histogram per filter; each brush filters the map and re-counts the other's bars.
     time_control = m.controls()[("quakes", "DateTime")]
     magnitude_control = m.controls()[("quakes", "Magnitude")]
     mode_control = m.selection_mode_control("quakes", value="viewport", label="")

@@ -1,7 +1,6 @@
-"""JupyterMap: a displayable map with selection callbacks, self-refreshing selection
-outputs and a map + controls layout. The browser side is checked by
-scripts/check_jupyter.py (a real JupyterLab); these drive the same paths through
-_handle_update, as the widget does."""
+"""JupyterMap's selection callbacks, outputs and layout, driven through _handle_update.
+
+The browser side is checked by scripts/check_jupyter.py."""
 import pytest
 
 pytest.importorskip("ipywidgets")

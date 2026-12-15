@@ -36,13 +36,13 @@ def _(mo):
 @app.cell
 def _(Map, dataset):
     m = Map(height=520)
-    # hand add_data the file: DuckDB reads it straight from disk (nothing in Python memory)
+    # pass the file path: DuckDB reads it straight from disk
     m.add_data("ports", dataset("ports"), selected_by=["bounds", "polygon"])
     m.add_circle_layer("ports", colormap="Bold", color_by="connections", size=3,
                        size_by="n_modes", opacity=0.8)
     m.add_filter("ports", "connections", filter_type="multiselect")
     m.add_filter("ports", "continent", filter_type="multiselect")
-    # a marimo state getter: a cell referencing this global name re-runs on any filter change
+    # a cell that references this name re-runs on any filter change
     filters_changed = m.filters_changed
     return filters_changed, m
 
@@ -55,17 +55,14 @@ def _(m, mo):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the map's view as (west, south, east, north), for docs/gallery.toml
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
 
 @app.cell
 def _(filters_changed, m, mo):
-    # re-runs on every pan/zoom (references m) and filter change (references
-    # filters_changed). full_resolution=True counts the real ports in view, not the
-    # zoomed-out bins drawn on the map, and honours the filters.
+    # re-runs on every pan/zoom and filter change; counts the real ports in view
     filters_changed()
     _in_view = m.get_data_in_bounds("ports", full_resolution=True)
     _by_country = (
@@ -87,7 +84,7 @@ def _(filters_changed, m, mo):
 
 @app.cell
 def _(m, mo):
-    # the polygon selection: exact rows inside every drawn polygon (re-runs on each draw)
+    # the ports inside every drawn polygon (re-runs on each draw)
     _selected = m.get_data_in_polygons("ports")
     _n = _selected.count("*").fetchone()[0]
     mo.vstack([

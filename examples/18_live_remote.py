@@ -10,8 +10,7 @@ def _():
 
     from mapso.marimo import Map
 
-    # USGS's live feed: every M2.5+ earthquake worldwide in the past 30 days, as
-    # GeoJSON, updated every minute. https://earthquake.usgs.gov/earthquakes/feed/
+    # USGS's live feed: every M2.5+ earthquake of the past 30 days, updated every minute
     FEED = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_month.geojson"
     return FEED, Map, mo
 
@@ -77,8 +76,7 @@ def _(m, mo, refresh):
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 

@@ -1,13 +1,6 @@
 """
-Files as inputs: CSV, parquet / GeoParquet, JSON, and every vector format GDAL reads
-(GeoPackage, Shapefile, GeoJSON, FlatGeobuf, KML...), locally or behind an http(s), s3,
-gs or az URL, singly or as a glob / hive directory. DuckDB reads all of them natively, so
-an input here is just the right table function call.
-
-Nothing is copied: the CSV is parsed once into the base table, a parquet is scanned with
-its own row-group pruning, a hive directory restores its partition columns. Reader
-options (``hive_partitioning=True``, ``header=False``, ...) pass straight through to the
-DuckDB reader as keyword arguments.
+Files as inputs: CSV, parquet / GeoParquet, JSON and GDAL vector formats, local or remote,
+singly or as a glob / hive directory. Each is one DuckDB table function call.
 """
 
 from __future__ import annotations
@@ -39,8 +32,7 @@ KNOWN_EXTENSIONS = tuple(_READERS)
 
 
 def looks_like_path(value: str) -> bool:
-    """A cheap test for 'this string names a file': a remote URL, a glob, an existing
-    path, or a name ending in a known data extension."""
+    """Whether a string names a file: a URL, a glob, an existing path or a known extension."""
     if is_remote(value):
         return True
     if any(ch in value for ch in "*?[") and _extension(value) in _READERS:
@@ -139,8 +131,7 @@ class FileInput(DataInput):
     def fingerprint(self, con: DuckDBPyConnection) -> str:
         opts = repr(sorted(self.options.items()))
         if self.remote:
-            # no stat over http; the URL plus the row count is what we can know cheaply
-            # (parquet answers COUNT(*) from metadata). Pass fingerprint= to pin a version.
+            # no stat over http: the URL plus the row count (cheap for parquet)
             return metadata_fingerprint(self.path, self.reader, opts, self.row_count(con))
         return file_metadata_fingerprint(self.local_files(), self.reader, opts)
 

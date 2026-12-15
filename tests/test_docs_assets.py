@@ -1,8 +1,4 @@
-"""The docs site and the WASM demos agree on what they share (scripts/build_docs.py).
-
-Nothing here builds the site (that needs marimo-studio's Deno build and a network); these
-pin down the contracts that would otherwise drift apart silently.
-"""
+"""The docs site and the WASM demos agree on what they share (without building the site)."""
 
 from __future__ import annotations
 
@@ -37,7 +33,7 @@ def test_demo_notebooks_and_views_exist(name):
     if demo.studio_view:
         view = EXAMPLES / "studio" / notebook.stem / demo.studio_view
         assert (view / "view.toml").is_file(), f"no Studio view at {view.relative_to(ROOT)}"
-        # a Studio export writes the public/ URL into this line (see export_wasm_demo.py)
+        # a Studio export writes the public/ URL into this line
         assert notebook.read_text().count(PUBLIC_URL_LINE) == 1
 
 
@@ -51,16 +47,14 @@ def test_with_public_url_sets_the_line():
 
 
 def test_palette_order_matches_the_studio_views():
-    # a Studio view writes Zensical's palette choice back as an index (src/lib/theme.ts):
-    # 0 must be the light scheme and 1 the dark one
+    # a Studio view writes the palette choice back as an index: 0 light, 1 dark
     palettes = tomllib.loads((ROOT / "zensical.toml").read_text())["project"]["theme"]["palette"]
     assert [p["scheme"] for p in palettes] == ["default", "slate"]
 
 
 def test_gallery_config_and_index_agree():
-    # docs/gallery.toml loads (checked: notebooks exist, bounds are west<east, south<north)
-    # and the committed gallery.json is what scripts/gallery.py writes from it
-    from gallery import INDEX, load_examples, index_json
+    # docs/gallery.toml loads and the committed gallery.json is what gallery.py writes
+    from gallery import INDEX, index_json, load_examples
 
     examples = load_examples()
     assert examples, "docs/gallery.toml lists no examples"

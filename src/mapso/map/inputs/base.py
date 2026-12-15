@@ -1,12 +1,4 @@
-"""
-DataInput: anything add_data accepts, reduced to one DuckDB FROM fragment.
-
-The whole pipeline downstream - the big-input guard, the content fingerprint, geometry
-detection, partition validation, the base table - is SQL over ``from_sql(con)``. So a
-polars frame, a CSV path, a remote GeoParquet glob, a DuckDB relation, a raw SQL query and
-an ibis table all become the same thing here, and none of them needs to exist as a polars
-frame in memory for the source to be built.
-"""
+"""DataInput: anything add_data accepts, reduced to one DuckDB FROM fragment."""
 
 from __future__ import annotations
 
@@ -17,19 +9,13 @@ from duckdb import DuckDBPyConnection
 
 
 class DataInput(ABC):
-    """One input to add_data, as DuckDB sees it.
-
-    Subclasses implement the two things that genuinely differ per kind - how to read it
-    (``from_sql``) and how to tell whether it changed (``fingerprint``) - plus a size
-    estimate for the guard. Everything else is shared.
-    """
+    """One input to add_data, as DuckDB sees it."""
 
     #: a short tag for logs and the manifest ('frame', 'file', 'relation', 'sql', 'ibis')
     kind: str = "input"
 
     def __init__(self):
-        # a per-object token, so anything this input registers on a connection (a view over
-        # a frame, say) has a name that cannot collide with a user table or another input
+        # keeps names this input registers on a connection unique
         self._token = uuid.uuid4().hex[:10]
 
     @property
@@ -43,14 +29,12 @@ class DataInput(ABC):
 
     @abstractmethod
     def from_sql(self, con: DuckDBPyConnection) -> str:
-        """A FROM-able fragment reading the input on `con`: a table function call, a
-        registered view name or a parenthesised query. Idempotent - it may register
+        """A FROM-able fragment reading the input on `con`. Idempotent: it may register
         something on `con` the first time and must return the same fragment after."""
 
     @abstractmethod
     def fingerprint(self, con: DuckDBPyConnection) -> str:
-        """A string that changes when the data changes (see mapso.map.inputs.fingerprint
-        for the tiers). Two inputs with equal fingerprints build identical tiles."""
+        """A string that changes when the data changes."""
 
     @abstractmethod
     def size_estimate(self, con: DuckDBPyConnection) -> tuple[int, int]:

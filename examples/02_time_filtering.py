@@ -35,7 +35,7 @@ def _(mo):
 @app.cell
 def _(Map, synthetic):
     m = Map()
-    # a large timestamped dataset: aggregated into a zoom pyramid spilled to parquet
+    # 6 million timestamped points, aggregated into a zoom pyramid
     m.add_data(
         "events",
         synthetic.timestamped_points(n=6_000_000, span_hours=24 * 120, bbox=(-10, 35, 30, 65)),
@@ -48,15 +48,14 @@ def _(Map, synthetic):
 
 @app.cell
 def _(filter_options, m):
-    # `m` IS the reactive map widget; filter_options gives the controls + a change signal
+    # the filter controls, and a signal that fires on every filter change
     filters, filters_changed = filter_options(m)
     return filters, filters_changed
 
 
 @app.cell
 def _(m, mo):
-    # the map's view as (west, south, east, north), following every pan and zoom: an
-    # entry in docs/gallery.toml takes it as `bounds` to picture this example in the docs
+    # the view as (west, south, east, north): docs/gallery.toml's `bounds` for this example
     mo.md(f"View bounds: `{m.view_bounds}`")
     return
 
@@ -70,8 +69,7 @@ def _(filters, m, mo):
 
 @app.cell
 def _(filters_changed, m):
-    # re-runs on map pan/zoom/draw (references the reactive `m`) AND on filter changes
-    # (calls `filters_changed()`) - no show()/widget handle needed
+    # re-runs on pan/zoom/draw (it references `m`) and on filter changes
     filters_changed()
     len(m.get_data_in_polygons("events").pl())
     return
@@ -79,16 +77,14 @@ def _(filters_changed, m):
 
 @app.cell
 def _(m):
-    # live preview of the BOUNDS selection: the (aggregated) data in the current
-    # viewport, first 10 rows as a polars dataframe. Re-runs on every pan/zoom.
+    # the aggregated data in the current viewport, first 10 rows; re-runs on pan/zoom
     m.get_data_in_bounds("events", full_resolution=False).limit(10).pl()
     return
 
 
 @app.cell
 def _(m):
-    # live preview of the POLYGON selection (full-resolution): draw a polygon (top-right
-    # control) to pull the underlying events inside it, first 10 rows.
+    # draw a polygon (top-right control) to see the raw events inside it, first 10 rows
     m.get_data_in_polygons("events").limit(10).pl()
     return
 

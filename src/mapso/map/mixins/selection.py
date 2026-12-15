@@ -1,5 +1,4 @@
-"""SelectionMixin: selection methods for Map (see map.py). Mixed into Map; relies on the
-shared instance state set up in Map.__init__."""
+"""SelectionMixin: Map's selection methods (viewport, drawn polygons, clicks)."""
 import math
 import traceback
 from collections.abc import Callable
@@ -12,32 +11,27 @@ from mapso.map.config import FULL_RES_ZOOM as _FULL_RES_ZOOM
 from mapso.map.helpers import GLOBAL_MAP_BOUNDS_WKT, meters_per_pixel
 from mapso.map.sources import DataFrameSource, ParquetSource
 
-# metres per degree at the equator; used to convert a click pick radius (metres) into the
-# planar (degree) radius that ST_DWithin on lon/lat geometries uses.
-_METRES_PER_DEGREE = 111_320.0
+_METRES_PER_DEGREE = 111_320.0  # at the equator
 
 
-# selection modes as a reader picks them -> the add_data(selected_by=...) mode they need
+# selection mode -> the add_data(selected_by=...) mode it needs
 SELECTION_MODES = {"viewport": "bounds", "polygons": "polygon", "click": "click"}
 SELECTION_MODE_LABELS = {
     "viewport": "Viewport",
     "polygons": "Drawn polygons",
     "click": "Clicked point",
 }
-# There is no "auto" mode (a polygon, else a click, else the viewport) any more: one stray
-# click pinned the selection to that click until a polygon was drawn. The reader picks -
-# or, with "latest", the selection follows whichever of a click or the drawn polygons the
-# reader used last (see _latest_selection_mode).
 LATEST = "latest"
-# the older names for modes, still accepted
 MODE_ALIASES = {"bounds": "viewport", "polygon": "polygons"}
 
 
 class Selection(NamedTuple):
-    """A selection as it was when it changed (see on_selection, and MarimoMap's
-    selection_state): ``mode`` is the mode it was read in ('viewport', 'polygons',
-    'click', or None for a "latest" selection with nothing selected) and ``data`` the
-    selected features, a lazy DuckDB relation."""
+    """A selection as it was when it changed.
+
+    ``mode`` is the mode it was read in ('viewport', 'polygons', 'click', or None for a
+    "latest" selection with nothing selected) and ``data`` the selected features, a lazy
+    DuckDB relation.
+    """
     mode: str | None
     data: DuckDBPyRelation
 
@@ -51,8 +45,7 @@ def mode_value(mode):
 class SelectionMixin:
 
     def _selection_modes(self, source_name: str) -> list[str]:
-        """The selection modes a source supports ('viewport', 'polygons', 'click'), from
-        its add_data(selected_by=...)."""
+        """The selection modes a source supports, from its add_data(selected_by=...)."""
         if source_name not in self.sources:
             raise KeyError(f"no source named {source_name!r}")
         enabled = {"bounds": self.bound_selectable_sources,
@@ -61,18 +54,13 @@ class SelectionMixin:
         return [mode for mode, need in SELECTION_MODES.items() if source_name in enabled[need]]
 
     def feature_count(self, source_name: str) -> int:
-        """How many features the source holds (every row, no filters), from the stats
-        its build or tile set already scanned: no query."""
+        """How many features the source holds, ignoring filters (from its stats, no query)."""
         if source_name not in self.sources:
             raise KeyError(f"no source named {source_name!r}")
         return int(sum(self.sources[source_name].geometry_types.values()))
 
     def _selection_scope(self, source_name: str, mode: str | None = None) -> str:
-        """
-        Check a selection mode - 'viewport', 'polygons' or 'click' - against the source's
-        selected_by and return it. None means the source's first mode (the viewport,
-        when it has one).
-        """
+        """Validate a selection mode against the source; None means its first mode."""
         allowed = self._selection_modes(source_name)
         if not allowed:
             raise ValueError(f"{source_name!r} is not selectable: add it with "
@@ -88,12 +76,7 @@ class SelectionMixin:
         return mode
 
     def _latest_selection_mode(self, source_name: str) -> str | None:
-        """
-        'click' or 'polygons': whichever of the two the reader selected with last, among
-        the modes ``source_name`` supports - the mode ``get_selection(source_name,
-        "latest")`` reads. None before either, and once the last drawn polygon is deleted
-        (deleting it is the latest gesture, and it leaves nothing selected).
-        """
+        """'click' or 'polygons', whichever the reader used last; None if nothing is selected."""
         modes = [m for m in self._selection_modes(source_name) if m in ("click", "polygons")]
         if not modes:
             raise ValueError(f"{source_name!r} has no click or polygon selection to follow: "
@@ -110,8 +93,7 @@ class SelectionMixin:
         self._gesture_order[mode] = max(self._gesture_order.values()) + 1
 
     def _resolve_selection_mode(self, source_name: str, mode: str | None = None) -> str | None:
-        """``_selection_scope``, with "latest" resolved to ``_latest_selection_mode`` (which
-        may be None: nothing selected)."""
+        """``_selection_scope``, with "latest" resolved (possibly to None)."""
         mode = mode_value(mode)
         if mode == LATEST:
             return self._latest_selection_mode(source_name)
@@ -120,17 +102,15 @@ class SelectionMixin:
     def get_selection(self, source_name: str, mode: str | None = None,
                       full_resolution: bool = True) -> DuckDBPyRelation:
         """
-        The features the reader has selected, as a lazy DuckDBPyRelation (materialize with
-        .pl()/.df()): in view, inside the drawn polygons, or at the last click, with every
-        filter of the map applied. ``mode`` is 'viewport', 'polygons' or 'click' (None:
-        the first mode in the source's ``selected_by``) - e.g. the value of
-        selection_mode_control() - or 'latest': the click or the drawn polygons,
-        whichever the reader used last (no rows while there is neither, or once the last
-        polygon is deleted).
+        The selected features as a lazy DuckDBPyRelation (materialize with .pl()/.df()).
 
-        ``full_resolution`` (default True) returns the source's raw features in every
-        mode - right for any count or per-category breakdown. False returns the
-        current-zoom aggregation (one row per drawn bin) instead.
+        In view, inside the drawn polygons, or at the last click, with every filter applied.
+        ``mode`` is 'viewport', 'polygons' or 'click' (None: the source's first mode), e.g.
+        the value of selection_mode_control(), or 'latest': whichever of the click or the
+        drawn polygons the reader used last (no rows while there is neither).
+
+        ``full_resolution`` (default True) returns the raw features; False returns the
+        current-zoom aggregation (one row per drawn bin).
         """
         if mode_value(mode) == LATEST:
             scope = self._latest_selection_mode(source_name)
@@ -151,10 +131,10 @@ class SelectionMixin:
     def selection_mode_control(self, source_name: str, value: str | None = None,
                                label: str = "Selection"):
         """
-        A synced select of the selection modes ``source_name`` supports - its ``.value``
-        is a mode for get_selection (``value`` starts it; default the first mode). Like
-        the other controls its value lives in the kernel and shows the same in every
-        view. Created once per source: calling it again returns the same control.
+        A synced select of the selection modes ``source_name`` supports.
+
+        Its ``.value`` is a mode for get_selection; ``value`` sets the initial mode
+        (default the first). Created once per source: later calls return the same control.
         """
         from mapso.widget.controls import SelectControl
 
@@ -168,8 +148,7 @@ class SelectionMixin:
                 value = modes[0]
             control = controls[source_name] = SelectControl(
                 {SELECTION_MODE_LABELS[m]: m for m in modes}, value=value, label=label)
-            # the source's filter controls count this selection (ControlsMixin's
-            # crossfilter): re-count them when the mode changes
+            # the source's controls count this selection: re-count them on a mode change
             control.observe(lambda _change, src=source_name: self._refresh_source_controls(src),
                             names="value")
         return control
@@ -185,20 +164,16 @@ class SelectionMixin:
                      mode: Any = None, full_resolution: bool = True,
                      run_now: bool = True) -> Callable[[], None]:
         """
-        Call ``callback(relation)`` with ``get_selection(source_name, mode,
-        full_resolution)`` - a lazy DuckDB relation; ``.pl()``/``.df()`` it - whenever
-        that selection changes: the viewport moves ('viewport'), a polygon is drawn,
-        edited or deleted ('polygons'), the map is clicked ('click'), either of those
-        ('latest'), or a filter changes. Interactions that cannot change it (a pan, for a
-        polygon selection) don't call it.
+        Call ``callback(relation)`` whenever ``get_selection(source_name, mode,
+        full_resolution)`` changes.
 
-        ``mode`` is a mode name, None (the source's first mode), or a
-        ``selection_mode_control()``: then the callback follows the control, and also
-        runs when the reader switches mode. ``run_now`` calls it once straight away.
+        It changes when the viewport moves ('viewport'), a polygon is drawn, edited or
+        deleted ('polygons'), the map is clicked ('click'), either of those ('latest'), or
+        a filter changes. ``mode`` is a mode name, None (the source's first mode), or a
+        ``selection_mode_control()``, which the callback then follows. ``run_now`` calls it
+        once straight away. An error in the callback is printed to stderr, not raised.
+
         Returns a function that unregisters the callback.
-
-        An error in the callback is printed (stderr, like any widget callback's: where
-        it shows depends on the frontend), not raised into the map's event handling.
         """
         self._resolve_selection_mode(source_name, mode)  # a bad mode fails here
         last = [object()]
@@ -253,26 +228,16 @@ class SelectionMixin:
         return mode, state, self._filter_version
 
     def _selection_query(self, source_name: str, shape_wkt: str, full_resolution: bool) -> DuckDBPyRelation:
-        """
-        A lazy relation of a source's data intersecting `shape_wkt` (a WKT geometry),
-        clipped to it, with the source's filters applied. Reads the full-resolution base
-        table when full_resolution, else the current-zoom approximation. Geometry is
-        returned as WKT text (this is the selection shape). The geometry SQL comes from the
-        source's dialect (selection_sql.py): spatial's ST_* for a built source, shapely for
-        a tile set (no spatial extension, e.g. in Pyodide).
-        """
+        """A lazy relation of the source's filtered data intersecting `shape_wkt`, clipped to it."""
         source = self._selection_source(source_name)
         geo = source.selection_sql()
         geo.prepare(self.duckdb_con)
         zoom = _FULL_RES_ZOOM if full_resolution else (self.current_zoom if self.current_zoom is not None else 0)
         table = source.table_to_fetch(zoom, geo.envelope(shape_wkt))
 
-        # a selection honours EVERY active filter (client-side ones too - see
-        # _build_source_filter_sql), since it's a data query, not a render
+        # a selection honours every filter, client-side ones too
         sql_filter_string = self._build_source_filter_sql(source_name, zoom, include_client_side=True)
 
-        # kept lazy (a DuckDBPyRelation) so callers materialize with .pl()/.df() only when
-        # needed - possibly after chaining further filtering onto it.
         return self.duckdb_con.sql(f"""
             SELECT
                 * EXCLUDE (geom, centroid),
@@ -286,16 +251,13 @@ class SelectionMixin:
 
     def _selection_source(self, source_name: str) -> ParquetSource:
         source = self.sources[source_name]
-        # a built source, a tile set, or a dynamic source (all offer selection_sql +
-        # table_to_fetch)
         if not hasattr(source, "selection_sql"):
             raise ValueError(f"Selection not supported for source type: {type(source).__name__}")
         return source
 
 
     def _build_polygon_selection(self, source_name: str, polygon_id: str, full_resolution: bool) -> DuckDBPyRelation:
-        """Selection for one drawn polygon. Intersects the polygon only (NOT the viewport
-        bounds), so the result is stable as the map is panned/zoomed."""
+        """Selection for one drawn polygon (independent of the viewport)."""
         return self._selection_query(source_name, self.drawn_polygons[polygon_id], full_resolution)
 
 
@@ -306,12 +268,8 @@ class SelectionMixin:
 
     def _click_tolerance_degrees(self, within_meters: float | None = None) -> float:
         """
-        The click selection's pick radius as a planar (degree) radius for ST_DWithin:
-        `within_meters` when given, otherwise CLICK_TOLERANCE_PX screen pixels at the zoom
-        the map had when the click happened. Metres are converted via metres-per-degree,
-        widened by 1/cos(lat) so the radius stays ~correct in metres east-west at high
-        latitudes (the degree-space circle then overshoots north-south - a harmless
-        superset for a pick query, whose rows come back ordered nearest-first anyway).
+        The click pick radius in degrees: `within_meters`, else CLICK_TOLERANCE_PX px at
+        the click's zoom. Widened by 1/cos(lat), so it overshoots north-south (harmless).
         """
         lat = float(self.new_click[1])
         if within_meters is None:
@@ -324,11 +282,7 @@ class SelectionMixin:
 
     def _build_click_selection(self, source_name: str, full_resolution: bool,
                                within_meters: float | None = None) -> DuckDBPyRelation:
-        """
-        The source's features within the pick radius of the last click point, ordered
-        nearest to the click first. A click is a data query like the polygon selections, so
-        it honours EVERY active filter (client-side ones too - see _build_source_filter_sql).
-        """
+        """Filtered features within the pick radius of the last click, nearest first."""
         source = self._selection_source(source_name)
         geo = source.selection_sql()
         geo.prepare(self.duckdb_con)
@@ -338,10 +292,7 @@ class SelectionMixin:
         table = source.table_to_fetch(zoom, geo.envelope(point, pad=tolerance))
         sql_filter_string = self._build_source_filter_sql(source_name, zoom, include_client_side=True)
 
-        # the distances are planar (degrees - spatial's spheroid variants only accept
-        # points, not lines/polygons); the gate and the ORDER BY share that metric, so the
-        # nearest feature to the cursor is first (0 for a click inside a polygon, distance
-        # to the line for linestrings)
+        # planar distances: spatial's spheroid variants only accept points
         return self.duckdb_con.sql(f"""
             SELECT
                 * EXCLUDE (geom, centroid),
@@ -355,16 +306,7 @@ class SelectionMixin:
 
 
     def _update_selection_data(self, source_name: str | None = None, polygon_id: str | None = None):
-        """
-        Refresh the cached polygon selection(s) after something that changes their contents
-        (a polygon drawn/edited, or a filter changed). Stores the default full-resolution,
-        viewport-independent relation; _get_data_in_polygon(..., full_resolution=False)
-        recomputes the current-zoom approximation on demand instead.
-
-        Bound selections aren't cached here - they're maintained as the current-zoom
-        approximation in data_in_bounds by the view-update / filter-refetch path (and
-        get_data_in_bounds(..., full_resolution=True) recomputes full-res on demand).
-        """
+        """Rebuild the cached full-resolution selection for a drawn or edited polygon."""
         if polygon_id is None:
             return
 
@@ -381,10 +323,7 @@ class SelectionMixin:
 
 
     def _delete_polygon_selection_data(self, polygon_id: str):
-        """
-        Delete a drawn polygon from the drawn_polygons dictionary, clear or selection data, and 
-        remove from the 'selected' or 'not selected' lists
-        """
+        """Forget a drawn polygon and its cached selections."""
         self.drawn_polygons.pop(polygon_id, None)
         self.selected_polygon_ids.discard(polygon_id)
         self.not_selected_polygon_ids.discard(polygon_id)
@@ -393,18 +332,8 @@ class SelectionMixin:
             self.data_in_drawn_polygons[s].pop(polygon_id, None)
 
     
-    # ---------------------------------------------------------------
-    # Functions for selecting data from the mapo
-        
     def _empty_selection_relation(self, source_name: str, full_resolution: bool = True) -> DuckDBPyRelation:
-        """
-        A 0-row DuckDBPyRelation with the exact schema a polygon selection produces.
-        Returned when nothing is selected so callers get an empty frame with the right
-        columns/types (via .pl()/.df()) instead of None - no 0-row guards needed
-        downstream. The geometry content is irrelevant (WHERE 1=0), so we skip the
-        intersection clip; only the column names/types matter (they differ between the
-        full-resolution base table and a zoom approximation, so match the resolution).
-        """
+        """A 0-row relation with the schema a selection at this resolution produces."""
         source = self._selection_source(source_name)
         geo = source.selection_sql()
         geo.prepare(self.duckdb_con)
@@ -430,29 +359,11 @@ class SelectionMixin:
 
 
     def _get_data_in_polygon(self, source_name: str, polygon_id: str, full_resolution: bool = True) -> DuckDBPyRelation:
-        """
-        Return the data that intersects a specific drawn polygon on the map, as a lazy
-        DuckDBPyRelation (materialize with .pl()/.df() when needed). Only for sources
-        created by add_data() with 'polygon' in 'selected_by'.
-
-        The polygon selection intersects the drawn polygon only (not the viewport), so it
-        is stable as you pan/zoom.
-
-        :param source_name: Which data source
-        :type source_name: str
-        :param polygon_id: The id of the drawn polygon (see self.drawn_polygons).
-        :type polygon_id: str
-        :param full_resolution: True (default) selects from the underlying full-resolution
-            data; False selects from the current-zoom approximation (aggregated) instead.
-        :type full_resolution: bool
-        :rtype: DuckDBPyRelation
-        """
+        """The data intersecting one drawn polygon; the full-resolution one is cached."""
         if source_name not in self.polygon_selectable_sources:
             raise ValueError(f'{source_name} was not set as a polygon-selectable source.')
         if polygon_id not in self.drawn_polygons:
             raise ValueError(f'Missing data for the polygon id: {polygon_id}')
-        # the full-res selection is cached (and kept current by _update_selection_data on
-        # draw/filter changes); the approximation is cheap to build lazily on demand
         if full_resolution:
             cached = self.data_in_drawn_polygons[source_name].get(polygon_id)
             if cached is not None:
@@ -463,19 +374,19 @@ class SelectionMixin:
     def get_data_in_polygons(self, source_name: str | None = None, polygon_ids: list[str] | set[str] | None = None,
                              full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
-        Return the data that intersects ANY drawn polygons on the map, as a lazy
-        DuckDBPyRelation (or a dict of them, keyed by source, if source_name is None).
-        Only for sources created by add_data() with 'polygon' in 'selected_by'. When
-        nothing is selected the relation has 0 rows but the correct schema.
+        The data intersecting any drawn polygon, as a lazy DuckDBPyRelation.
+
+        A dict of relations keyed by source when source_name is None. Only for sources
+        added with 'polygon' in ``selected_by``. With nothing drawn the relation has 0 rows
+        but the correct schema.
 
         :param source_name: Which data source (optional; all polygon-selectable if omitted)
         :type source_name: str
         :param polygon_ids: Optional subset of polygons to consider (see self.drawn_polygons).
         :type polygon_ids: list[str] | set[str]
         :param full_resolution: True (default) selects from the underlying full-resolution
-            data; False selects from the current-zoom approximation (aggregated) instead.
-            Either way the selection intersects the drawn polygons only (not the
-            viewport), so it is stable as you pan/zoom.
+            data; False from the current-zoom aggregation. Either way the selection
+            ignores the viewport.
         :type full_resolution: bool
         :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
         """
@@ -495,54 +406,29 @@ class SelectionMixin:
 
 
     def _get_data_in_selected_polygons(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
-        """
-        Like get_data_in_polygons but restricted to the SELECTED drawn polygons. Returns a
-        lazy DuckDBPyRelation (or a dict of them if source_name is None).
-
-        :param source_name: Which data source (optional)
-        :type source_name: str
-        :param full_resolution: select from full-resolution data (default). See _get_data_in_polygon.
-        :type full_resolution: bool
-        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
-        """
+        """get_data_in_polygons restricted to the selected drawn polygons."""
         return self.get_data_in_polygons(source_name, polygon_ids=self.selected_polygon_ids, full_resolution=full_resolution)
 
 
     def _get_data_in_not_selected_polygons(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
-        """
-        Like get_data_in_polygons but restricted to the NOT-SELECTED drawn polygons. Returns
-        a lazy DuckDBPyRelation (or a dict of them if source_name is None).
-
-        :param source_name: Which data source (optional)
-        :type source_name: str
-        :param full_resolution: select from full-resolution data (default). See _get_data_in_polygon.
-        :type full_resolution: bool
-        :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
-        """
+        """get_data_in_polygons restricted to the not-selected drawn polygons."""
         return self.get_data_in_polygons(source_name, polygon_ids=self.not_selected_polygon_ids, full_resolution=full_resolution)
 
 
     def get_clicked_data(self, source_name: str | None = None, full_resolution: bool = True,
                          within_meters: float | None = None) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
-        Return the data of the feature(s) clicked on the map - the source's features within
-        the pick radius of the LAST click point - as a lazy DuckDBPyRelation (materialize
-        with .pl()/.df() when needed), ordered nearest to the click first. Only for sources
-        created by add_data() with 'click' in 'selected_by'. Before the first click (or
-        when nothing is in range) the relation has 0 rows but the correct schema.
+        The features within the pick radius of the last click, nearest first.
 
-        The click point itself comes from the maplibre widget (its `clicked` event); the
-        feature is then identified by a spatial query on the data, which is what you want
-        anyway - at aggregated zooms the rendered feature is a merged bin, and this
-        resolves it to the underlying full-resolution features it was built from. The
-        default pick radius is CLICK_TOLERANCE_PX screen pixels at the click's zoom and
-        latitude (a few km fully zoomed out, a few metres zoomed in); pass within_meters to
-        override it.
+        A lazy DuckDBPyRelation (a dict keyed by source when source_name is None). Only for
+        sources added with 'click' in ``selected_by``. Before the first click, or with
+        nothing in range, it has 0 rows but the correct schema. The default pick radius is
+        CLICK_TOLERANCE_PX screen pixels at the click's zoom.
 
         :param source_name: Which data source (optional; all click-selectable if omitted)
         :type source_name: str
         :param full_resolution: True (default) selects from the underlying full-resolution
-            data; False selects from the current-zoom approximation (aggregated) instead.
+            data; False from the current-zoom aggregation.
         :type full_resolution: bool
         :param within_meters: explicit pick radius in metres (default: screen-pixel based)
         :type within_meters: float
@@ -553,8 +439,6 @@ class SelectionMixin:
         if len(self.click_selectable_sources) == 0:
             raise ValueError("To use this function, you need to create at least 1 source via self.add_data(..., selected_by='click')")
 
-        # no click yet -> 0 rows with the correct schema, like get_data_in_polygons before
-        # anything is drawn
         if self.new_click is None:
             if source_name is not None:
                 return self._empty_selection_relation(source_name, full_resolution)
@@ -570,24 +454,19 @@ class SelectionMixin:
 
     def get_data_in_bounds(self, source_name: str | None = None, full_resolution: bool = True) -> DuckDBPyRelation | dict[str, DuckDBPyRelation]:
         """
-        Return the data visible in the map - i.e. the data whose geometries intersect the
-        current map bounds - as a lazy DuckDBPyRelation (or a dict of them, keyed by
-        source, if source_name is None). Only for sources created by add_data() with
-        'bounds' in 'selected_by'. When nothing is in view the relation has 0 rows but the
-        correct schema.
+        The data intersecting the current map bounds, as a lazy DuckDBPyRelation.
+
+        A dict of relations keyed by source when source_name is None. Only for sources
+        added with 'bounds' in ``selected_by``.
 
         :param source_name: Which data source (optional; all bound-selectable if omitted)
         :type source_name: str
-        :param full_resolution: True (default) streams every raw feature in the current
-            bounds, with the active filters applied (bbox-pruned, but no feature budget:
-            zoomed out over a big dataset that can be millions of rows). False returns the
-            current-zoom approximation already maintained for rendering: one row per screen
-            bin, with counts (``n_geoms_aggregated``) and per-bin means, each dimension
-            collapsed to the bin's dominant value - cheap at any zoom, fine for totals (sum
-            ``n_geoms_aggregated``), wrong for a per-category breakdown. With really big
-            datasets, or when a wide view would pull rows from a remote source, you may
-            want False. Before the map has reported a view, True covers the whole world
-            and False has no rows.
+        :param full_resolution: True (default) streams every raw feature in view with the
+            filters applied (zoomed out over a big dataset, millions of rows). False
+            returns the render's aggregation: one row per screen bin with counts
+            (``n_geoms_aggregated``) and each dimension collapsed to the bin's dominant
+            value - cheap at any zoom, fine for totals, wrong for per-category breakdowns.
+            Before the map reports a view, True covers the whole world and False is empty.
         :type full_resolution: bool
         :rtype: DuckDBPyRelation | dict[str, DuckDBPyRelation]
         """
@@ -602,16 +481,12 @@ class SelectionMixin:
         if not full_resolution and not isinstance(source, DataFrameSource):
             return self.data_in_bounds[source_name]
 
-        # before a view has reported its bounds, full resolution covers the whole world
         bounds_wkt = self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
-        # a full-resolution bounds selection honours every active filter (incl. client-side).
-        # A dynamic source has one resolution, so both kinds of bounds selection read it.
         filter_sql = self._build_source_filter_sql(source_name, _FULL_RES_ZOOM, include_client_side=True)
         if hasattr(source, "get_full_resolution_data"):
-            # every feature in view, not a render: no feature budget stepping it coarser
+            # not a render: no feature budget stepping it coarser
             relation = source.get_full_resolution_data(bounds_wkt, filter_sql)
         else:
-            # full-res needs no time weighting (raw ts is exact), so weight is "1.0" there
             relation = source.get_data(
                 _FULL_RES_ZOOM, bounds_wkt, filter_sql,
                 self._build_time_weight_sql(source_name, _FULL_RES_ZOOM, include_client_side=True),
@@ -619,64 +494,28 @@ class SelectionMixin:
         return relation
 
 
-    # ---------------------------------------------------------------
-    # The map's selection geometries themselves (as WKT), not the data in them
-    # TODO: the plural, list-returning getters below (_get_selected_polygon,
-    # _get_not_selected_polygons, _get_selection_polygons) could grow an option to instead
-    # return a single aggregated MULTIPOLYGON (an ST_Union of the set) when that's wanted.
+    # ---- the selection geometries (WKT), not the data in them ----
 
     def _get_bounds_polygon(self) -> str:
-        """
-        The current map viewport as a WKT POLYGON - the bounds of what is on screen. Useful
-        for handing the viewport to another spatial query (e.g. ST_Contains on a DuckDB
-        relation) or for exporting what the user is currently looking at.
-
-        Before the view has been set (no interaction yet) this falls back to the whole-world
-        bounds, the same default get_data_in_bounds uses.
-
-        :rtype: str
-        """
+        """The current viewport as a WKT POLYGON (the whole world before a view is set)."""
         return self.bounds_wkt or GLOBAL_MAP_BOUNDS_WKT
 
 
     def _drawn_polygons_wkt(self, polygon_ids) -> list[str]:
-        """The WKT of the drawn polygons whose id is in `polygon_ids`, in draw order (any
-        id no longer drawn is skipped)."""
+        """The WKT of the drawn polygons whose id is in `polygon_ids`, in draw order."""
         return [wkt for pid, wkt in self.drawn_polygons.items() if pid in polygon_ids]
 
 
     def _get_selected_polygon(self) -> list[str]:
-        """
-        A WKT POLYGON for every currently-SELECTED drawn polygon (self.selected_polygon_ids)
-        - the same 'selected' partition _get_data_in_selected_polygons uses - as a list of
-        WKT strings (an empty list when nothing is selected). The geometries are exactly as
-        drawn: viewport-independent, and the same strings the polygon selections query
-        against. selected + not-selected (see _get_not_selected_polygons) partition all the
-        drawn polygons.
-
-        :rtype: list[str]
-        """
+        """The WKT of every selected drawn polygon."""
         return self._drawn_polygons_wkt(self.selected_polygon_ids)
 
 
     def _get_not_selected_polygons(self) -> list[str]:
-        """
-        A WKT POLYGON for every drawn polygon that is NOT currently selected
-        (self.not_selected_polygon_ids) - the same 'not selected' partition
-        _get_data_in_not_selected_polygons uses - as a list of WKT strings (an empty list
-        when every drawn polygon is selected). See _get_selected_polygon.
-
-        :rtype: list[str]
-        """
+        """The WKT of every drawn polygon that is not selected."""
         return self._drawn_polygons_wkt(self.not_selected_polygon_ids)
 
 
     def _get_selection_polygons(self) -> list[str]:
-        """
-        Every polygon currently drawn on the map, as a list of WKT POLYGON strings (an
-        empty list when nothing is drawn). This is the union of _get_selected_polygon() and
-        _get_not_selected_polygons(). Order follows self.drawn_polygons.
-
-        :rtype: list[str]
-        """
+        """The WKT of every drawn polygon, in draw order."""
         return list(self.drawn_polygons.values())

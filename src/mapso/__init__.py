@@ -6,15 +6,22 @@
     from mapso import Map            # the plain map, no notebook integration
 """
 
-# first, before anything imports maplibre: silences its import-time warning about the
-# shiny bindings mapso does not use (see logs.py)
+# logs first, before anything imports maplibre: it silences maplibre's import warning
+from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
+from importlib.metadata import version as _version
+
 from mapso import logs as _logs  # noqa: F401
 
-__all__ = ["Map"]
+try:
+    __version__ = _version("mapso")
+except _PackageNotFoundError:  # an uninstalled source tree
+    __version__ = "0.0.0+unknown"
+
+__all__ = ["Map", "__version__"]
 
 
 def __getattr__(name):
-    # lazy, so `import mapso` (and the integration modules) stay cheap
+    # lazy, so `import mapso` stays cheap
     if name == "Map":
         from mapso.map import Map
 

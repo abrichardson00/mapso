@@ -1,5 +1,4 @@
-"""Inputs handed to add_data as files/queries, read by DuckDB directly (no dataframe), and
-column types staying consistent between full resolution and the zoom tiles."""
+"""File and query inputs, and column types matching between full resolution and tiles."""
 
 import duckdb
 

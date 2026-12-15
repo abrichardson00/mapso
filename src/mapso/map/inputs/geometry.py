@@ -1,25 +1,7 @@
 """
-The geometry resolver: from an input's schema (and a peek at its first rows) to ONE SQL
-expression yielding a DuckDB GEOMETRY in EPSG:4326.
-
-What it recognises, in order of preference:
-
-1. an explicit ``geometry=`` hint - a column name, an ``(lon, lat)`` pair of names, or a
-   ready-made :class:`GeometrySpec` with your own SQL expression;
-2. a column already typed GEOMETRY (GeoParquet, ST_Read, a DuckDB relation);
-3. a column under a conventional geometry name (geom, geometry, wkt, wkb, shape, the_geom,
-   h3, ...) decoded by its type: BLOB -> WKB, VARCHAR -> WKT / GeoJSON / hex-WKB / H3 by
-   sniffing the values, STRUCT -> GeoJSON, UBIGINT/BIGINT -> H3 cell;
-4. any VARCHAR column whose sampled values all parse as WKT (a geometry under a name we
-   did not think of);
-5. latitude/longitude column pairs: the usual aliases, prefixed pairs (``pickup_lat`` /
-   ``pickup_lon``), and ``x``/``y`` - numeric, and range-checked on a sample so a column
-   merely named ``lat`` full of ids is rejected. Exactly two prefixed pairs with a
-   start/end style vocabulary (from/to, origin/destination, pickup/dropoff, ...) become a
-   two-point LINESTRING.
-
-Every decision is logged, and the error when nothing matches lists what was looked at.
-``crs=`` reprojects any of the above to EPSG:4326 (``ST_Transform``, x/y axis order).
+The geometry resolver: from an input's schema and a sample of its rows to one SQL
+expression yielding EPSG:4326 GEOMETRY. Candidates are tried in the order marked in
+``_resolve``; when nothing matches, the error lists what was rejected and why.
 """
 
 from __future__ import annotations
@@ -130,7 +112,7 @@ def normalise_crs(crs) -> str | None:
 
 @dataclass
 class _Probe:
-    """A small first-rows sample of the columns worth sniffing, fetched in ONE query."""
+    """A first-rows sample of the columns worth sniffing."""
     con: DuckDBPyConnection
     from_sql: str
     schema: dict[str, str]
@@ -203,8 +185,7 @@ def _line(a_lon, a_lat, b_lon, b_lat) -> GeometrySpec:
 # ---- lat/lon pair discovery ----------------------------------------------------------------
 
 def _find_latlon_pairs(schema: dict[str, str]) -> list[tuple[str, str, str]]:
-    """[(prefix, lat_col, lon_col)] for every latitude column with a matching longitude
-    column of the same prefix; prefix '' is a bare lat/lon pair."""
+    """[(prefix, lat_col, lon_col)] for each lat column with a same-prefix lon column."""
     lower = {c.lower(): c for c in schema}
     pairs = []
     seen = set()
@@ -254,14 +235,14 @@ def ensure_h3(con: DuckDBPyConnection) -> None:
 
 def resolve_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[str, str]],
                      geometry=None, crs=None, sample_rows: int = 200) -> GeometrySpec:
-    """Find (or build) the geometry of the relation `from_sql` (see module docstring).
+    """Find (or build) the geometry of the relation `from_sql`.
 
     :param schema: [(column, DuckDB type)] of the relation.
     :param geometry: an explicit hint - column name, (lon, lat) names, or a GeometrySpec.
     :param crs: the input's CRS when it is not EPSG:4326 (an EPSG code or 'EPSG:xxxx').
     :returns: a GeometrySpec whose ``expr`` yields EPSG:4326 GEOMETRY.
     """
-    from mapso.map.helpers import ensure_spatial  # (here: helpers imports mapso.map)
+    from mapso.map.helpers import ensure_spatial  # avoids an import cycle
     ensure_spatial(con)
     spec = detect_geometry(con, from_sql, schema, geometry=geometry, crs=crs, sample_rows=sample_rows)
     if spec.kind == "h3":
@@ -271,9 +252,7 @@ def resolve_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[
 
 def detect_geometry(con: DuckDBPyConnection, from_sql: str, schema: list[tuple[str, str]],
                     geometry=None, crs=None, sample_rows: int = 200) -> GeometrySpec:
-    """resolve_geometry without loading spatial: the detection itself only reads a sample
-    of plain values, so a caller without the extension (a dynamic source in Pyodide,
-    shapely_geometry.wkb_sql) can still use the decision - just not ``spec.expr``."""
+    """resolve_geometry without loading spatial (``spec.expr`` then needs it to run)."""
     types = dict(schema)
     probe = _Probe(con, from_sql, types, n=sample_rows)
     spec = _resolve(probe, types, geometry).with_crs(crs)
@@ -289,7 +268,7 @@ def _resolve(probe: _Probe, types: dict[str, str], geometry) -> GeometrySpec:
     lower = {c.lower(): c for c in types}
     looked_at = []
 
-    # 2. a real GEOMETRY column (prefer a conventional name when there are several)
+    # 2. a GEOMETRY column, preferring a conventional name
     geom_typed = [c for c, t in types.items() if t.split("(")[0].upper() == "GEOMETRY"]
     if geom_typed:
         by_alias = [c for c in geom_typed if c.lower() in GEOM_COLUMN_ALIASES]

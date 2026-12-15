@@ -1,10 +1,9 @@
 """
-A static file server answering single `Range: bytes=a-b` requests with 206 (as GitHub
-Pages does), counting the bytes it sends per path - for the URL tile set tests.
+A static file server answering `Range: bytes=a-b` requests with 206, counting bytes sent
+per path, for the URL tile set tests.
 
-Run as its own PROCESS (`RangeServer`): DuckDB holds the GIL while it binds a query, so a
-server thread in the test process cannot answer the HEAD that binding sends, and httpfs
-times out.
+It runs as its own process: DuckDB holds the GIL while binding a query, so an in-process
+server thread can't answer httpfs.
 
     python tests/range_server.py DIR [--no-ranges]   # prints the port, serves until killed
 

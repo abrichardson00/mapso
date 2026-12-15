@@ -1,23 +1,8 @@
-"""
-Synced control widgets: a brushable histogram (``RangeControl``), a clickable category
-list (``CategoryControl``) and a one-of-many ``SelectControl``.
+"""Synced control widgets: a brushable histogram (``RangeControl``), a clickable category
+list (``CategoryControl``), a one-of-many ``SelectControl`` and a ``LayerControl``.
 
-They exist because marimo keeps an input element's value in the browser that set it: the
-kernel receives the value and stores it, but never sends it on to the OTHER open views
-(a second notebook tab, a marimo-studio view). A brush dragged in one view filters the
-map everywhere, while the other views' charts keep showing no brush. So, like
-``MapWidget``, these controls keep their value in PYTHON and push it to every view:
-
-- the value is a synced trait (``selection`` / ``selected`` / ``value``), so a view that
-  mounts later gets the current value with the model's state;
-- when a view writes a new value, the kernel applies it (``on_change`` callbacks - the
-  map's filter binding lives there) and then re-sends the trait to EVERY view with
-  ``send_state``. ipywidgets suppresses that echo by default (the value "came from the
-  front end"), and marimo drops the ``echo_update`` it would otherwise send, which is
-  exactly why the other views never heard about it;
-- the JS ignores an update equal to what it already shows, so the round trip ends there.
-
-Anything that must look the same in every view has to come from state the kernel owns.
+Each keeps its value in Python and pushes every change to every open view, since marimo
+never forwards a view's input value to the other views.
 """
 
 from __future__ import annotations
@@ -33,8 +18,7 @@ STATIC = Path(__file__).parent / "static"
 
 
 class SyncedControl(anywidget.AnyWidget):
-    """Base class: one value trait (``VALUE_TRAIT``) owned by Python and broadcast to
-    every view whenever it changes, however it changed."""
+    """Base class: one value trait (``VALUE_TRAIT``) broadcast to every view on change."""
 
     _esm = STATIC / "controls.js"
     _css = STATIC / "controls.css"
@@ -56,15 +40,14 @@ class SyncedControl(anywidget.AnyWidget):
         return getattr(self, self.VALUE_TRAIT)
 
     def on_change(self, callback: Callable[[Any], None]) -> SyncedControl:
-        """Run ``callback(new_value)`` whenever the value changes - from any view, or
-        from Python. Returns self so calls can be chained."""
+        """Run ``callback(new_value)`` whenever the value changes, from any view or from
+        Python. Returns self."""
         self._callbacks.append(callback)
         return self
 
     def set_value(self, value: Any, notify: bool = True) -> None:
-        """Set the value from Python. Every view is updated (a trait change is synced);
-        ``notify=False`` skips the on_change callbacks, for callers that are mirroring
-        state they already applied (the map pushing its filter into the control)."""
+        """Set the value from Python, updating every view. ``notify=False`` skips the
+        on_change callbacks."""
         if not notify:
             self._silent += 1
         try:
@@ -74,9 +57,7 @@ class SyncedControl(anywidget.AnyWidget):
                 self._silent -= 1
 
     def _from_frontend(self, name: str) -> bool:
-        # ipywidgets locks the properties a front-end write is currently setting, so the
-        # echo of that write is not sent back. That lock is how we know the change came
-        # from a view rather than from Python.
+        # ipywidgets locks the properties a front-end write is setting
         lock = getattr(self, "_property_lock", None) or {}
         return name in lock
 
@@ -87,20 +68,17 @@ class SyncedControl(anywidget.AnyWidget):
             for callback in self._callbacks:
                 callback(change["new"])
         if from_view:
-            # a Python-initiated change was already synced by traitlets; a view's write
-            # is NOT echoed by ipywidgets/marimo, so send it to every view ourselves
+            # ipywidgets/marimo don't echo a view's write to the other views
             self.send_state(name)
 
 
 class RangeControl(SyncedControl):
     """A histogram with an x brush, for a numeric or timestamp range.
 
-    Wire units: numbers as-is, timestamps as epoch milliseconds (naive timestamps are
-    taken as UTC). ``domain`` is ``[min, max]``; ``bins`` is ``{"x": [bin starts],
-    "count": [...], "width": bin width}``; ``current`` holds the same shape re-counted for
-    the current map state (crossfilter) or None; ``selection`` is ``[lo, hi]`` or None
-    (no brush = the whole domain). ``snap``, when set, is a step (wire units) the brush's
-    edges snap to while it is dragged, counted from the domain's start.
+    Values are numbers, or epoch milliseconds for timestamps (naive = UTC). ``domain`` is
+    ``[min, max]``; ``bins`` is ``{"x": [bin starts], "count": [...], "width": w}``;
+    ``current`` is the same shape re-counted for the map's state, or None; ``selection``
+    is ``[lo, hi]`` or None (no brush). ``snap`` is a step the brush's edges snap to.
     """
 
     control = traitlets.Unicode("range").tag(sync=True)
@@ -153,22 +131,17 @@ class SelectControl(SyncedControl):
 
 
 class LayerControl(SyncedControl):
-    """Restyle the map's layers: per layer, visibility, colour (solid, or graded by a
-    column with a colormap), opacity and the layer type's sizes.
+    """Restyle the map's layers: visibility, colour, opacity and sizes, per layer.
 
-    ``layers`` is the state of every layer (``mapso.map.layer_style.layer_state``) and
-    ``colormaps`` the palettes on offer (``[{"name", "colors"}]``). A view never writes
-    ``layers`` itself: it sends ``{"type": "edit", "layer": id, "changes": {...}}``,
-    whose changes are ``Map.update_layer`` arguments. The map applies them and sets
-    ``layers`` from its own state, which reaches every view - so a slider dragged in one
-    view moves in every other, and an edit the map refuses snaps back.
+    ``layers`` is every layer's state and ``colormaps`` the palettes on offer. A view
+    sends ``{"type": "edit", "layer": id, "changes": {...}}`` (``Map.update_layer``
+    arguments); the map applies it and sets ``layers``, which reaches every view.
     """
 
     control = traitlets.Unicode("layers").tag(sync=True)
     layers = traitlets.List().tag(sync=True)
     colormaps = traitlets.List().tag(sync=True)
-    #: "dropdown": pick a layer, edit that one (each view picks its own); "list": every
-    #: layer's controls, stacked. One layer shows no picker either way.
+    #: "dropdown": pick one layer to edit (per view); "list": every layer, stacked
     layout = traitlets.Enum(["dropdown", "list"], default_value="dropdown").tag(sync=True)
 
     VALUE_TRAIT = "layers"

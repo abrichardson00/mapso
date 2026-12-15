@@ -1,19 +1,13 @@
-"""
-Browser check for the shinylive export of examples/shiny/app.py (Shiny + mapso in
-Pyodide, no server): serve the export, open it in headless Chromium and assert that
+"""Browser check for the shinylive export of examples/shiny/app.py.
 
-- the app renders (the summary line appears inside shinylive's app iframe);
-- brushing the magnitude histogram narrows the viewport selection;
-- zooming the map in narrows it again;
-- in "Clicked point" mode a click on a quake selects a handful of rows.
+Asserts the app renders, a magnitude brush and a zoom narrow the selection, and a click
+in "Clicked point" mode selects a few rows.
 
-    uv run --extra docs python scripts/export_shinylive.py --no-serve
+    uv run python scripts/export_shinylive.py --no-serve
     uv run --with playwright python scripts/check_shinylive.py [site_dir] [--shots DIR] [--proxy]
 
-The first load downloads packages from PyPI (micropip): if the headless browser can't reach
-the network where Python can (a sandbox), `--proxy` fetches every non-local request through
-Playwright instead (PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1 is set for that, since
-shinylive's service worker makes some of them).
+`--proxy` fetches non-local requests through Playwright, for a sandbox where headless
+Chromium has no network.
 """
 
 from __future__ import annotations

@@ -5,22 +5,9 @@ The gallery on the docs' landing page: its pictures and its index.
     uv run --with playwright python scripts/gallery.py --only vessels --view
     uv run python scripts/gallery.py --index-only                 # rewrite gallery.json only
 
-docs/gallery.toml lists the examples (see its header). For each, two pictures of its
-notebook's map framed on `bounds`, one with the light basemap and one with the dark, are
-written to docs/assets/gallery/{id}-light.jpg and {id}-dark.jpg - only when they are
-missing, so delete them to take them again. docs/assets/gallery/gallery.json is the
-index the page reads (docs/javascripts/gallery.js): the examples that have both pictures,
-with their text and resolved links. scripts/build_docs.py runs all of this.
-
-A picture is taken from the notebook itself, run natively with `marimo run` and driven in
-headless Chromium: the map is pinned to fill the window, its controls hidden, framed on the bounds with MapLibre's fitBounds (the widget leaves its map on the
-element as `mapsoMap`, js/src/index.js), and shot once every tile has loaded, less CROP of each side (PICTURE_SIZE is what is
-left). The page's
-scheme is switched by its `dark`/`light` class, which the map follows (theme="auto").
-A notebook with a marimo-studio view is served AS that view by `marimo run`; its map is
-found in the view's frame all the same.
-The examples build their data on first use (examples/example_data.py), so a first
-picture of a big one can take minutes.
+For each example in docs/gallery.toml, its notebook is run with `marimo run` and its map,
+framed on `bounds`, is shot in light and dark to docs/assets/gallery/{id}-{scheme}.jpg,
+only when missing (delete one to retake it). gallery.json there is the page's index.
 """
 
 from __future__ import annotations
@@ -46,9 +33,7 @@ OUT = DOCS / "assets" / "gallery"
 INDEX = OUT / "gallery.json"
 SCHEMES = ("light", "dark")
 PICTURE_SIZE = (1200, 800)  # px, after the crop; the gallery shows this aspect (extra.css)
-# the fraction cut off each side of the map: the map is drawn larger by that much, framed
-# on the bounds, and shot without its edges (the controls' corners, the attribution)
-CROP = 0.1
+CROP = 0.1  # fraction cut off each side of the map (its controls and attribution)
 JPEG_QUALITY = 82
 
 
@@ -94,8 +79,7 @@ def load_examples(config: Path = CONFIG) -> list[Example]:
 
 
 def resolve_link(example: Example) -> tuple[str, str]:
-    """The (href, label) of an example's link, relative to the site root (where the
-    landing page is): a docs page `a/b.md` is served at `a/b/`."""
+    """The (href, label) of an example's link, relative to the site root."""
     link = example.link
     if link is None:
         return f"{repo_url()}/blob/main/examples/{example.notebook}", example.link_text or "View the notebook"
@@ -106,8 +90,7 @@ def resolve_link(example: Example) -> tuple[str, str]:
 
 
 def index_json(examples: list[Example]) -> tuple[str, list[str]]:
-    """gallery.json's text, for the examples that have both pictures, and the ids of the
-    ones left out."""
+    """gallery.json's text for the examples with both pictures, and the ids left out."""
     entries, skipped = [], []
     for example in examples:
         if not example.has_pictures():
@@ -142,8 +125,7 @@ def missing(examples: list[Example]) -> list[Example]:
 
 # ---- taking the pictures ------------------------------------------------------------------
 
-# pin the map over the whole window and hide what isn't the map. The style goes in the
-# map's own root (marimo renders widgets in a shadow root, which page CSS doesn't reach).
+# pin the map over the window; the style goes in the map's root (marimo's shadow root)
 _PIN = """(el, [w, h]) => {
   const root = el.getRootNode();
   const style = document.createElement("style");
@@ -191,8 +173,9 @@ def _wait_for_server(url: str, server: subprocess.Popen, timeout: float) -> None
 
 def _find_map(page, index: int):
     """(frame, locator) of the page's `index`-th map once its style has loaded, or None.
-    `marimo run` of a notebook with a marimo-studio view serves the view, whose cells
-    are in an iframe, so every frame is searched."""
+
+    Every frame is searched: a marimo-studio view's cells are in an iframe.
+    """
     for frame in page.frames:
         try:
             maps = frame.locator(".mapso-map")
@@ -205,8 +188,7 @@ def _find_map(page, index: int):
 
 
 def _wait_settled(page, el, timeout: float, quiet: float = 1.5) -> None:
-    """Until the map has drawn every tile and stayed so for `quiet` seconds (a tile
-    arriving can trigger another: a fit, a style swap, a dynamic layer filling)."""
+    """Wait until the map has drawn every tile and stayed so for `quiet` seconds."""
     t0, since = time.time(), None
     while time.time() - t0 < timeout:
         if el.evaluate(_SETTLED):
@@ -238,9 +220,7 @@ def take_pictures(examples: list[Example], timeout: float = 900, view: bool = Fa
                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 _wait_for_server(url, server, 120)
-                # pixel_ratio N: a map N times smaller in CSS pixels, drawn at N times the
-                # density - the same picture, with every circle and line N times bigger
-                # against the map
+                # pixel_ratio N draws every circle and line N times bigger against the map
                 width, height = (round(side / example.pixel_ratio) for side in full)
                 page = browser.new_page(viewport={"width": width, "height": height},
                                         device_scale_factor=example.pixel_ratio)

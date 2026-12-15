@@ -18,9 +18,10 @@ from mapso.map import config as map_config
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
 
 def _available_memory_gb() -> float | None:
-    """Memory available to new allocations right now, or None where it can't be read.
-    Linux only: MemAvailable, further capped by this process's cgroup limit (a container,
-    a systemd scope) - inside one, /proc/meminfo still reports the whole host."""
+    """GiB available now (Linux: MemAvailable capped by the cgroup limit), else None.
+
+    Inside a container /proc/meminfo still reports the whole host, hence the cgroup check.
+    """
     if not sys.platform.startswith("linux"):
         return None
     available = None
@@ -48,8 +49,7 @@ def _available_memory_gb() -> float | None:
 
 
 def duckdb_memory_limit(setting: str | float | None = None) -> str | None:
-    """The memory_limit mapso gives DuckDB (see config.DUCKDB_MEMORY_LIMIT), or None to keep
-    DuckDB's default."""
+    """The memory_limit mapso gives DuckDB, or None to keep DuckDB's default."""
     setting = config.DUCKDB_MEMORY_LIMIT if setting is None else setting
     if setting is None or isinstance(setting, str):
         return setting
@@ -59,23 +59,19 @@ def duckdb_memory_limit(setting: str | float | None = None) -> str | None:
     return f"{max(config.DUCKDB_MIN_MEMORY_LIMIT_GB, available * float(setting)):.1f}GiB"
 
 
-# connections spatial has been loaded on (ensure_spatial); weak, so a closed map's
-# connection is not kept alive by this
+# connections spatial is loaded on (weak, so closed connections aren't kept alive)
 _SPATIAL_LOADED: "weakref.WeakSet[DuckDBPyConnection]" = weakref.WeakSet()
 
 
 def spatial_available() -> bool:
-    """Whether DuckDB's spatial extension can be used here at all. False in Pyodide
-    (WASM), where DuckDB publishes no build of it yet - see scripts/check_pyodide.py."""
+    """Whether DuckDB's spatial extension can be used here (not in Pyodide)."""
     return sys.platform != "emscripten"
 
 
 def ensure_spatial(con: DuckDBPyConnection) -> DuckDBPyConnection:
-    """Load DuckDB's spatial extension on `con` (installing it the first time), once.
+    """Load DuckDB's spatial extension on `con` once, installing it the first time.
 
-    Called where mapso actually needs ST_* functions - building a source, a vector tile,
-    a polygon/click selection - so a map that only reads a pre-built tile set
-    (Map.add_tiles) never loads it, which is what lets that run in Pyodide.
+    Called only where ST_* is needed, so a map that only reads a tile set never loads it.
     """
     if con in _SPATIAL_LOADED:
         return con
@@ -99,10 +95,11 @@ def ensure_spatial(con: DuckDBPyConnection) -> DuckDBPyConnection:
 
 
 def spatial_duckdb_connect(memory_limit: str | float | None = None) -> DuckDBPyConnection:
-    """The map's in-memory DuckDB connection. Spatial is NOT loaded here: ensure_spatial
-    loads it where it is first needed. `memory_limit` is a fraction of the memory
-    available now (0.7) or a size DuckDB understands ("24GB"); None uses
-    config.DUCKDB_MEMORY_LIMIT."""
+    """The map's in-memory DuckDB connection, without spatial (see ensure_spatial).
+
+    `memory_limit` is a fraction of the memory available now (0.7) or a size DuckDB
+    understands ("24GB"); None uses config.DUCKDB_MEMORY_LIMIT.
+    """
     con = duckdb.connect()
     setting = config.DUCKDB_MEMORY_LIMIT if memory_limit is None else memory_limit
     limit = duckdb_memory_limit(setting)
@@ -160,9 +157,10 @@ def _cielab_lightness(rgb) -> float:
 
 
 def resolve_cmap(colormap) -> mcolors.Colormap | None:
-    """A layer's colormap as a matplotlib colormap, or None when it is not one (a solid
-    colour). Either a pypalettes NAME ("Sunset2"), or a BLEND: a list of two or more
-    colours, interpolated linearly in that order (``["#00796b", "#f5b041"]``)."""
+    """A layer's colormap as a matplotlib colormap, or None (a solid colour).
+
+    Either a pypalettes name ("Sunset2") or a list of two or more colours to blend.
+    """
     if isinstance(colormap, (list, tuple)):
         if len(colormap) < 2:
             return None
@@ -190,13 +188,7 @@ def colormap_lightness_range(cmap_name) -> tuple[float, float]:
 
 def colormap_is_map_safe(cmap_name,
                          lightness_range: tuple[float, float] = map_config.COLORMAP_LIGHTNESS_RANGE) -> bool:
-    """Does every colour of the palette sit clear of white and black?
-
-    A class drawn in a near-white or near-black colour disappears into the basemap (black
-    on the default dark-matter style, white on positron), so the default palettes
-    (`map.config.COLORMAPS`) all have to pass this. Explicit `colormap=` choices are the
-    user's; `Layer` only logs when one fails.
-    """
+    """Does every colour of the palette sit clear of white and black (and the basemap)?"""
     lo, hi = colormap_lightness_range(cmap_name)
     return lightness_range[0] <= lo and hi <= lightness_range[1]
 
@@ -221,7 +213,6 @@ def render_cmap_png(cmap_name, width=300, height=25):
 
 
 def bounds_numbers_to_wkt(west, south, east, north) -> str:
-    # rectangle polygon, closed ring
     coords = [(west, south), (west, north), (east, north), (east, south), (west, south)]
     coord_str = ", ".join(f"{lon} {lat}" for lon, lat in coords)
     return f"POLYGON(({coord_str}))"
@@ -244,8 +235,7 @@ _WKT_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 
 def wkt_envelope(wkt: str) -> tuple[float, float, float, float]:
-    """(west, south, east, north) of any 2D WKT geometry, parsed in Python - so a viewport
-    can be turned into numbers without DuckDB's spatial extension."""
+    """(west, south, east, north) of any 2D WKT geometry, parsed without spatial."""
     numbers = [float(v) for v in _WKT_NUMBER.findall(wkt[wkt.index("("):])]
     if not numbers or len(numbers) % 2:
         raise ValueError(f"not a 2D WKT geometry: {wkt[:80]!r}")
@@ -263,11 +253,9 @@ def wkt_bounds_to_numbers(wkt: str):
 
 
 def buffer_bounds_numbers(west, south, east, north, buffer_fraction: float = 0.1):
-    """
-    Expand a (west, south, east, north) viewport outward by a fraction of its own size
-    on each side, clamped to the globe. Returns the buffered (west, south, east, north),
-    or None for an antimeridian-crossing viewport (west > east), which can't be
-    buffered as a single rectangle.
+    """Grow a viewport by a fraction of its size on each side, clamped to the globe.
+
+    Returns None for an antimeridian-crossing viewport (west > east).
     """
     if east < west:
         return None
@@ -282,10 +270,7 @@ def buffer_bounds_numbers(west, south, east, north, buffer_fraction: float = 0.1
 
 
 def meters_per_pixel(zoom: float, lat: float) -> float:
-    """
-    The ground size of one screen pixel (metres) on a web-mercator map at `zoom` and
-    `lat` (the standard slippy-map formula; shrinks towards the poles with cos(lat)).
-    """
+    """Ground size of one screen pixel, in metres, at `zoom` and `lat` (web mercator)."""
     return 40_075_016.686 * math.cos(math.radians(lat)) / (256 * (2 ** zoom))
 
 
@@ -294,7 +279,7 @@ def remove_multi_from_geom_type(geom_type: str) -> str:
 
 
 def unwrap_polygon(polygon):
-    """ChatGPT's finest"""
+    """Shift longitudes so no edge of the polygon jumps across the antimeridian."""
     coords = list(polygon.exterior.coords)
     unwrapped = []
     prev_lon = None
@@ -327,36 +312,29 @@ def geojson_polygon_to_wkt(geometry: dict) -> str:
 
 # --- basemap/theme -----------------------------------------------------------
 
-# Every basemap style maplibre offers, derived straight from its enums so the valid theme
-# set is never hand-maintained to match maplibre. Stored as the enums' string values (so
-# they can be spelled out in the Map() signature for hover); Carto is listed first, so a
-# name shared by both (e.g. "positron") resolves to Carto.
+# every maplibre basemap style; Carto first, so a name both offer resolves to Carto
 BASEMAP_STYLES: tuple[str, ...] = tuple(dict.fromkeys(s.value for s in [*Carto, *OpenFreeMap]))
 
-# The old "dark"/"light" theme values (and the marimo app themes) resolve to a carto style.
 _THEME_ALIASES = {"dark": "dark-matter-nolabels", "light": "voyager-nolabels"}
 
 
 def normalize_theme(theme: str) -> str:
-    """Resolve a theme to a basemap style string (a member of BASEMAP_STYLES). Accepts a
-    style name (passed through) or the legacy "dark"/"light" aliases; raises on anything
-    else so a bad theme fails fast at Map() construction."""
+    """Resolve a style name or a "dark"/"light" alias to a member of BASEMAP_STYLES."""
     theme = _THEME_ALIASES.get(theme, theme)
     if theme not in BASEMAP_STYLES:
         raise ValueError(f"unknown theme {theme!r}; expected one of {list(BASEMAP_STYLES)}")
     return theme
 
 
-# theme="auto": the basemap follows the host page's light/dark scheme, live (the widget
-# watches the page - js/src/index.js: pageScheme). (light, dark) - the legacy aliases' styles.
+# theme="auto": (light, dark) styles, followed live by the widget from the page's scheme
 AUTO_THEME = (_THEME_ALIASES["light"], _THEME_ALIASES["dark"])
 
 
 def resolve_theme(theme) -> tuple[str, tuple[str, str] | None]:
     """(the basemap to open with, the (light, dark) pair to follow the page with or None).
 
-    ``theme`` is a basemap style (fixed), ``"auto"`` (AUTO_THEME, following the page), or
-    a ``(light, dark)`` pair of styles (following the page)."""
+    ``theme`` is a basemap style (fixed), ``"auto"`` or a ``(light, dark)`` pair.
+    """
     if isinstance(theme, str) and theme != "auto":
         return normalize_theme(theme), None
     if theme == "auto":

@@ -2,26 +2,13 @@
 Export the Shiny example (examples/shiny/app.py) as a shinylive site: Shiny for
 Python running in the reader's browser (Pyodide), no server.
 
-    uv run --extra docs python scripts/export_shinylive.py            # export, serve, open
-    uv run --extra docs python scripts/export_shinylive.py --no-serve # into temp/shinylive/
+    uv run python scripts/export_shinylive.py            # export, serve, open
+    uv run python scripts/export_shinylive.py --no-serve # into temp/shinylive/
     uv run python scripts/build_docs.py                               # the docs, which include it
 
-What the export holds (docs/shinylive/ in the docs build, gitignored):
-
-- `shinylive/` + `shinylive-sw.js`: shinylive's runtime (Pyodide and its packages);
-- `earthquakes/`: the app's page. Its files (app.py, requirements.txt and a COPY of the
-  mapso package source) are bundled into app.json. mapso is copied, not installed from
-  its wheel: it isn't on PyPI yet, a shinylive requirements.txt can't name a wheel by a
-  relative URL, and the wheel pins anywidget 0.9 where shinylive ships 0.11 (the widget
-  works with both). Its dependencies are in requirements.txt: shinylive's own Pyodide
-  packages, and maplibre and pypalettes from PyPI when the page loads;
-- `earthquakes/tiles/quakes/`: the tile set (Map.export_tiles of the committed catalogue),
-  which the app range-reads from the site (Pyodide's DuckDB has no spatial extension to
-  build one). The host must answer Range requests: GitHub Pages and scripts/serve_site.py
-  do.
-
-shinylive itself (the `shinylive` package, in the `docs` extra) downloads its runtime
-assets on first use (~360 MB, cached in the user cache dir).
+The app's page bundles app.py, requirements.txt and a copy of mapso's source (it is not
+on PyPI yet), and range-reads a tile set built here, so the host must answer Range
+requests. shinylive downloads its runtime on first use (~360 MB, cached).
 """
 
 from __future__ import annotations

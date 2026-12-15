@@ -1,30 +1,10 @@
 """
-Partitioning support for add_data: validation of user-provided partition columns, plus a
-lightweight scan that SUGGESTS good partition columns when the input is too big to build
-in one go. Both run as SQL over the input relation, so they work for any input kind (a
-frame, a file, a query) without materialising it.
+Partitioning for add_data: validating partition columns, and suggesting some when an
+input is too big to build in one go. Both are SQL over the input relation.
 
-Partition columns split the build: the dataset is filtered down to one partition at a
-time, each partition runs through the simplification pipeline separately, and is written
-to its own hive-style directory:
-
-    {parquet_dir}/{name}/{col1}={v1}/{col2}={v2}/full.parquet
-    {parquet_dir}/{name}/{col1}={v1}/{col2}={v2}/z4.parquet
-    ...
-
-The partition columns are NOT written into the files (hive convention - they live in the
-directory names). Reads union the directories with DuckDB hive partitioning, which
-restores the columns from the paths and prunes to the directories matching a filter on a
-partition column, so a selective filter on one reads only that partition's parquet.
-
-Constraints (v1):
-- a partition column must be NULL-free (null-fill the column first);
-- at most `dimension_max_cardinality` distinct values - partition columns are forced to
-  be cube dimensions, which is what keeps tile groups from colliding across partitions
-  (a plain union of the partition files then equals the unpartitioned build);
-- values must be path-safe: no / \\ * ? " < > | = ' [ ] and no empty values (the
-  {col}={value} directory layout and the hive key=value parse can't represent them);
-- the total number of partitions (product of distinct values) is capped.
+Each partition is built on its own into ``{parquet_dir}/{name}/{col}={value}/``. Partition
+columns must be null-free, low-cardinality (they are forced to be dimensions, so tile
+groups never collide across partitions) and path-safe.
 """
 
 from __future__ import annotations
@@ -33,13 +13,10 @@ import datetime as _dt
 
 from duckdb import DuckDBPyConnection
 
-# characters that would break the {col}={value} directory layout or the glob reads of it:
-# path separators, glob metacharacters, quote/SQL breakage, and '=' (hive splits key=value
-# on it, so a value containing '=' makes the column silently disappear)
+# break the {col}={value} dirs or their globs; a '=' makes hive drop the column silently
 UNSAFE_VALUE_CHARS = set('/\\*?"<>|=\'[]')
 
-# cap on the total number of partition directories (product of distinct values)
-DEFAULT_MAX_PARTITIONS = 4096
+DEFAULT_MAX_PARTITIONS = 4096  # cap on the number of partition directories
 
 
 def _q(col: str) -> str:
@@ -47,7 +24,7 @@ def _q(col: str) -> str:
 
 
 def sql_literal(value) -> str:
-    """A Python value as a SQL literal (for the per-partition WHERE clause)."""
+    """A Python value as a SQL literal."""
     if value is None:
         return "NULL"
     if isinstance(value, bool):
@@ -67,9 +44,7 @@ def partition_where(spec: dict) -> str:
 
 
 def _relation(data, con: DuckDBPyConnection | None):
-    """(con, from_sql) for `data`: a FROM fragment (with `con`), or a frame / other input
-    resolved on a private spatial connection - the convenience path tests and the guard's
-    error path use."""
+    """(con, from_sql) for a FROM fragment on `con`, or any input on a private connection."""
     if isinstance(data, str) and con is not None:
         return con, data
     from mapso.map.helpers import ensure_spatial, spatial_duckdb_connect
@@ -87,9 +62,8 @@ def validate_partitions(
     con: DuckDBPyConnection | None = None,
 ) -> list[dict]:
     """
-    Validate the partition columns and return the EXISTING (col -> value) combinations,
-    sorted - one per partition directory that will be written. Raises ValueError with an
-    actionable message on the first violation.
+    Validate the partition columns and return the existing (col -> value) combinations,
+    sorted. Raises ValueError on the first violation.
 
     `data` is a FROM fragment on `con`, or any add_data input.
     """
@@ -151,12 +125,11 @@ def suggest_partition_columns(
     exclude: frozenset[str] | set[str] = frozenset(),
 ) -> list[str]:
     """
-    A cheap two-stage scan for good partition columns: a sample screens cardinality, then
-    only the promising few columns are measured exactly (distinct count + largest-value
-    share). Returns up to `max_suggestions` balanced, low-cardinality, null-free columns,
-    best first. `exclude` names the geometry columns (never partition keys).
+    Up to `max_suggestions` balanced, low-cardinality, null-free columns, best first.
 
-    `data` is a FROM fragment on `con`, or any add_data input.
+    A sample screens cardinality, then the promising columns are measured exactly.
+    `exclude` names the geometry columns. `data` is a FROM fragment on `con`, or any
+    add_data input.
     """
     con, from_sql = _relation(data, con)
     total = con.sql(f"SELECT COUNT(*) FROM {from_sql}").fetchone()[0]
@@ -175,8 +148,7 @@ def suggest_partition_columns(
         "SELECT " + ", ".join(f"COUNT(DISTINCT {_q(c)})" for c in candidates)
         + f" FROM {from_sql} {sample}"
     ).fetchone()
-    # loose screen: the sample can only UNDERcount distinct values, so a column this
-    # unique in the sample is certainly too unique overall
+    # a sample only undercounts distinct values, so this screen is safe
     prelim = [c for c, n in zip(candidates, approx, strict=True)
               if 2 <= n <= 3 * max_cardinality]
     if not prelim:

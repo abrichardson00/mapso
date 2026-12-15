@@ -1,21 +1,14 @@
 """
 Inputs: everything ``add_data`` accepts, reduced to one DuckDB relation.
 
-    resolve(obj) -> DataInput
-
-dispatches on what `obj` is:
+``resolve(obj)`` dispatches on what `obj` is:
 
 - an existing ``DataInput`` - returned as-is
-- polars / pandas / geopandas / pyarrow frame - registered as a view (``FrameInput``)
-- ``str`` / ``Path`` naming a file, glob, directory or remote URL - read by the matching
-  DuckDB reader (``FileInput``); CSV, parquet/GeoParquet, JSON and GDAL vector formats
-- ``str`` that is a SQL query, or the name of a table on the map's connection
-  (``QueryInput``)
-- ``DuckDBPyRelation`` (``RelationInput``), or ``(DuckDBPyConnection, 'table')``
+- a polars / pandas / geopandas / pyarrow frame (``FrameInput``)
+- a file, glob, directory or remote URL (``FileInput``)
+- a SQL query, or the name of a table on the map's connection (``QueryInput``)
+- a ``DuckDBPyRelation`` (``RelationInput``), or ``(DuckDBPyConnection, 'table')``
 - an ibis ``Table`` on any backend (``IbisInput``)
-
-The geometry resolver (``geometry.py``) then finds or builds the geometry column, and the
-guard (``guard.py``) checks the size, both as SQL over the same relation.
 """
 
 from __future__ import annotations
@@ -46,7 +39,7 @@ __all__ = [
 
 
 def resolve(obj, con: DuckDBPyConnection | None = None, **options) -> DataInput:
-    """Turn anything add_data accepts into a DataInput (see module docstring).
+    """Turn anything add_data accepts into a DataInput.
 
     :param obj: the input object.
     :param con: the map's connection - needed only to tell a table name from a file name.

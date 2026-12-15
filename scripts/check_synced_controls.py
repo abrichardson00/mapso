@@ -1,18 +1,13 @@
-"""
-Browser check for the synced controls: drive the notebook and the marimo-studio view of
-examples/08_earthquakes.py in two headless pages on ONE marimo session and assert the
-brush, the selection-mode select and the kernel's selection count agree in BOTH
-directions, and that a view mounting later shows the current state.
+"""Browser check for the synced controls of examples/08_earthquakes.py.
 
-Run (two terminals, or background the server):
+Drives the notebook and its marimo-studio view on one marimo session and asserts the
+brush, the selection-mode select and the selection count agree both ways, and that a
+late-mounting view shows the current state.
 
     uv run marimo edit examples/08_earthquakes.py --headless --no-token -p 2799
     uv run --with playwright python scripts/check_synced_controls.py 2799 [screenshot_dir]
 
-Playwright needs a Chromium: it uses its own download when installed
-(`uv run --with playwright playwright install chromium`), or set MAPSO_CHROME to an
-existing binary, e.g. ~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome.
-Kill the server afterwards with `fuser -k 2799/tcp` (not `pkill -f`).
+Set MAPSO_CHROME to use an existing Chromium. Stop the server with `fuser -k 2799/tcp`.
 """
 
 import os
@@ -43,8 +38,7 @@ FRAME_OF = {}  # page -> url fragment of the frame that holds the notebook's cel
 
 
 def find(page, selector, timeout=120_000):
-    """A locator for `selector` in the page's cell-bearing frame: the marimo editor frame
-    for the notebook page, the Studio presentation frame for a view page."""
+    """A locator for `selector` in the frame holding the page's cells."""
     want = FRAME_OF.get(page, "")
     t0 = time.time()
     while (time.time() - t0) * 1000 < timeout:

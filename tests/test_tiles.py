@@ -1,5 +1,4 @@
-"""Vector-tile rendering (add_data(render="mvt")): the tile read (ParquetSource.tile_mvt,
-DuckDB's ST_AsMVT) and the Map / widget plumbing that serves tiles over the comm."""
+"""Vector tiles (render="mvt"): the tile read (tile_mvt) and serving tiles over the comm."""
 
 import math
 
@@ -50,7 +49,7 @@ def _tile_request(m, z, x, y, source="pts"):
     return reply, buffers
 
 
-# ---- the tile grid ------------------------------------------------------------------------
+# the tile grid
 
 def test_tile_bounds_are_web_mercator():
     assert tile_bounds(0, 0, 0) == pytest.approx((-180, -85.0511, 180, 85.0511), abs=1e-4)
@@ -63,7 +62,7 @@ def test_tile_bounds_are_web_mercator():
     assert math.isclose(tile_bounds(3, 4, 4)[3], 0.0, abs_tol=1e-12)
 
 
-# ---- the tile read ------------------------------------------------------------------------
+# the tile read
 
 def test_tile_conserves_features_and_carries_both_layers(gdal, tmp_path):
     m = Map()
@@ -90,8 +89,7 @@ def test_empty_tile_is_a_valid_empty_mvt(gdal, tmp_path):
 
 
 def test_a_feature_geos_cannot_encode_does_not_blank_the_tile(gdal, tmp_path):
-    # snapping this (valid) polygon to the tile grid makes GEOS throw inside ST_AsMVTGeom;
-    # that used to fail the WHOLE tile, which the widget draws as an empty square
+    # snapping this valid polygon to the tile grid makes GEOS throw inside ST_AsMVTGeom
     from pathlib import Path
 
     import polars as pl
@@ -115,9 +113,7 @@ def test_a_feature_geos_cannot_encode_does_not_blank_the_tile(gdal, tmp_path):
 
 
 def test_a_zero_length_line_does_not_blank_the_tile(gdal, tmp_path):
-    # a line whose points all coincide (a vessel's two identical AIS positions) has an
-    # empty centroid, stored as NULL; DuckDB spatial's ST_AsMVTGeom misreads a NULL that
-    # shares a vector with real geometries, which used to fail the whole tile
+    # a zero-length line has a NULL centroid, which ST_AsMVTGeom misreads beside real ones
     import polars as pl
 
     from mapso.simplification import NoSimplification
@@ -159,7 +155,7 @@ def test_centroids_belong_to_exactly_one_tile(gdal, tmp_path):
     assert total == 5_000
 
 
-# ---- the map and the widget ---------------------------------------------------------------
+# the map and the widget
 
 def test_tiled_source_is_a_shared_vector_source_on_the_widget():
     m = Map(render="mvt")
@@ -256,7 +252,7 @@ def test_tiles_are_cached_per_version():
     assert len(calls) == 2
 
 
-# ---- time buckets are shown as buckets ---------------------------------------------------
+# time buckets are shown as buckets
 
 QUAKES = "data/california_earthquakes.parquet"  # 1990-2026: DateTime bucketed by year
 
@@ -271,8 +267,7 @@ def _quakes(render):
 
 
 def test_geojson_shows_a_time_bucket_as_its_label():
-    # an aggregated bin holds the bucket's START: as a timestamp ("2026-01-01 00:00:00") a
-    # tooltip showed a precise time no quake in the bin has. It is shown as the bucket.
+    # an aggregated bin holds the bucket's start, shown as the bucket ("2026"), not a time
     m = _quakes("geojson")
     years = {f["properties"]["DateTime"] for f in m.sources["q"].data_geojson["features"]}
     assert years and all(len(y) == 4 and y.isdigit() for y in years)
@@ -283,8 +278,7 @@ def test_geojson_shows_a_time_bucket_as_its_label():
 
 
 def test_selections_keep_real_timestamps():
-    # the render relation behind get_data_in_bounds reads the same aggregated tile, but it
-    # is data: its timestamps stay timestamps (the label is for display only)
+    # get_data_in_bounds reads the same tile, but its timestamps stay timestamps
     from pathlib import Path
 
     m = Map(render="geojson")

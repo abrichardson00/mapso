@@ -1,15 +1,4 @@
-"""
-Tests for the view-update render cache:
-
-- WORLD regime (render reads the coarsest, most aggregated tile): the layer holds the
-  whole-world dataset, set once; returning to whole-world view re-pushes the cached
-  GeoJSON without a query, and rebuilds it only when the filters changed.
-- DYNAMIC regime (any finer zoom): the layer holds a BUFFERED superset of the viewport;
-  a refetch happens only when the viewport escapes that superset or the zoom moves more
-  than the hysteresis band. Small pans/zooms cost nothing.
-- The bounds selection (data_in_bounds) always tracks the exact current viewport, even
-  when the render push is skipped.
-"""
+"""The view-update render cache: world and dynamic regimes, hysteresis, bounds selection."""
 import pytest
 
 from mapso import synthetic
@@ -22,7 +11,7 @@ from testutil import FixedPlanPolicy
 
 @pytest.fixture
 def agg_map():
-    # fixed pyramid (policy min 0 -> clamped to the MIN_ZOOM_SIMPLIFIED floor 4, max 8)
+    # fixed pyramid: min 0 clamped to the MIN_ZOOM_SIMPLIFIED floor, max 8
     df = synthetic.clustered_points(n=2000, clusters=6)
     m = Map(render="geojson", render_buffer_fraction=0.2, zoom_hysteresis=1.0)
     m.add_data("pts", df, storage="geoparquet", selected_by=["bounds"],
@@ -33,7 +22,7 @@ def agg_map():
 
 
 class Counters:
-    """Count source.plan_render (fetch planning: count scans) and widget set_data pushes."""
+    """Count source.plan_render calls and widget set_data pushes."""
 
     def __init__(self, m, src):
         self.plan = 0
@@ -110,8 +99,7 @@ def test_zoom_hysteresis(agg_map):
     view(m, zoom, -30, 30, 40, 70)
     assert c.plan == 1
 
-    # half a level deeper (bounds shrink toward the centre): inside the hysteresis
-    # band AND inside the buffered bounds -> no refetch
+    # half a level deeper, inside the hysteresis band and the buffer -> no refetch
     view(m, zoom + 0.5, -17.5, 40, 22.5, 60)
     assert c.plan == 1
 
@@ -121,11 +109,8 @@ def test_zoom_hysteresis(agg_map):
 
 
 def test_budget_downgraded_plan_refetches_on_zoom_in(agg_map):
-    # Past the pyramid top every zoom maps to the same "full-res" level, so the level test
-    # alone never refetches there. But the feature budget can downgrade a full-res render
-    # to a tile (a dense, wide viewport); zooming in shrinks the viewport, so the raw read
-    # may now fit - the cache must notice the stored plan is not what the zoom implies.
-    # (Overture buildings over London stayed on the z12 tile all the way to z19.)
+    # past the pyramid top the matched level never changes, but a budget-downgraded
+    # plan must still refetch when zooming in
     m, src = agg_map, agg_map.sources["pts"]
     c = Counters(m, src)
     zoom = src.max_zoom_simplified + 1.5  # full-res zoom
@@ -158,8 +143,7 @@ def test_min_zoom_floor_clamps_pyramid_and_extends_world_regime(agg_map):
     m, src = agg_map, agg_map.sources["pts"]
     # the fixture's fixed policy asks for min_zoom=0; the config floor must raise it
     assert src.min_zoom_simplified == MIN_ZOOM_SIMPLIFIED
-    # the world (coarsest-tile) regime therefore covers everything below the floor and the
-    # one tile step above it (the step is a tuning knob, so it is read, not pinned)
+    # so the world regime covers everything below the floor and one tile step above it
     top_of_world = MIN_ZOOM_SIMPLIFIED + ZOOM_SIMPLIFICATION_STEP
     assert src.renders_coarsest_tile(MIN_ZOOM_SIMPLIFIED - 0.1)
     assert src.renders_coarsest_tile(top_of_world - 0.1)
@@ -172,8 +156,7 @@ def test_min_zoom_floor_clamps_pyramid_and_extends_world_regime(agg_map):
 
 
 def test_pyramid_floor_not_applied_when_pyramid_does_not_reach_it():
-    # sparse data + a shallow fixed pyramid (max 2 < floor 4): the floor would leave an
-    # empty pyramid, so it stays off and the pyramid keeps its own start
+    # a pyramid topping out below the floor keeps its own start
     df = synthetic.uniform_points(n=40, bbox=(-10, 35, 30, 65))
     m = Map(render="geojson")
     m.add_data("d", df, storage="geoparquet", simplification=FixedPlanPolicy(min_zoom=0, max_zoom=2))
@@ -185,9 +168,8 @@ def test_pyramid_floor_not_applied_when_pyramid_does_not_reach_it():
 
 
 def test_zoom_change_without_plan_change_does_not_refetch():
-    # a no-simplification source renders the same full-res data at every zoom, so a zoom
-    # move beyond the hysteresis band must NOT refetch identical data. (Sparse data so the
-    # clustering deepener adds no tile: then the source truly has no coarsest tile.)
+    # a no-simplification source renders the same data at every zoom: no refetch on zoom
+    # (sparse, so the clustering deepener adds no tile)
     df = synthetic.uniform_points(n=40, bbox=(-10, 35, 30, 65))
     m = Map(render="geojson", render_buffer_fraction=0.2, zoom_hysteresis=1.0)
     m.add_data("d", df, storage="geoparquet", simplification=NoSimplification())
@@ -217,9 +199,7 @@ def test_world_reentry_pushes_cached_geojson(agg_map):
     view(m, zoom, -30, 30, 40, 70)
     assert c.plan == 1
 
-    # zoom out to the world regime: the layer is re-set from the cached world GeoJSON -
-    # no query, no plan, and the cached object is pushed verbatim (the circle layer
-    # renders from the centroid source)
+    # zoom out to the world regime: the cached world GeoJSON is pushed, no query
     assert src.renders_coarsest_tile(1.0)
     view(m, 1.0, -180, -85, 180, 85)
     assert c.plan == 1
@@ -239,8 +219,7 @@ def test_world_cache_rebuilt_when_filters_change(agg_map):
     view(m, zoom, -30, 30, 40, 70)
     assert c.plan == 1
 
-    # narrow the filter while zoomed in: the dynamic view re-fetches, but the cached
-    # world GeoJSON (built before the filter existed) is now stale
+    # narrow the filter while zoomed in: the cached world GeoJSON is now stale
     flt = next(iter(m.filters["pts"].values()))
     m._update_filter_property("pts", flt.name, {"selected": ["alpha"]})
     assert c.plan == 2  # _rerender_source re-fetched the dynamic view
@@ -282,14 +261,12 @@ def test_bounds_selection_tracks_actual_viewport_when_render_skipped(agg_map):
     c = Counters(m, src)
     zoom = dynamic_zoom(src)
 
-    # whole-world viewport at a dynamic zoom; the buffer is the whole world, so any
-    # subsequent viewport is "inside" it and the render push is skipped
+    # whole-world viewport at a dynamic zoom: every later viewport is inside the buffer
     view(m, zoom, -180, -85, 180, 85)
     n_first = int(m.get_data_in_bounds("pts", full_resolution=False).pl()["n_geoms_aggregated"].sum())
     assert n_first == 2000  # aggregation conserves the feature count
 
-    # pan to the western half: no refetch, but the bounds selection tracks the new
-    # (smaller) viewport exactly
+    # pan to the western half: no refetch, but the bounds selection follows
     view(m, zoom, -180, -85, 0, 85)
     assert c.plan == 1
     n_second = int(m.get_data_in_bounds("pts", full_resolution=False).pl()["n_geoms_aggregated"].sum())

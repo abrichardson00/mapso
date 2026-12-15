@@ -20,7 +20,7 @@ class HeatmapLayer(PointLayer):
         self.properties['weight'] = {
             'value' : 4,
             'by' : None,
-            'to_maplibre_property' : self.make_heatmap_weight_property  # (colormap, color_by_col)
+            'to_maplibre_property' : self.make_heatmap_weight_property
         }
 
     def make_maplibre_color_property(self, colormap, color_by_col):
@@ -38,7 +38,7 @@ class HeatmapLayer(PointLayer):
         color_property = [
             'interpolate',
             ['linear'],
-            ['heatmap-density']  # ['*', ['get', color_by_col], ['get', 'n_geoms_aggregated'] if color_by_col != 'n_geoms_aggregated' else 1, ['heatmap-density']]
+            ['heatmap-density']
         ] + [
             item for pair in paired_list for item in pair
         ]
