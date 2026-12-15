@@ -1,0 +1,135 @@
+"""
+The vector-tile read: one MVT per (z, x, y), encoded with DuckDB spatial's ``ST_AsMVT``.
+
+A tile is the viewport render with the tile's bounds as the viewport. It carries two
+layers: ``features``, and ``centroids`` (one point per feature, for circle and text
+layers).
+"""
+
+from __future__ import annotations
+
+import math
+
+from mapso.logs import LOGGER
+from mapso.map.config import MVT_BUFFER, MVT_EXTENT, TILE_FEATURE_BUDGET
+from mapso.map.helpers import ensure_spatial
+from mapso.map.sources.parquet.storage import bbox_sql_from_numbers
+
+FEATURES_LAYER = "features"
+CENTROIDS_LAYER = "centroids"
+
+def _as_mvt_geom(geom_sql: str, envelope: str, buffer: int) -> str:
+    """ST_AsMVTGeom, never handed a NULL.
+
+    DuckDB spatial 1.5.6 misreads a NULL geometry sharing a vector with real ones and
+    fails the whole tile; a WHERE doesn't help, as the projection can run first.
+    """
+    return (f"CASE WHEN ({geom_sql}) IS NOT NULL THEN "
+            f"ST_AsMVTGeom({geom_sql}, {envelope}, {MVT_EXTENT}, {buffer}, true) END")
+
+
+# render bookkeeping, not sent as tile properties (geom_type is: sublayers filter on it)
+_INTERNAL_COLUMNS = {"geom", "geometry", "centroid", "centroid_lng", "centroid_lat",
+                     "lon_bin", "lat_bin", "geom_family", "xmin", "xmax", "ymin", "ymax"}
+
+# the property types ST_AsMVT accepts as they are; anything else is cast
+_MVT_NATIVE_TYPES = {"VARCHAR", "FLOAT", "DOUBLE", "INTEGER", "BIGINT", "BOOLEAN"}
+_MVT_INTEGER_CASTS = {"TINYINT", "SMALLINT", "UTINYINT", "USMALLINT"}
+_MVT_DOUBLE_CASTS = {"HUGEINT", "UHUGEINT", "UINTEGER", "UBIGINT"}
+
+_TO_MERCATOR = "'EPSG:4326', 'EPSG:3857', always_xy := true"
+
+
+def tile_bounds(z: int, x: int, y: int) -> tuple[float, float, float, float]:
+    """(west, south, east, north) of web-mercator tile z/x/y, in degrees."""
+    n = 2 ** z
+
+    def lat(row: float) -> float:
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * row / n))))
+
+    return x / n * 360.0 - 180.0, lat(y + 1), (x + 1) / n * 360.0 - 180.0, lat(y)
+
+
+def _property_expr(column: str, type_name: str) -> str:
+    """A SELECT fragment giving `column` as a type ST_AsMVT can encode."""
+    quoted = '"' + column.replace('"', '""') + '"'
+    if type_name in _MVT_NATIVE_TYPES:
+        return quoted
+    if type_name in _MVT_INTEGER_CASTS:
+        return f"CAST({quoted} AS INTEGER) AS {quoted}"
+    if type_name in _MVT_DOUBLE_CASTS or type_name.startswith("DECIMAL"):
+        return f"CAST({quoted} AS DOUBLE) AS {quoted}"
+    # dates and timestamps as ISO text, the same values the GeoJSON path shows
+    return f"CAST({quoted} AS VARCHAR) AS {quoted}"
+
+
+class TileMixin:
+    """Expects on ``self``: ``con`` plus the RenderMixin methods."""
+
+    def tile_mvt(self, z: int, x: int, y: int, filter_sql_string: str = "", weight_sql: str = "1.0",
+                 full_res_filter_sql: str | None = None, budget: int = TILE_FEATURE_BUDGET,
+                 layers: tuple[str, ...] = (FEATURES_LAYER, CENTROIDS_LAYER),
+                 columns=None) -> bytes:
+        """The MVT bytes of tile z/x/y under the given filters (an empty tile is valid).
+
+        `budget` caps the features in one tile: a dense tile steps to a coarser level.
+        `layers` and `columns` trim the tile for a static export (n_geoms_aggregated and
+        geom_type are always kept).
+        """
+        ensure_spatial(self.con)  # ST_AsMVT, ST_Transform
+        west, south, east, north = tile_bounds(z, x, y)
+        # read past the edge by ST_AsMVTGeom's buffer, so crossing features are included
+        pad = MVT_BUFFER / MVT_EXTENT
+        dx, dy = (east - west) * pad, (north - south) * pad
+        bbox = bbox_sql_from_numbers(west - dx, max(south - dy, -90.0), east + dx, min(north + dy, 90.0))
+
+        plan = self.plan_render(z, bbox, filter_sql_string, full_res_filter_sql, budget=budget)
+        rel = self.build_relation(*plan, bbox, filter_sql_string, weight_sql, full_res_filter_sql,
+                                  geometry="geom", labels=True)
+
+        keep = None if columns is None else {*columns, "n_geoms_aggregated", "geom_type"}
+        props = [_property_expr(c, str(t)) for c, t in zip(rel.columns, rel.types, strict=True)
+                 if c not in _INTERNAL_COLUMNS and (keep is None or c in keep)]
+        props_sql = ", ".join(props) + "," if props else ""
+        envelope = f"ST_Extent(ST_TileEnvelope({int(z)}, {int(x)}, {int(y)}))"
+        mvt_args = f"{MVT_EXTENT}, 'geom'"
+        # snapping to the tile grid can make a polygon invalid and GEOS throw; TRY keeps
+        # that to one feature, retried made valid
+        mercator = f"ST_Transform(geom, {_TO_MERCATOR})"
+        mvt_geom = (
+            f"coalesce("
+            f"TRY({_as_mvt_geom(mercator, envelope, MVT_BUFFER)}), "
+            # ST_AsMVT rejects the collections ST_MakeValid can return
+            f"TRY({_as_mvt_geom(f'ST_CollectionExtract(ST_MakeValid({mercator}), ST_Dimension(geom) + 1)', envelope, MVT_BUFFER)}))"
+        )
+        centroid = f"ST_Transform(ST_Point(centroid_lng, centroid_lat), {_TO_MERCATOR})"
+        parts = []
+        if FEATURES_LAYER in layers:
+            parts.append(f"""(SELECT ST_AsMVT(features, '{FEATURES_LAYER}', {mvt_args}) FROM features
+                 WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom))""")
+        if CENTROIDS_LAYER in layers:
+            parts.append(f"""(SELECT ST_AsMVT(centroids, '{CENTROIDS_LAYER}', {mvt_args}) FROM centroids
+                    WHERE geom IS NOT NULL)""")
+        if not parts:
+            raise ValueError(f"layers must name {FEATURES_LAYER!r} and/or {CENTROIDS_LAYER!r}, not {layers!r}")
+        sql = f"""
+            WITH f AS ({rel.sql_query()}),
+            features AS (
+                SELECT {props_sql}
+                    {mvt_geom} AS geom
+                FROM f
+            ),
+            centroids AS (
+                SELECT {props_sql}
+                    {_as_mvt_geom(centroid, envelope, 0)} AS geom
+                FROM f
+                -- half-open, so a centroid on a tile edge belongs to exactly one tile
+                WHERE centroid_lng >= {west} AND centroid_lng < {east}
+                  AND centroid_lat > {south} AND centroid_lat <= {north}
+            )
+            SELECT {" || ".join(parts)}
+        """
+        tile = self.con.sql(sql).fetchone()[0]
+        LOGGER.debug("tile %s %s/%s/%s: %s bytes from %s", getattr(self, "name", "?"), z, x, y,
+                     len(tile or b""), plan[0])
+        return bytes(tile or b"")

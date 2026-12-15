@@ -1,0 +1,50 @@
+# The gallery on the docs' landing page (docs/index.md): one [[example]] per picture, in
+# the order they are stacked (the first is in front).
+#
+#   id        names the pictures: docs/assets/gallery/{id}-light.jpg and {id}-dark.jpg
+#   notebook  the example in examples/ the pictures are taken from
+#   title     the panel's heading
+#   blurb     a sentence or two on what the example shows
+#   bounds    the view to picture, (west, south, east, north): every example notebook has a
+#             cell printing its map's current view in exactly this form ("View bounds")
+#   link      optional: a docs page (e.g. "examples/vessels/dashboard.md") or a URL;
+#             default, the notebook on GitHub
+#   link_text optional: the link's label
+#   map       optional: which map of the notebook to picture, counting from 0 (default 0)
+#   pixel_ratio optional: draw the map this many times smaller and denser (default 1.5),
+#             so circles and lines come out bigger against the map. The picture is shrunk
+#             to about 500 px wide in the gallery, where thin, faint marks drawn at 1 vanish
+#
+# The pictures are taken by scripts/gallery.py (the docs build runs it) ONLY when they are
+# missing: delete an example's two .jpg files to take them again, e.g. after changing its
+# bounds. An example with no pictures yet is left out of the gallery.
+
+[[example]]
+id = "earthquakes"
+notebook = "08_earthquakes.py"
+title = "California earthquakes"
+blurb = """64000 earthquakes, filters on time and magnitude, and  \
+selections by viewport, drawn polygon or click - all running in your \
+browser."""
+bounds = [-132.1616, 31.6618, -106.0669, 42.2362]
+link = "examples/earthquakes/dashboard.md"
+link_text = "Open the dashboard"
+
+[[example]]
+id = "vessels"
+notebook = "17_vessel_trajectories.py"
+title = "Vessel trajectories"
+blurb = """Vessel positions in US waters as of 6th June 2023. Click one \
+to fetch its five days prior of AIS from a remote parquet file and draw it on a dynamic layer."""
+bounds = [-96.6709, 27.0679, -87.7266, 31.4889]
+link = "examples/vessels/dashboard.md"
+link_text = "Open the dashboard"
+
+[[example]]
+id = "population"
+notebook = "10_population.py"
+title = "Australia's population grid"
+blurb = """13 million population cells, built once into a zoom pyramid so every zoom stays \
+fast. Draw a polygon to count the people inside it: an exact sum over every cell, \
+however many millions."""
+bounds = [83.6231, -47.355, 182.1624, 1.9532]

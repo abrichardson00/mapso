@@ -1,148 +1,480 @@
-/* Font imports (add at the very top) */
-@import url('https://fonts.googleapis.com/css2?family=Source+Sans+Pro:wght@400;500;600;700&family=Source+Code+Pro:wght@400;500&display=swap');
+/* The docs site: Zensical's default theme, with mapso's accent (tokens.css, shared with
+   the marimo-studio views) in place of its indigo. Keep this file small - anything the
+   views must match belongs in tokens.css. */
 
-/* Root font configuration */
-:root {
-  --md-text-font: "Source Sans Pro";
-  --md-code-font: "Source Code Pro";
-}
+/* marimo's heading font (tokens.css: --brand-font-heading). Zensical's theme.font loads
+   the text and code fonts only. An @import must come before every other rule. */
+@import url("https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap");
 
-/* Apply fonts */
-body {
-  font-family: var(--md-text-font), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
-
-code, kbd, pre {
-  font-family: var(--md-code-font), "Courier New", monospace;
-}
-
-
-[data-md-color-scheme="default"] {
-  /* Core color palette */
-  --theme-primary: #ffffff;
-  --theme-primary-dark: #323232;
-  --theme-accent: #ff5722;
-  --theme-text: #000000;
-  --theme-text-secondary: #2b2b2b;
-  --theme-text-tertiary: #717070;
-  --theme-text-muted: #999898;
-  --theme-bg: #ffffff;
-  --theme-bg-light: #f5f5f5;
-  --theme-bg-lighter: #fafafa;
-  --theme-bg-lightest: #fcfcfc;
-  --theme-border: #e0e0e0;
-  --theme-code-bg: #f5f5f5;
-  --theme-code-fg: #333333;
-  
-  /* MkDocs Material variables */
-  --md-primary-fg-color: var(--theme-primary);
-  --md-primary-fg-color--light: var(--theme-primary);
-  --md-primary-fg-color--dark: var(--theme-primary-dark);
-  --md-accent-fg-color: var(--theme-accent);
-  --md-typeset-a-color: var(--theme-accent);
-  --md-default-fg-color: var(--theme-text);
-  --md-default-fg-color--light: var(--theme-text-secondary);
-  --md-default-fg-color--lighter: var(--theme-text-tertiary);
-  --md-default-fg-color--lightest: var(--theme-text-muted);
-  --md-default-bg-color: var(--theme-bg);
-  --md-default-bg-color--light: var(--theme-bg-light);
-  --md-default-bg-color--lighter: var(--theme-bg-lighter);
-  --md-default-bg-color--lightest: var(--theme-bg-lightest);
-  --md-code-bg-color: var(--theme-code-bg);
-  --md-code-fg-color: var(--theme-code-fg);
-}
-
+:root,
+[data-md-color-scheme="default"],
 [data-md-color-scheme="slate"] {
-  /* Core color palette */
-  --theme-primary: #181c1a;
-  --theme-primary-light: #e3e3e3;
-  --theme-accent: #ff6e40;
-  --theme-text: #ffffff;
-  --theme-text-secondary: #cccccc;
-  --theme-text-tertiary: #999999;
-  --theme-text-muted: #666666;
-  --theme-bg: #181c1a;
-  --theme-bg-light: #181c1a;
-  --theme-bg-lighter: #2e2e2e;
-  --theme-bg-lightest: #383838;
-  --theme-border: #404040;
-  --theme-code-bg: #2d2d2d;
-  --theme-code-fg: #e0e0e0;
-  --theme-dropdown-bg: #1a1a1a;
-  
-  /* MkDocs Material variables */
-  --md-primary-fg-color: var(--theme-primary);
-  --md-primary-fg-color--light: var(--theme-primary-light);
-  --md-primary-fg-color--dark: var(--theme-primary);
-  --md-accent-fg-color: var(--theme-accent);
-  --md-typeset-a-color: var(--theme-accent);
-  --md-default-fg-color: var(--theme-text);
-  --md-default-fg-color--light: var(--theme-text-secondary);
-  --md-default-fg-color--lighter: var(--theme-text-tertiary);
-  --md-default-fg-color--lightest: var(--theme-text-muted);
-  --md-default-bg-color: var(--theme-bg);
-  --md-default-bg-color--light: var(--theme-bg-light);
-  --md-default-bg-color--lighter: var(--theme-bg-lighter);
-  --md-default-bg-color--lightest: var(--theme-bg-lightest);
-  --md-code-bg-color: var(--theme-code-bg);
-  --md-code-fg-color: var(--theme-code-fg);
+  --md-primary-fg-color: var(--brand-accent);
+  --md-primary-fg-color--light: var(--brand-accent);
+  --md-primary-fg-color--dark: var(--brand-accent);
+  --md-primary-bg-color: var(--brand-on-accent);
+  --md-accent-fg-color: var(--brand-accent);
+  --md-accent-fg-color--transparent: var(--brand-accent-light);
+  --md-typeset-a-color: var(--brand-accent);
 }
 
-/* Custom heading styles */
-h1 {
-  font-weight: 700;
-  letter-spacing: -0.02em;
+/* links in dark mode: Zensical sets their colour per built-in primary colour
+   ([data-md-color-scheme=slate][data-md-color-primary=indigo] is a blue), which outranks
+   the rule above */
+[data-md-color-scheme="slate"][data-md-color-primary] {
+  --md-typeset-a-color: var(--brand-accent);
 }
 
-/* Remove shadow */
-.md-header {
+/* the landing page: the gallery takes the page's full width, everything else (title,
+   feature list, sections) a narrower measure, no wider than the gallery looks - the
+   stack and its panel leave space at the sides, and full-width text ran past both */
+.md-content__inner:has(.mapso-gallery) > :not(.mapso-gallery, .md-content__button) {
+  max-width: var(--mapso-landing-measure, 44rem);
+  margin-inline: auto;
+}
+
+/* the landing page has no "view source" button, and no permalink on its title */
+.md-content__inner:has(.mapso-gallery) > .md-content__button,
+.mapso-hero .headerlink {
+  display: none;
+}
+
+/* headings in marimo's heading font, as in a notebook's markdown */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4 {
+  font-family: var(--brand-font-heading);
+}
+
+/* ---- home page hero ------------------------------------------------------------------ */
+
+/* the "mapso" title's font: any font-family list. A web font must be loaded too (an
+   @import above, like Lora's). For now it is the headings' font (Lora). */
+:root {
+  --mapso-title-font: var(--brand-font-heading);
+}
+
+/* no line under the header and tabs: Zensical draws it as a 1px shadow (and a stronger
+   one once the page scrolls) */
+.md-header,
+.md-header--shadow {
   box-shadow: none;
 }
 
-/* Code block styling */
-.highlight {
-  border-radius: 8px;
+/* the site name in the header, top left, in the same font */
+.md-header__title .md-header__topic:first-child .md-ellipsis {
+  font-family: var(--mapso-title-font);
+  font-weight: 700;
 }
 
-/* Header elements */
-.md-header__button,
-.md-logo,
-.md-header__title,
-.md-header__title .md-header__ellipsis,
-.md-header__topic,
-.md-tabs__link,
-.md-nav__link {
-  color: var(--theme-text) !important;
+.mapso-hero {
+  margin: 0 auto 1.5rem;
+  text-align: center;
 }
 
-/* Active/hover states */
-.md-tabs__link--active,
-.md-nav__link--active {
-  color: var(--theme-accent) !important;
+.md-typeset .mapso-hero h1 {
+  margin: 0;
+  font-family: var(--mapso-title-font);
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--md-default-fg-color);
 }
 
-/* Search bar */
-.md-search__input {
-  background-color: var(--theme-code-bg) !important;
-  color: var(--theme-text) !important;
-  border: 1px solid var(--theme-border) !important;
+.md-typeset .mapso-hero p {
+  max-width: 40rem;
+  margin: 0.2rem auto 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--md-default-fg-color--light);
 }
 
-.md-search__input::placeholder {
-  color: var(--theme-text-tertiary) !important;
+/* Zensical's primary button takes --md-primary-fg-color/--md-primary-bg-color, which
+   is the accent and its text colour above; the plain one keeps the default ink */
+.md-typeset .md-button {
+  border-radius: var(--brand-radius);
 }
 
-.md-search__icon {
-  color: var(--theme-text-secondary) !important;
+/* ---- example gallery (javascripts/gallery.js) ----------------------------------------
+   A stack of pictures with the front one centred and the others fanned out behind it to
+   either side (--d: a card's signed distance from the front, --ad: its absolute value),
+   and a panel on the right naming the front one. One column on narrow screens. */
+
+.mapso-gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(13rem, 1fr);
+  align-items: center;
+  gap: 1.5rem 2rem;
+  margin: 0 0 2rem;
+  /* room for the cards fanned out past the front one's edges */
+  padding: 0.5rem 0;
 }
 
-/* Search results dropdown - needs scheme-specific handling */
-[data-md-color-scheme="default"] .md-search__output {
-  background-color: var(--theme-bg) !important;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1) !important;
+.mapso-gallery:not(.is-ready) {
+  min-height: 18rem;
 }
 
-[data-md-color-scheme="slate"] .md-search__output {
-  background-color: var(--theme-dropdown-bg) !important;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.5) !important;
+.mapso-gallery__stage {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  /* the front card's size; the fanned ones stick out to the sides by --spread each */
+  width: 72%;
+  margin-inline: auto;
+  --spread: 14%;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.mapso-gallery__card {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  overflow: hidden;
+  background: var(--md-default-bg-color);
+  cursor: pointer;
+  box-shadow: 0 0.6rem 1.6rem rgb(0 0 0 / 0.18);
+  transform: translateX(calc(var(--d, 0) * var(--spread)))
+    scale(calc(1 - var(--ad, 0) * 0.12));
+  filter: brightness(calc(1 - var(--ad, 0) * 0.18)) saturate(calc(1 - var(--ad, 0) * 0.3));
+  transition:
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 0.45s,
+    opacity 0.3s,
+    box-shadow 0.2s,
+    border-color 0.2s;
+}
+
+.mapso-gallery__card:not(.is-front):hover {
+  filter: brightness(calc(1 - var(--ad, 0) * 0.08));
+}
+
+.mapso-gallery__card.is-front:hover,
+.mapso-gallery__card:focus-visible {
+  border-color: var(--brand-accent);
+  outline: none;
+}
+
+.mapso-gallery__card.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mapso-gallery__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* the picture for the page's scheme (Zensical sets it on <body>) */
+.mapso-gallery__img--dark,
+[data-md-color-scheme="slate"] .mapso-gallery__img--light {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] .mapso-gallery__img--dark {
+  display: block;
+}
+
+.mapso-gallery__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.md-typeset .mapso-gallery__title {
+  margin: 0 0 0.4rem;
+  font-family: var(--brand-font-heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset .mapso-gallery__blurb {
+  margin: 0 0 0.9rem;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .mapso-gallery__link {
+  margin: 0;
+  padding: 0.35em 1.1em;
+  font-size: 0.75rem;
+}
+
+.mapso-gallery__text.is-changing {
+  animation: mapso-gallery-in 0.35s ease-out;
+}
+
+@keyframes mapso-gallery-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.3rem);
+  }
+}
+
+.mapso-gallery__nav {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.md-typeset .mapso-gallery__count {
+  margin: 0;
+  min-width: 2.5rem;
+  text-align: center;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-default-fg-color--light);
+}
+
+.mapso-gallery__arrow {
+  width: 1.8rem;
+  height: 1.8rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 50%;
+  background: none;
+  color: var(--md-default-fg-color);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.mapso-gallery__arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mapso-gallery__arrow:not(:disabled):hover,
+.mapso-gallery__arrow:focus-visible {
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
+  outline: none;
+}
+
+@media screen and (max-width: 44.9375em) {
+  .mapso-gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mapso-gallery__stage {
+    width: 80%;
+    --spread: 10%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mapso-gallery__card,
+  .mapso-gallery__text.is-changing {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* ---- feature list (the landing page) ------------------------------------------------- */
+
+.md-typeset .mapso-features li {
+  margin-bottom: 0.6em;
+}
+
+/* ---- cards (the examples page) ------------------------------------------------------- */
+
+.md-typeset .grid.cards > ul > li {
+  border-radius: var(--brand-radius);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--brand-accent);
+  box-shadow: none;
+}
+
+/* ---- full-screen example (docs/examples/earthquakes.md) -----------------------------
+   The Studio dashboard fills the window below the sticky header and tabs, which stay:
+   the page drops its title, sidebars, footer and content padding, and the iframe takes
+   the rest of the viewport. The header and tabs are each 2.4rem; under 76.25em the tabs
+   are hidden and the header is all there is. */
+
+.md-main__inner:has(.mapso-fullscreen) {
+  max-width: none;
+  margin: 0;
+}
+
+.md-content__inner:has(.mapso-fullscreen) {
+  margin: 0;
+  padding: 0;
+}
+
+/* no breadcrumbs ("Overview › Examples") above an example app: the Examples tab is
+   already the way back, and they would push the frame past the bottom of the window */
+.md-main:has(.mapso-fullscreen) .md-path {
+  display: none;
+}
+
+.md-content__inner:has(.mapso-fullscreen)::before,
+.md-content__inner:has(.mapso-fullscreen) > h1,
+.md-content__inner:has(.mapso-fullscreen) > .md-content__button {
+  display: none;
+}
+
+/* the iframe is an inline element: no baseline gap under it */
+.md-typeset .mapso-fullscreen {
+  vertical-align: top;
+}
+
+body:has(.mapso-fullscreen) .md-footer {
+  display: none;
+}
+
+.mapso-fullscreen {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 2.4rem);
+  border: 0;
+}
+
+@media screen and (min-width: 76.25em) {
+  .mapso-fullscreen {
+    height: calc(100dvh - 4.8rem);
+  }
+}
+
+/* ---- tab menus (javascripts/tab-menus.js) -------------------------------------------
+   A tab with a menu (Examples) lists its section's pages on hover or keyboard focus.
+   The tab bar scrolls sideways, and its list has `contain: content` (paint containment)
+   and a mask-image (the scroll fade at its edges): each of them clips the menu. The bar
+   has room for every tab at the widths that show tabs (76.25em and up), so it needs
+   none of them. */
+
+.md-tabs,
+.md-tabs__list {
+  overflow: visible;
+}
+
+.md-tabs__list {
+  contain: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.mapso-tab--menu {
+  position: relative;
+}
+
+.mapso-tab--menu > .md-tabs__link::after {
+  content: "";
+  display: inline-block;
+  width: 0.3rem;
+  height: 0.3rem;
+  margin: 0 0 0.15rem 0.4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+
+.mapso-tab-menu {
+  position: absolute;
+  top: 100%;
+  left: -0.6rem;
+  z-index: 10;
+  min-width: 12rem;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  background: var(--md-default-bg-color);
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 0.12);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-0.2rem);
+  transition: opacity 0.12s, transform 0.12s, visibility 0s 0.12s;
+}
+
+.mapso-tab--menu:hover > .mapso-tab-menu,
+.mapso-tab--menu:focus-within > .mapso-tab-menu {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.mapso-tab-menu a {
+  display: block;
+  padding: 0.45rem 0.7rem;
+  border-radius: calc(var(--brand-radius) - 0.15rem);
+  color: var(--md-default-fg-color);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.mapso-tab-menu a:hover,
+.mapso-tab-menu a:focus-visible {
+  color: var(--brand-accent);
+  background: var(--brand-accent-light);
+}
+
+.mapso-tab-menu a.active {
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+/* a topic (a subsection): a chevron, and its pages flying out to the right */
+.mapso-tab-menu__item--topic {
+  position: relative;
+}
+
+.mapso-tab-menu a.mapso-tab-menu__topic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mapso-tab-menu a.mapso-tab-menu__topic::after {
+  content: "";
+  width: 0.3rem;
+  height: 0.3rem;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  opacity: 0.6;
+}
+
+.mapso-tab-submenu {
+  position: absolute;
+  top: -0.3rem;
+  left: 100%;
+  min-width: 13rem;
+  margin: 0 0 0 0.2rem;
+  padding: 0.3rem;
+  list-style: none;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: var(--brand-radius);
+  background: var(--md-default-bg-color);
+  box-shadow: 0 0.4rem 1.2rem rgb(0 0 0 / 0.12);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s, visibility 0s 0.12s;
+}
+
+/* a bridge over the gap, so moving the pointer to the submenu doesn't close it */
+.mapso-tab-submenu::before {
+  content: "";
+  position: absolute;
+  inset: 0 100% 0 -0.5rem;
+}
+
+.mapso-tab-menu__item--topic:hover > .mapso-tab-submenu,
+.mapso-tab-menu__item--topic:focus-within > .mapso-tab-submenu {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s;
 }

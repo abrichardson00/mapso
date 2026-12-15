@@ -1,73 +1,89 @@
-# Overview
+---
+hide:
+  - navigation
+  - toc
+---
 
-A map widget for rendering larger-than-memory(?) datasets in a few lines
+<div class="mapso-hero" markdown>
 
-=== "example1"
+# mapso
 
-    === "map"
-        yo
+A map widget for python with its own in-process DuckDB tile server.
 
-    === "code"
-        ```python
-        import polars as pl
-        from map_package.ui.marimo import Map
+</div>
 
-        population_df = pl.read_csv('path/to/my/dataset.csv')
+<!-- the example gallery: javascripts/gallery.js renders it from
+     assets/gallery/gallery.json (scripts/gallery.py writes it from docs/gallery.toml) -->
+<div class="mapso-gallery" data-src="assets/gallery/gallery.json"></div>
 
-        map = Map()  # <- hosts a tile server on localhost on a seperate thread 
-        map.add_data('population', population_df) 
-        map.add_layer('circle', 'population')
-        map
-        ```
+## Features
 
-=== "example2"
-
-    === "map"
-        mamma
-
-    === "code"
-        ```python
-        import polars as pl
-        from map_package.ui.marimo import Map
-
-        population_df = pl.read_csv('path/to/my/dataset.csv')
-
-        map = Map()  # <- hosts a tile server on localhost on a seperate thread 
-        map.add_data('population', population_df) 
-        map.add_layer('circle', 'population')
-        map
-        ```
-
-map_package dynamically serves datasets as vector tiles from an in-process DuckDB database. 
-
-When used in a Marimo notebooks, one can interact with the map in a range of ways:
-
-- query data from the map (returned as Polars dataframes) based on the current view and/or drawn polygon selections.
-- run python cells when certain updates occur (e.g. fetch data + run logic when map view updated)
-- add 'dynamic data sources' whose data can be continually updated (perhaps based on dynamically queried data from another source on the map)
-- add ui elements for [Kepler.gl](https://kepler.gl)-style layer editing (adjusting the colors / thickness)
-- add ui elements for filtering the data
+<div class="mapso-features" markdown>
+- **👍 An [anywidget](https://anywidget.dev).** Works with marimo and
+  [Jupyter](user_guide/jupyter.md) notebooks or [Shiny](user_guide/shiny.md) apps.
+  Support for VS Code, Colab, and more are in the [roadmap](roadmap.md#notebooks-and-apps).
+- **👍 Exportable to WebAssembly[*](roadmap.md#webassembly).** Export a built map as a
+  static page - Python, DuckDB and mapso can run in the reader's browser, with no server
+  behind it. 
+- **👍 Query the map.** Get the rows under a click, inside a drawn polygon or in the
+  viewport, as lazy DuckDB relations (dataframes via `.pl()` / `.df()`).
+- **👍 Dynamic layers.** Layers whose data you replace from Python whenever you like, e.g. updated when certain layers are clicked.
+- **👍 Controls.** Synced widgets to restyle layers (colour, palette, size,
+  layer type) and filter them (histograms you drag across to pick a range, category lists) - the same state in
+  every view of the map.
+- **👍 Big datasets, many formats.** Provide a dataframe, file (parquet, CSV, GeoJSON, anything GDAL reads), SQL query or an ibis table. It is built once into a
+  zoom pyramid of parquet files (live on disk, not memory), and only the tiles in view are read and sent to the browser.
+  Specify extra partitions for the build if further optimization is needed.
+- **👍 Data needn't live on your machine.** Build from a URL on http or s3/gs/az blob storage. The generated tiles can be stored and read 
+  remotely too, like the [vessel example](examples/vessels/dashboard.md) showcases.
 
 
-Map_package is build on top of Maplibre - specifically the [py-maplibre](https://github.com/eoda-dev/py-maplibregl) wrapper. 
 
+</div>
 
-# Limitations 
+## Getting started
 
-- In Marimo notebooks, if a DynamicSource has it's data set after the layer/filter legend options are created, you need to re-run the cell that creates the options to see the source's columns reflected in the dropdowns etc.
+Install mapso.
 
-- Switching to the app view in Marimo doesn't show the map. Restarting the kernel, switching to app view, and **then** running all cells seems to render the map fine. 
+```bash
+uv add "mapso[marimo]"  # or mapso[jupyter], mapso[shiny], or pip install
+```
 
+Add your data and a layer. With no options, the layer picks its own styling.
 
-# TODOs
+```python
+from mapso.marimo import Map  # or mapso.jupyter / mapso.shiny
 
-## VectorTileSource
+m = Map()
+# a dataframe, a path or glob, a URL (http, s3, gs, az), a SQL query, an ibis table...
+m.add_data("quakes", "earthquakes.parquet", selected_by=["bounds"])
+m.add_circle_layer("quakes")  # can add 'color', 'color_by', 'opacity_by' etc here if you want
+```
 
-Add a vector tile url as an input source, which shows up on the map, but also maintains the current viewed data as a SQL table in DuckDBTileServer. 
+Show the layer controls in a notebook cell (change color, size, opacity etc).
 
-For DuckDBTileServer: 
- - fetch each tile, convert to geojson, then to DuckDB table. Writing probably complicated due to concurrency - maybe need one writing thread and other threads add data to a 'to-write' queue. 
- - Then with each write also re-filter the entire table to be the 'content within the map bounds'? Sounds inefficient, but a good starting point?
- - For this table, dont need to precompute simplified tables. Need logic to handle this being different to the other tables.
- - But otherwise, can serve these tables just the same as other tables
- 
+```python
+m.layer_control()
+```
+
+Show the map in its own notebook cell.
+```python
+m
+```
+
+Query what is in view. In marimo, this cell re-runs every time the map moves.
+
+```python
+m.get_data_in_bounds("quakes").pl()
+```
+
+In Jupyter the reactive logic is less slick, but you can add an output that redraws itself as the map moves (see [Jupyter](user_guide/jupyter.md)).
+
+```python
+m.selection_output("quakes", "viewport")
+```
+
+## Further reading
+
+- [Why another Python map library?](blog/why-mapso.md)
+- [How it works](user_guide/how_it_works.md)

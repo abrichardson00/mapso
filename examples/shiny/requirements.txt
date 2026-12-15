@@ -1,0 +1,23 @@
+# mapso's dependencies, which shinylive installs when the page loads: mapso itself is
+# copied into the app by scripts/export_shinylive.py (it isn't on PyPI yet), so its own
+# requirements aren't seen. Most are shinylive's Pyodide packages; maplibre and
+# pypalettes come from PyPI.
+shinywidgets
+duckdb
+fsspec
+geopandas
+matplotlib
+numpy
+pandas
+polars
+pyarrow
+shapely
+pypalettes
+maplibre==0.3.5
+# maplibre's dependencies: named so the export copies shinylive's builds of them. It
+# copies only the Pyodide packages it can see a need for, and it can't see inside
+# maplibre, which is only installed when the page loads - unnamed, they 404
+anywidget
+branca
+jinja2
+pydantic

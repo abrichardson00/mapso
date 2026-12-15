@@ -1,0 +1,311 @@
+"""
+OvertureSource: Overture Maps data as a map source, without downloading a planet.
+
+Full resolution streams from Overture's own GeoParquet, reading only the part files a
+viewport intersects (per-file bboxes from the STAC catalogue, see catalog.py). Coarse zooms
+come from a local pyramid built once over ``bbox`` by the ordinary cascade. A viewport too
+wide to stream sets ``streaming_blocked`` and falls back to the finest local tile.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass
+from typing import Literal
+
+from duckdb import DuckDBPyConnection
+
+from mapso.logs import LOGGER
+from mapso.map.helpers import ensure_spatial
+from mapso.map.inputs.geometry import GeometrySpec
+from mapso.map.sources.overture.catalog import OvertureCatalog
+from mapso.map.sources.overture.schema import resolve
+from mapso.map.sources.parquet import GeoParquetSource, SourceLayout
+from mapso.map.sources.parquet.storage import WKB
+from mapso.map.sources.source import Source
+from mapso.simplification import DEFAULT_POLICY, SimplificationPolicy
+from mapso.simplification.backends.duckdb import DuckDBBackend
+
+OVERTURE_REMOTE = "__overture_remote__"  # 'full' entry: Overture's files, chosen per viewport
+
+# OvertureStorage fields that change the build; the others only gate reads.
+_BUILD_AFFECTING_STORAGE = ("tiles", "stream_cutoff_zoom")
+
+
+@dataclass(frozen=True)
+class OvertureStorage:
+    """Where each resolution's bytes come from.
+
+    :param full_res: ``'remote'`` streams full resolution from Overture (nothing written
+        locally); ``'local'`` also writes it to parquet, which costs disk but keeps the
+        selective-filter fallback at any viewport width.
+    :param tiles: ``'local'`` builds the zoom pyramid over ``bbox``; ``'none'`` skips it,
+        so every zoom streams (only sensible for a small area).
+    :param stream_cutoff_zoom: the pyramid's top zoom, above which renders stream from
+        Overture. Raise it to trade disk for fewer live reads; ``None`` lets the
+        simplification policy choose.
+    :param max_stream_files: don't stream a viewport intersecting more part files than this.
+    :param max_stream_area: don't stream a viewport wider than this many square degrees
+        (25 is roughly a z8 viewport).
+    """
+    full_res: Literal["remote", "local"] = "remote"
+    tiles: Literal["local", "none"] = "local"
+    stream_cutoff_zoom: int | None = 12
+    max_stream_files: int = 8
+    max_stream_area: float = 25.0
+
+
+class OvertureSource(GeoParquetSource):
+    """An Overture theme as a map source.
+
+    :param name: source name on the map.
+    :param con: the map's DuckDB connection.
+    :param theme: Overture theme, e.g. 'buildings', 'places', 'divisions'.
+    :param type: type within the theme; defaults to the theme's usual one.
+    :param bbox: (west, south, east, north) the local pyramid is built over. Required
+        unless ``storage.tiles == 'none'``.
+    :param release: Overture release id, or 'latest' to resolve the current one.
+    :param storage: see :class:`OvertureStorage`.
+    :param simplification: as for any source; defaults to DensityPolicy.
+    :param persist_parquet_files: keep the pyramid in ``temp/{name}/``, reusable across runs.
+    :param rebuild: ignore a cached pyramid and rebuild it.
+    """
+
+    _persist_full_res = False  # flipped in __init__ when storage.full_res == 'local'
+
+    def __init__(
+        self,
+        name: str,
+        con: DuckDBPyConnection,
+        theme: str,
+        type: str | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        release: str = "latest",
+        storage: OvertureStorage | None = None,
+        simplification: SimplificationPolicy | None = None,
+        persist_parquet_files: bool = True,
+        rebuild: bool = False,
+        render: str = "geojson",
+    ):
+        # skips ParquetSource.__init__, which is the local build pipeline
+        Source.__init__(self, name)
+        self.render = render
+        self.con = ensure_spatial(con)
+        self.layout = SourceLayout()
+        self.storage = storage or OvertureStorage()
+        self._persist_full_res = self.storage.full_res == "local"
+        self.theme, self.type, self._spec = resolve(theme, type)
+        self._policy = simplification or DEFAULT_POLICY()
+        self._backend = DuckDBBackend(con)
+        self._encoding = WKB
+        self.bbox = tuple(bbox) if bbox else None
+        self.streaming_blocked = False
+
+        if self.bbox is None and self.storage.tiles == "local":
+            raise ValueError(
+                f"add_overture({name!r}) needs a bbox=(west, south, east, north) to build "
+                "its zoom pyramid over. Pass one, or set storage=OvertureStorage("
+                "tiles='none') to stream every zoom (only workable for a small area)."
+            )
+
+        # inherited machinery expects these; an Overture source uses none of them
+        self._parse_dates = {}
+        self._partition_columns, self._partition_specs = [], []
+        self._parquet_url = None
+        self._input = None
+        self._geometry = GeometrySpec("geometry", "geometry", ("geometry",), ("geometry",))
+        # column roles come from the theme spec, not from cardinality probing
+        self._dimensions_override, self._dimension_max_cardinality = None, 0
+        self._from_cache = False
+        self._explicit_fingerprint = None
+        self._refresh = "auto"
+
+        if persist_parquet_files:
+            self._parquet_dir = os.path.join("temp")
+        else:
+            self._parquet_dir = tempfile.mkdtemp(prefix=f"mapsrc_{name}_")
+        self._stable_dir = persist_parquet_files
+        # one directory per source name, so a new bbox replaces the pyramid
+        self._src_dir = os.path.join(self._parquet_dir, self.name)
+
+        t_start = time.perf_counter()
+        self._catalog = OvertureCatalog(self.theme, self.type, release)
+        self.release = self._catalog.release
+        self.layout.parquet_files["full"] = OVERTURE_REMOTE
+
+        if self.storage.tiles == "none":
+            self.layout.min_zoom_simplified = self.layout.max_zoom_simplified = 0
+            self.layout.zoom_levels = []
+            self._classify_columns()
+            LOGGER.info("%s: streaming every zoom from Overture (no local tiles)", self.name)
+        else:
+            fingerprint = self._data_fingerprint() if self._cache_is_usable() else None
+            if fingerprint is None or rebuild or not self._load_cached_build(fingerprint):
+                self._build_pyramid()
+                if fingerprint is not None:
+                    self._write_manifest(fingerprint)
+            else:
+                # a cache hit restores the layout - including the remote sentinel
+                self.layout.parquet_files["full"] = OVERTURE_REMOTE
+
+        self.scan_columns()
+        self._setup_render()
+        LOGGER.info("%s: Overture %s/%s release %s ready in %.3fs (tiles z%s-%s, "
+                    "full resolution %s)", self.name, self.theme, self.type, self.release,
+                    time.perf_counter() - t_start, self.layout.min_zoom_simplified,
+                    self.layout.max_zoom_simplified, self.storage.full_res)
+
+    def _remote_projection(self) -> str:
+        """Flatten Overture's nested schema to the columns the WKB read path expects."""
+        return ", ".join([
+            *self._spec.select,
+            "geometry AS geom",
+            "bbox.xmin AS xmin", "bbox.xmax AS xmax",
+            "bbox.ymin AS ymin", "bbox.ymax AS ymax",
+            "ST_X(ST_Centroid(geometry)) AS centroid_lng",
+            "ST_Y(ST_Centroid(geometry)) AS centroid_lat",
+            "ST_Area_Spheroid(geometry) AS area",
+            "1 AS n_geoms_aggregated",
+            "CAST(ST_GeometryType(geometry) AS VARCHAR) AS geom_type",
+        ])
+
+    def _remote_urls(self, bbox=None) -> list[str]:
+        """The Overture part files a read for `bbox` (default: the source's bbox) touches.
+
+        One file when nothing intersects, since `read_parquet([])` is an error.
+        """
+        numbers = bbox.numbers if bbox is not None else self.bbox
+        urls = self._catalog.urls_for(*numbers) if numbers else []
+        if not urls:
+            return [self._catalog.files[0].url]
+        return urls[: self.storage.max_stream_files]
+
+    def _read_sql(self, path: str, bbox=None) -> str:
+        if path != OVERTURE_REMOTE:
+            return super()._read_sql(path, bbox)
+        urls = ", ".join(f"'{u}'" for u in self._remote_urls(bbox))
+        return f"(SELECT {self._remote_projection()} FROM read_parquet([{urls}]))"
+
+    def _can_read_raw(self, bbox) -> bool:
+        """Is streaming full resolution for this viewport affordable? Pure metadata."""
+        if self.storage.full_res == "local" and self._persist_full_res:
+            return True  # it is on disk
+        numbers = bbox.numbers if bbox is not None else self.bbox
+        if numbers is None:
+            return False
+        west, south, east, north = numbers
+        area = max(east - west, 0.0) * max(north - south, 0.0)
+        n_files, _ = self._catalog.estimate(*numbers)
+        ok = (n_files <= self.storage.max_stream_files
+              and area <= self.storage.max_stream_area)
+        self.streaming_blocked = not ok
+        if not ok:
+            LOGGER.debug("%s: viewport too wide to stream (%d files, %.1f sq deg)",
+                         self.name, n_files, area)
+        return ok
+
+    def _build_pyramid(self):
+        """Pull the bbox subset once and run the ordinary cascade over it."""
+        shutil.rmtree(self._src_dir, ignore_errors=True)
+        west, south, east, north = self.bbox
+        n_files, n_rows = self._catalog.estimate(*self.bbox)
+        LOGGER.info("%s: building pyramid from %d Overture part file(s) (<= %s rows)",
+                    self.name, n_files, f"{n_rows:,}")
+
+        t = time.perf_counter()
+        urls = ", ".join(f"'{u}'" for u in self._catalog.urls_for(*self.bbox))
+        self.con.execute(f"DROP TABLE IF EXISTS {self.name};")
+        self.con.execute(f"""
+            CREATE TABLE {self.name} AS
+            SELECT {", ".join(self._spec.select)},
+                   geometry AS geom,
+                   ST_Centroid(geometry) AS centroid,
+                   ST_Area_Spheroid(geometry) AS area,
+                   1 AS n_geoms_aggregated,
+                   CAST(ST_GeometryType(geometry) AS VARCHAR) AS geom_type
+            FROM read_parquet([{urls}])
+            WHERE bbox.xmin <= {east} AND bbox.xmax >= {west}
+              AND bbox.ymin <= {north} AND bbox.ymax >= {south}
+        """)
+        rows = self.con.sql(f"SELECT COUNT(*) FROM {self.name}").fetchone()[0]
+        LOGGER.info("%s: downloaded %s features in %.3fs", self.name, f"{rows:,}",
+                    time.perf_counter() - t)
+        if rows == 0:
+            raise ValueError(
+                f"no Overture {self.theme}/{self.type} features in bbox {self.bbox} - "
+                "check the ordering, which is (west, south, east, north)"
+            )
+
+        self._scan_data()
+        layout = self.layout
+        if self.storage.stream_cutoff_zoom is not None:
+            layout.max_zoom_simplified = min(layout.max_zoom_simplified,
+                                             self.storage.stream_cutoff_zoom)
+            layout.min_zoom_simplified = min(layout.min_zoom_simplified, layout.max_zoom_simplified)
+        self._classify_columns()
+        self._generate_simplified_tables()
+        self._export_parquet()  # writes the pyramid; 'full' keeps the remote sentinel
+        self._drop_tables()
+
+    def _classify_columns(self):
+        """Column roles from the theme spec (COUNT(DISTINCT) probes are impossible here)."""
+        self._classify_declared(self._spec.dimensions, self._spec.measures, self._spec.passthrough)
+
+    def _scan_sources(self):
+        """Column stats from the local tiles (finest as base), never the remote table."""
+        layout = self.layout
+        if not layout.zoom_levels:
+            sample = (f"(SELECT * FROM {self._read_sql(OVERTURE_REMOTE)} "
+                      f"LIMIT {self.FULL_RES_FALLBACK_MAX_ROWS})")
+            return sample, None, f"DESCRIBE SELECT * FROM {sample}", self._SCAN_SKIP_COLUMNS
+        base_src = self._read_sql(layout.parquet_files[max(layout.zoom_levels)])
+        tile_src = self._read_sql(layout.parquet_files[min(layout.zoom_levels)])
+        # a tile carries the cube's grouping columns, which are not data
+        skip = self._SCAN_SKIP_COLUMNS | {"lon_bin", "lat_bin", "geom_family"}
+        skip |= {f"{m}_sum" for m in layout.measures}
+        return base_src, tile_src, f"DESCRIBE SELECT * FROM {base_src}", skip
+
+    def _data_fingerprint(self, data_input=None) -> str:
+        """Release + theme/type + bbox + part files: a content hash, as a release is immutable."""
+        urls = sorted(self._catalog.urls_for(*self.bbox)) if self.bbox else []
+        # hashlib, not hash(): the builtin is salted per process
+        files = hashlib.sha256("\n".join(urls).encode()).hexdigest()[:12]
+        return "|".join([
+            self.release, self.theme, self.type,
+            ",".join(f"{v:.6f}" for v in (self.bbox or ())),
+            f"{len(urls)}f", files,
+        ])
+
+    def is_stale(self) -> bool:
+        """A new Overture release (or a different bbox) changes the fingerprint."""
+        if not self._cache_is_usable():
+            return False
+        return self._cached_fingerprint() != self._data_fingerprint()
+
+    def _is_local_cache_file(self, path: str) -> bool:
+        """The OVERTURE_REMOTE sentinel is not a file on disk."""
+        return path != OVERTURE_REMOTE and super()._is_local_cache_file(path)
+
+    def _build_signature(self) -> dict:
+        """The inherited signature plus the storage fields that change the build."""
+        signature = super()._build_signature()
+        signature["overture_storage"] = {
+            f: getattr(self.storage, f) for f in _BUILD_AFFECTING_STORAGE
+        }
+        signature["select"] = list(self._spec.select)
+        return signature
+
+    def describe_zoom_regime(self, zoom: int | float) -> str:
+        if not self._is_full_res(zoom):
+            return super().describe_zoom_regime(zoom)
+        # not the guard: it depends on the viewport and sets streaming_blocked
+        where = "full-res parquet" if self._persist_full_res else "Overture (remote)"
+        levels = self.layout.zoom_levels
+        if not levels:
+            return f"{where}, streamed per viewport (no tiles; wide viewports render nothing)"
+        return (f"{where}, streamed per viewport "
+                f"(falls back to tile z{max(levels)} when too wide)")

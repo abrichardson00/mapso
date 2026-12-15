@@ -1,0 +1,181 @@
+import time
+import traceback
+from collections.abc import Callable
+from typing import Any
+
+from mapso.logs import LOGGER
+from mapso.map import Map
+from mapso.map.mixins.selection import MODE_ALIASES, mode_value
+
+# selection_output's kinds (MODE_ALIASES maps the older names)
+_KINDS = ("viewport", "polygons", "selected_polygons", "click", "latest")
+
+
+class JupyterMap(Map):
+    """
+    A map for Jupyter (JupyterLab, Notebook 7, VS Code): the map IS displayable, and
+    selections come back as callbacks or as outputs that refresh themselves.
+
+        from mapso.jupyter import Map
+        m = Map()
+        m.add_data("ports", path, selected_by=["bounds", "polygon", "click"])
+        m.add_circle_layer("ports")
+        m                                          # the map (or display(m))
+
+        m.selection_output("ports", "viewport")    # a table that follows the map
+        m.on_selection("ports", lambda rel: print(rel.count("*").fetchone()[0]))
+        m.layout()                                 # the map with its controls beside it
+
+    Sources and layers can be added before or after the map is shown, and it can be shown
+    any number of times. ``theme="auto"`` picks the basemap from JupyterLab's theme.
+
+    Jupyter re-runs nothing on its own: code that should follow the map is registered as
+    a callback (``on_selection``, ``on_update``, ``on_filter_change``). The controls
+    (``controls()``, ``layer_control()``, ``selection_mode_control()``) are ipywidgets.
+    """
+
+    def __init__(self, globe: bool = True, theme="auto", **kwargs):
+        super().__init__(globe=globe, theme=theme, **kwargs)
+        self._create_maplibre_shell()  # empty widget: projection, controls, draw
+        self.m.observe(self._handle_update, names=self._OBSERVED_TRAITS)
+
+    def add_layer(self, source_name, layer_type, layer_name=None, properties=None,
+                  maplibre_filter=None, tooltip=True):
+        # push a new layer straight to the live widget; a re-add is a no-op
+        existed = (self._resolve_layer_name(source_name, layer_type, layer_name)
+                   in self.layers.get(source_name, {}))
+        layer = super().add_layer(source_name, layer_type, layer_name,
+                                  properties=properties, maplibre_filter=maplibre_filter,
+                                  tooltip=tooltip)
+        if not existed:
+            t = time.perf_counter()
+            self._ensure_widget_tile_source(source_name)
+            self.m.add_layer(layer.to_maplibre())
+            self._apply_layer_tooltip(layer)
+            LOGGER.info("map: add_layer %s %.3fs", layer.name, time.perf_counter() - t)
+        return layer
+
+    def show(self):
+        """The map's widget (``mapso.widget.MapWidget``), the same one every time."""
+        return self.m
+
+    def _repr_mimebundle_(self, **kwargs):
+        # a bare `m` at the end of a cell displays the map
+        return self.m._repr_mimebundle_(**kwargs)
+
+    def selection_output(self, source_name: str, kind: Any = "polygons",
+                         full_resolution: bool = True, max_rows: int = 10,
+                         render: Callable[[Any], Any] | None = None):
+        """
+        An ``ipywidgets.Output`` showing a source's selection, refreshed whenever it
+        changes (see ``on_selection``). ``kind``:
+
+        - 'viewport' (or 'bounds'): the features in view
+        - 'polygons': inside any drawn polygon
+        - 'selected_polygons': inside the drawn polygons that are selected
+        - 'click': at the last click
+        - 'latest': the click or the drawn polygons, whichever the reader used last
+        - a ``selection_mode_control()``: whichever of those the reader picked
+
+        By default it shows the row count and the first ``max_rows`` rows.
+        ``render(relation)`` replaces that with whatever it returns (displayed with
+        IPython's ``display``), e.g. a summary frame or a chart. ``full_resolution``
+        (default True) selects the raw features; False the current zoom's aggregates.
+
+        Re-running the cell returns the same output (keyed by the arguments and the
+        render function's name), so callbacks don't pile up. Two outputs of one kind
+        need differently named render functions.
+        """
+        from IPython.display import clear_output, display
+        from ipywidgets import Output
+
+        if isinstance(kind, str):
+            kind = MODE_ALIASES.get(kind, kind)
+            if kind not in _KINDS:
+                raise ValueError(f"unknown selection kind {kind!r}; expected one of {_KINDS}")
+
+        key = (source_name, kind if isinstance(kind, str) else id(kind), full_resolution,
+               max_rows, getattr(render, "__qualname__", None))
+        outputs = self.__dict__.setdefault("_selection_outputs", {})
+        if key in outputs:
+            out, state = outputs[key]
+            state["render"] = render
+            state["refresh"](force=True)
+            return out
+
+        out = Output()
+        state = {"render": render}
+
+        def show(select):
+            with out:  # an error shows here, where the table would have been
+                clear_output(wait=True)
+                try:
+                    relation, render_ = select(), state["render"]
+                    display(render_(relation) if render_ is not None
+                            else _summary(relation, max_rows))
+                except Exception:
+                    traceback.print_exc()
+
+        last = [object()]
+
+        def refresh(*_, force=False):
+            if kind == "selected_polygons":
+                current = ("selected", tuple(sorted(self.selected_polygon_ids)),
+                           self._selection_key(source_name, "polygons"))
+            else:
+                current = self._selection_key(source_name, mode_value(kind))
+            if force or current != last[0]:
+                last[0] = current
+                if kind == "selected_polygons":
+                    show(lambda: self._get_data_in_selected_polygons(source_name, full_resolution))
+                else:
+                    show(lambda: self.get_selection(source_name, mode_value(kind),
+                                                    full_resolution))
+
+        self._resolve_selection_mode(source_name, "polygons" if kind == "selected_polygons"
+                                    else mode_value(kind))  # a mode the source lacks fails here
+        self._update_callbacks.append(refresh)
+        self._filter_listeners.append(refresh)
+        if hasattr(kind, "observe"):
+            kind.observe(refresh, names="value")
+        state["refresh"] = refresh
+        outputs[key] = (out, state)
+        refresh()
+        return out
+
+    def layout(self, sidebar: list | None = None, below: list | tuple = (),
+               sidebar_width: str = "340px"):
+        """
+        The map and its controls as one ipywidgets box.
+
+        The map is on the left, ``sidebar`` (default: every filter control, then the layer
+        control) on its right, and ``below`` (e.g. ``selection_output``s) under both.
+        """
+        from ipywidgets import HBox, Layout, VBox
+
+        if sidebar is None:
+            sidebar = [*self.controls().values(), self.layer_control()]
+        # the map takes the width the sidebar leaves (min_width 0 lets it shrink)
+        self.m.layout.flex = "1 1 0%"
+        self.m.layout.min_width = "0"
+        row = HBox([self.m, VBox(list(sidebar), layout=Layout(
+            width=sidebar_width, flex="0 0 auto", overflow="auto", grid_gap="12px"))],
+            layout=Layout(width="100%", align_items="flex-start", grid_gap="12px"))
+        return VBox([row, *below], layout=Layout(width="100%")) if below else row
+
+
+def _summary(relation, max_rows: int):
+    """The default selection view: the row count, then the first rows."""
+    n = relation.aggregate("count(*)").fetchone()[0]
+    head = relation.limit(max_rows).pl()
+    head = head.drop([c for c in ("geom", "centroid") if c in head.columns])
+
+    class _View:
+        def _repr_html_(self):
+            more = f" (first {max_rows} shown)" if n > max_rows else ""
+            return f"<div><b>{n:,} rows</b>{more}</div>" + (head._repr_html_() if n else "")
+
+        def __repr__(self):
+            return f"{n:,} rows\n{head!r}"
+
+    return _View()

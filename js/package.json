@@ -1,0 +1,16 @@
+{
+  "name": "mapso-widget",
+  "private": true,
+  "type": "module",
+  "description": "Front ends of mapso's widgets (anywidget ESM modules): the map (src/index.js) and the synced controls (src/controls.js). Built into src/mapso/widget/static/.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@mapbox/mapbox-gl-draw": "1.4.3",
+    "maplibre-gl": "5.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.5"
+  }
+}

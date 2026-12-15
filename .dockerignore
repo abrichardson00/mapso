@@ -1,0 +1,12 @@
+.venv
+.git
+.claude
+data/large
+temp
+site
+docs/demos
+docs/studio
+js/node_modules
+**/__pycache__
+**/__marimo__
+.tmp
