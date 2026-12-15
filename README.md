@@ -102,7 +102,7 @@ uv sync                 # installs mapso (editable) with the dev and docs depend
 uv run pytest           # the test suite
 uv run ruff check       # lint
 uv run python scripts/build_docs.py --serve    # the docs site, with its WASM demos
-(cd js && npm install && npm run build)         # after changing js/: rebuild the widget bundle, and commit it
+(cd js && npm install && npm run build)        # after changing js/: rebuild the widget bundle, and commit it
 ```
 
 - Keep a PR to one change, and add or update tests for it.
@@ -110,7 +110,7 @@ uv run python scripts/build_docs.py --serve    # the docs site, with its WASM de
 - Don't bump the version: releases are cut from `main` by the maintainer.
 - Example data must be public (see `examples/example_data.py`).
 
-`AGENTS.md` describes how the codebase fits together.
+The [docs](https://abrichardson00.github.io/mapso/) and `AGENTS.md` should describe how the codebase fits together.
 
 ## License
 
