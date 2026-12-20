@@ -5,8 +5,7 @@ and the geometry-type census, scanned over any FROM fragment.
 
 from __future__ import annotations
 
-import polars as pl
-from duckdb import DuckDBPyConnection
+from duckdb import DuckDBPyConnection, DuckDBPyRelation
 
 from mapso.config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES, STORAGE_COLUMNS
 from mapso.logs import LOGGER
@@ -18,6 +17,17 @@ _QUANTILE_PS = [i / 20 for i in range(21)]
 
 def _q(col: str) -> str:
     return '"' + col.replace('"', '""') + '"'
+
+
+def fetch_columns(relation: DuckDBPyRelation) -> dict[str, list]:
+    """A relation's rows as column name -> list of values.
+
+    Plain Python, not a polars frame: in Pyodide importing polars costs ~330 MB of tab
+    memory, and the render and stats paths are all a tile set needs there.
+    """
+    names = relation.columns
+    rows = relation.fetchall()
+    return {name: [row[i] for row in rows] for i, name in enumerate(names)}
 
 
 def scan_column_stats(
@@ -41,12 +51,8 @@ def scan_column_stats(
     """
     partition_values = partition_values or {}
     columns: dict = {}
-    table_columns = (
-        con.sql(describe_sql).pl()[["column_name", "column_type"]]
-        .rename({"column_type": "data_type"})
-    )
-    for row in table_columns.iter_rows(named=True):
-        col, dtype = row["column_name"], row["data_type"]
+    described = fetch_columns(con.sql(describe_sql))
+    for col, dtype in zip(described["column_name"], described["column_type"], strict=True):
         if col in skip_columns:
             continue
         # layer styling reads the type of any color_by column, even unscanned ones
@@ -61,20 +67,21 @@ def scan_column_stats(
 
     census = con.execute(
         f"SELECT geom_type, COUNT(*) AS cnt FROM {base_src} GROUP BY geom_type"
-    ).pl()
-    census = (census.with_columns(pl.col("geom_type").str.strip_prefix("MULTI").alias("geom_type"))
-              .group_by("geom_type").agg(pl.col("cnt").sum()).sort("cnt", descending=True))
-    geometry_types = dict(zip(census["geom_type"].to_list(), census["cnt"].to_list(),
-                             strict=True))
+    ).fetchall()
+    geometry_types: dict = {}
+    for geom_type, cnt in census:  # MULTIPOLYGON counts as POLYGON
+        key = geom_type.removeprefix("MULTI") if geom_type is not None else None
+        geometry_types[key] = geometry_types.get(key, 0) + cnt
+    geometry_types = dict(sorted(geometry_types.items(), key=lambda kv: kv[1], reverse=True))
     LOGGER.debug("scanned columns: %s", columns)
     return columns, geometry_types
 
 
 def _scan_varchar(con, base_src, col, info):
     info["data_type"] = "VARCHAR"
-    distinct_vals = con.sql(
+    distinct_vals = [v for (v,) in con.sql(
         f"SELECT DISTINCT {_q(col)} FROM {base_src} WHERE {_q(col)} IS NOT NULL ORDER BY {_q(col)}"
-    ).pl()[col]
+    ).fetchall()]
     if len(distinct_vals) <= MULTISELECT_MAX_DISTINCT:
         info["distinct_values"] = distinct_vals
         info["colormap"] = {distinct_vals[i]: i / len(distinct_vals) for i in range(len(distinct_vals))}
@@ -94,9 +101,9 @@ def _scan_partition_column(con, base_src, col, dtype, values, info):
     info["data_type"] = dtype
     min_value, max_value = min(values), max(values)
     info["min"], info["max"] = min_value, max_value
-    info["histogram"] = con.sql(
+    info["histogram"] = fetch_columns(con.sql(
         f"SELECT {_q(col)} AS {_q(col)}, COUNT(*) AS count FROM {base_src} GROUP BY {_q(col)} ORDER BY {_q(col)}"
-    ).pl()
+    ))
     info["default_filter_type"] = "range"
     if not is_timestamp and max_value != min_value:
         lo, hi = min_value, max_value
@@ -133,15 +140,15 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
     bins = HISTOGRAM_BINS
     if col != "n_geoms_aggregated" and _few_values(con, base_src, q, not_null, bins):
         # one bar per value: even bins over a few values draw a comb
-        info["histogram"] = con.sql(
+        info["histogram"] = fetch_columns(con.sql(
             f"SELECT {q}, COUNT(*) AS count FROM {base_src} WHERE {not_null} GROUP BY {q} ORDER BY {q}"
-        ).pl()
+        ))
         info["histogram_per_value"] = True
         if is_timestamp:
             info["default_filter_type"] = "range"
             return
     elif is_timestamp:
-        info["histogram"] = con.sql(f"""--sql
+        info["histogram"] = fetch_columns(con.sql(f"""--sql
             WITH bounds AS (
                 SELECT epoch(MIN({q})) AS mn, epoch(MAX({q})) AS mx
                 FROM {base_src} WHERE {q} IS NOT NULL
@@ -157,7 +164,7 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
                 FROM {base_src}, bounds WHERE {q} IS NOT NULL
             )
             SELECT FIRST({q}) AS {q}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {q}
-        """).pl()
+        """))
         info["default_filter_type"] = "range"
         return
 
@@ -167,11 +174,9 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
     if info.get("histogram_per_value"):
         pass
     elif col == "n_geoms_aggregated":
-        info["histogram"] = pl.from_dict(
-            {col: [i + min_value for i in range(dist)], "count": [1 for _ in range(dist)]}
-        )
+        info["histogram"] = {col: [i + min_value for i in range(dist)], "count": [1] * dist}
     else:
-        info["histogram"] = con.sql(f"""--sql
+        info["histogram"] = fetch_columns(con.sql(f"""--sql
             WITH with_bins AS (
                 SELECT
                     FLOOR({bins} * ({q} - {min_value}) / ({dist})) AS bin,
@@ -180,7 +185,7 @@ def _scan_numeric(con, base_src, tile_src, col, dtype, info):
                 FROM {base_src} WHERE {not_null}
             )
             SELECT FIRST({q}) AS {q}, COUNT(*) AS count FROM with_bins GROUP BY bin ORDER BY {q}
-        """).pl()
+        """))
     info["normalize_mapping"] = (
         lambda x, lo=min_value, hi=max_value: (x - lo) / (hi - lo) if hi != lo else 0.0
     )

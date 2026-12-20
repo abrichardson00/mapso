@@ -30,7 +30,6 @@ dependencies = [
     # required: maplibre 0.3.x raises NameError on show() without it
     "geopandas>=0.14",
     "maplibre[anywidget]>=0.3.5,<0.4",
-    "matplotlib>=3.10.7",
     "numpy>=2.0",
     "pandas>=2.0",
     "polars>=1.0",

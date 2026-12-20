@@ -104,7 +104,8 @@ def main() -> int:
     gallery()
     if not args.no_demos:
         print(f"exporting the demos for {base}", flush=True)
-        export_demos(DEMOS_DIR, STUDIO_DIR, f"{base}studio/", args.demo)
+        export_demos(DEMOS_DIR, STUDIO_DIR, f"{base}studio/", args.demo,
+                     html_url=f"{base}demos/")
         if not args.no_shinylive:
             export_shinylive(SHINYLIVE_DIR)
         if not args.no_jupyterlite:

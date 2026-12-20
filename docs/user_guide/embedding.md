@@ -57,7 +57,9 @@ Copy the notebook's `public/` folder (its tile sets) next to the export; the pag
 mapso from PyPI. `mo.notebook_location()` is the page's URL here, so no `PUBLIC_URL` is
 needed and the host does not need CORS headers. It has the same capabilities and limits as the
 Studio view, laid out as a notebook. `scripts/build_docs.py` publishes this export of every demo
-at `docs/demos/{name}/`.
+at `docs/demos/{name}/` (code shown), with an editable copy (`--mode edit`) at
+`docs/demos/{name}/edit/`. Prefer `--mode run` for an embedded page: the editor costs about
+400 MB more of browser memory.
 
 ## 3. A hosted marimo app (Python server)
 

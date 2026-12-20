@@ -113,8 +113,8 @@ class RangeBinding(FilterBinding):
             # a constant column has no histogram: one bar
             xs, counts = [self.wire_lo], [1]
         else:
-            xs = [to_wire(x, self.is_time) for x in histogram[self.column].to_list()]
-            counts = histogram["count"].to_list()
+            xs = [to_wire(x, self.is_time) for x in histogram[self.column]]
+            counts = list(histogram["count"])
         if self.is_time and not self.per_value and len(xs) > 1:
             # the column's min/max can be coarser than the scan's bin grid, so refresh()
             # bins raw timestamps on this grid

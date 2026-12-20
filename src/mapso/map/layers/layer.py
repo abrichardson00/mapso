@@ -1,11 +1,11 @@
 from abc import ABC
 
-import matplotlib.colors as mcolors
 import numpy as np
 from maplibre.layer import Layer as MaplibreLayer
 
 from mapso.config import DUCKDB_NUMERIC_TYPES
 from mapso.logs import LOGGER
+from mapso.map import colors as mcolors
 from mapso.map.config import COLORMAPS, MISSING_VALUE_COLOR
 from mapso.map.helpers import colormap_is_map_safe, resolve_cmap
 from mapso.map.sources import DynamicDataFrameSource, Source

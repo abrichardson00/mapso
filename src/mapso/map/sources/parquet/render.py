@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import os
 
-import polars as pl
 from duckdb import DuckDBPyRelation
 from maplibre.sources import GeoJSONSource
 
@@ -31,17 +30,26 @@ def _json_safe(value):
     return str(value)
 
 
-def geojson_collections(frame: pl.DataFrame) -> tuple[dict, dict]:
-    """(features, centroids) FeatureCollections from a frame carrying `geometry` GeoJSON
-    text plus centroid_lng/centroid_lat; every other column becomes a property."""
+def relation_schema(relation: DuckDBPyRelation) -> dict[str, str]:
+    """Column name -> DuckDB type name."""
+    return {name: str(dtype) for name, dtype in zip(relation.columns, relation.types, strict=True)}
+
+
+def geojson_collections(relation: DuckDBPyRelation) -> tuple[dict, dict]:
+    """(features, centroids) FeatureCollections from a relation carrying `geometry`
+    GeoJSON text plus centroid_lng/centroid_lat; every other column becomes a property.
+
+    Read with fetchall, not through polars (~330 MB of tab memory in Pyodide)."""
+    names = relation.columns
+    geometry, lng, lat = (names.index(c) for c in ("geometry", "centroid_lng", "centroid_lat"))
+    props_at = [(i, name) for i, name in enumerate(names) if i not in (geometry, lng, lat)]
     features, centroids = [], []
-    for row in frame.iter_rows(named=True):
-        props = {k: _json_safe(v) for k, v in row.items()
-                 if k not in ("geometry", "centroid_lng", "centroid_lat")}
-        features.append({"type": "Feature", "geometry": json.loads(row["geometry"]), "properties": props})
+    for row in relation.fetchall():
+        props = {name: _json_safe(row[i]) for i, name in props_at}
+        features.append({"type": "Feature", "geometry": json.loads(row[geometry]), "properties": props})
         centroids.append({
             "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": [row["centroid_lng"], row["centroid_lat"]]},
+            "geometry": {"type": "Point", "coordinates": [row[lng], row[lat]]},
             "properties": props,
         })
     return ({"type": "FeatureCollection", "features": features},
@@ -249,23 +257,19 @@ class RenderMixin:
     def set_geojson_data(self, data: DuckDBPyRelation):
         """Assemble GeoJSON FeatureCollections (features + centroids) from a relation carrying
         `geometry` text and centroid_lng/lat."""
-        self.set_geojson_frame(data.pl())
-
-    def set_geojson_frame(self, frame: pl.DataFrame):
-        """Assemble GeoJSON FeatureCollections from an already materialized frame."""
-        self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
-        self.data_schema = frame.schema
+        self.data_geojson, self.data_centroid_geojson = geojson_collections(data)
+        self.data_schema = relation_schema(data)
 
     def _setup_render(self):
         initial_data = self.get_data(0, GLOBAL_MAP_BOUNDS_WKT, labels=True)
         if getattr(self, "render", "geojson") == "mvt":
             # vector tiles: no whole-world GeoJSON, only its schema
-            self.data_schema = initial_data.limit(0).pl().schema
+            self.data_schema = relation_schema(initial_data)
             self.snapshot_world_cache()
             self.maplibre_source = None
             self.maplibre_centroid_source = None
             return
-        self.set_geojson_frame(initial_data.pl())
+        self.set_geojson_data(initial_data)
         # cached for re-pushes on returning to the whole-world view
         self.snapshot_world_cache()
         self.maplibre_source = GeoJSONSource(data=self.data_geojson)

@@ -12,7 +12,7 @@ from maplibre.sources import GeoJSONSource
 from mapso.logs import LOGGER
 from mapso.map import helpers
 from mapso.map.inputs import detect_geometry, resolve, resolve_geometry
-from mapso.map.sources.parquet.render import geojson_collections
+from mapso.map.sources.parquet.render import geojson_collections, relation_schema
 from mapso.map.sources.parquet.stats import scan_column_stats
 from mapso.map.sources.parquet.storage import geojson_sql
 from mapso.map.sources.source import Source
@@ -90,14 +90,15 @@ class DataFrameSource(Source):
                 con, view, None, f"DESCRIBE SELECT * FROM {view}",
                 {"geometry", "centroid_lng", "centroid_lat"},
             )
-            frame = con.sql(f"SELECT * FROM {view}").pl()
+            frame = con.sql(f"SELECT * FROM {view}")
+            self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
+            self.data_schema = relation_schema(frame)
         finally:
             con.execute(f"DROP TABLE IF EXISTS {view}")
 
-        self.data_geojson, self.data_centroid_geojson = geojson_collections(frame)
-        self.data_schema = frame.schema
         self.has_data = True
-        LOGGER.debug("%s: dynamic data set (%d features)", self.name, frame.height)
+        LOGGER.debug("%s: dynamic data set (%d features)", self.name,
+                     len(self.data_geojson["features"]))
 
     @staticmethod
     def _star(columns, exclude) -> str:

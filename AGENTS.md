@@ -242,6 +242,21 @@ The column stats scan a TEMP TABLE, never a polars frame registered back: in Pyo
 polars' `to_arrow()` panics ("capacity overflow", polars-arrow mutable_values.rs) - so
 `con.register(name, polars_frame)` is a WASM bug waiting to happen anywhere.
 
+**What a tile-set map imports matters in WASM.** A compiled library's WebAssembly lives
+outside the Python heap: measured in Pyodide, polars costs ~330 MB of tab memory,
+matplotlib ~70 MB, duckdb ~340 MB, pyarrow + numpy ~400 MB (08 in edit mode: ~3.75 GB
+for the tab, which phones don't have). So the render, stats, classify and GeoJSON paths
+read relations with `fetchall` (`stats.fetch_columns`: column -> list; a histogram is
+`{col: [...], "count": [...]}`, `distinct_values` a list, `data_schema` a dict of column ->
+type name), never `.pl()`, and colours come from `map/colors.py` (matplotlib's
+`to_hex`/`to_rgb`, `ListedColormap` and `from_list` blends reimplemented, same values -
+tests/test_colors.py checks them against matplotlib when it is installed), not
+matplotlib, which is no longer a dependency. polars stays a dependency (a user's `.pl()`)
+but is imported only for a polars input. tests/test_tileset.py checks a tile-set map
+imports neither. shapely can't follow: in Pyodide it turns every tile set render's WKB
+into GeoJSON (`_wkb_to_geojson`). The demo notebooks keep to it too (08 sums its
+selection in SQL, 17 uses `fetchall`/`fetchone`): one `.pl()` in a cell imports polars.
+
 `Map.read_parquet(path_or_url)` is a lazy relation on the map's connection for the
 queries you `set_data` (`trajectories.filter(f"mmsi = {x}")`); a URL goes through
 `remote.readable_path` (httpfs natively, range_fs in Pyodide - FileInput uses it too),
@@ -746,12 +761,18 @@ is current. Every example notebook has a "View bounds" cell after its map
 .github/workflows/docs.yml). `export_wasm_demo.py: DEMOS` registers each demo: a notebook,
 a `prepare(public_dir)` that builds its tile sets, and optionally a marimo-studio view.
 Each is exported twice into gitignored folders Zensical copies through as static files:
-- `marimo export html-wasm --mode edit` -> `docs/demos/{name}/`: the notebook on a page
-  of its own, code shown and editable, linked from the dashboard's description
-  ("notebook"). The export writes marimo's DEFAULT config into the page, whose
-  `auto_instantiate` is false, and edit mode obeys it (nothing runs until the reader
-  presses run), so `run_on_open` flips it in the exported index.html. The export's `CLAUDE.md` (marimo's
-  assistant prompt) is deleted.
+- `marimo export html-wasm --mode run --show-code` -> `docs/demos/{name}/`: the notebook
+  on a page of its own, code shown read-only, linked from the dashboard's description
+  ("notebook"). Run mode because edit mode's editor costs ~400 MB more of tab memory. An
+  editable copy (`--mode edit`) goes to `docs/demos/{name}/edit/`, linked by a line the export
+  writes under the title of the run copy's `intro(mo)` cell (`with_edit_link`, on a copy
+  staged in `run/`: marimo's Pyodide kernel always reports `mo.app_meta().mode == "edit"`,
+  so a cell can't tell the two pages apart; an injected floating button covered marimo's
+  loading spinner); its `PUBLIC_URL` is set to the run page's `public/` (`html_url`), so
+  it carries no second copy of the tile sets. The export writes marimo's DEFAULT config
+  into the page, whose `auto_instantiate` is false, and edit mode obeys it (nothing runs
+  until the reader presses run), so `run_on_open` flips it in the edit copy's index.html.
+  The export's `CLAUDE.md` (marimo's assistant prompt) is deleted.
 - `marimo-studio view export --runtime wasm` -> `docs/studio/{name}/`, shown FULL SCREEN
   by its page under `docs/examples/` (`earthquakes.md`): an iframe filling the window under the docs' sticky header and
   tabs (`navigation.tabs.sticky`; extra.css `.mapso-fullscreen` hides the page's title,
@@ -978,7 +999,8 @@ So the controls are built like `MapWidget`:
   heatmaps and extrusions).
 - **A colormap is a pypalettes NAME or a BLEND**: a list of two or more colours,
   interpolated in order (`colormap=["#00796b", "orange"]`, stored as hex).
-  `helpers.resolve_cmap` is the one place either becomes a matplotlib colormap; every
+  `helpers.resolve_cmap` is the one place either becomes a colormap (`map/colors.py`,
+  from pypalettes' `load_palette` hex list: its `load_cmap` imports matplotlib); every
   layer type (heatmap included) and the control's swatches go through it. A layer
   remembers its last palette, blend, solid colour and graded column (`_last_*`), and
   `layer_state` reports them (`palette`, `blend`, `solid`, `last_by`) so a control

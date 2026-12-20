@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Pyodide's own builds (loadPackage): compiled packages micropip cannot fetch from PyPI
 PYODIDE_PACKAGES = ["micropip", "duckdb", "numpy", "pandas", "polars", "pyarrow", "shapely",
-                    "matplotlib", "pydantic", "jinja2", "geopandas", "traitlets", "ipython"]
+                    "pydantic", "jinja2", "geopandas", "traitlets", "ipython"]
 # pure-Python dependencies, from PyPI (versions as pyproject pins them)
 PYPI_PACKAGES = ["anywidget==0.9.19", "maplibre==0.3.5", "pypalettes", "fsspec"]
 

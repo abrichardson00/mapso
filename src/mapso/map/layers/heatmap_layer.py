@@ -1,7 +1,7 @@
-import matplotlib.colors as mcolors
 import numpy as np
 from maplibre import LayerType
 
+from mapso.map import colors as mcolors
 from mapso.map.helpers import resolve_cmap
 from mapso.map.layers.point_layer import PointLayer
 from mapso.map.sources import Source

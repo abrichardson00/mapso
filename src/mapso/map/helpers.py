@@ -2,17 +2,14 @@ import math
 import re
 import sys
 import weakref
-from io import BytesIO
 
 import duckdb
-import numpy as np
 from duckdb import DuckDBPyConnection
 from maplibre.basemaps import Basemap, Carto, OpenFreeMap
-from matplotlib import colors as mcolors
-from pypalettes import load_cmap
 
 from mapso import config
 from mapso.logs import LOGGER
+from mapso.map import colors as mcolors
 from mapso.map import config as map_config
 
 GLOBAL_MAP_BOUNDS_WKT = "POLYGON((-180 -85.051129, 180 -85.051129, 180 85.051129, -180 85.051129, -180 -85.051129))"
@@ -157,7 +154,7 @@ def _cielab_lightness(rgb) -> float:
 
 
 def resolve_cmap(colormap) -> mcolors.Colormap | None:
-    """A layer's colormap as a matplotlib colormap, or None (a solid colour).
+    """A layer's colormap (``mapso.map.colors``), or None (a solid colour).
 
     Either a pypalettes name ("Sunset2") or a list of two or more colours to blend.
     """
@@ -165,14 +162,16 @@ def resolve_cmap(colormap) -> mcolors.Colormap | None:
         if len(colormap) < 2:
             return None
         try:
-            return mcolors.LinearSegmentedColormap.from_list(
-                "blend", [mcolors.to_rgb(c) for c in colormap])
+            return mcolors.LinearColormap([mcolors.to_rgb(c) for c in colormap])
         except (ValueError, TypeError):
             return None
     if not isinstance(colormap, str):
         return None
+    # pypalettes' load_cmap would import matplotlib: its hex list is all we need
+    from pypalettes import load_palette
+
     try:
-        return load_cmap(colormap)
+        return mcolors.ListedColormap(load_palette(colormap), name=colormap)
     except Exception:
         return None
 
@@ -191,25 +190,6 @@ def colormap_is_map_safe(cmap_name,
     """Does every colour of the palette sit clear of white and black (and the basemap)?"""
     lo, hi = colormap_lightness_range(cmap_name)
     return lightness_range[0] <= lo and hi <= lightness_range[1]
-
-
-def render_cmap_png(cmap_name, width=300, height=25):
-    import matplotlib.pyplot as plt  # heavy; only the colormap preview needs it
-
-    cmap = load_cmap(cmap_name)
-
-    gradient = np.linspace(0, 1, width)
-    gradient = np.vstack([gradient] * height)
-
-    fig, ax = plt.subplots(figsize=(width / 100, height / 100), dpi=100)
-    ax.imshow(gradient, aspect="auto", cmap=cmap)
-    ax.set_axis_off()
-
-    buf = BytesIO()
-    plt.savefig(buf, format="png", bbox_inches="tight", pad_inches=0)
-    plt.close(fig)
-    buf.seek(0)
-    return buf.read()
 
 
 def bounds_numbers_to_wkt(west, south, east, north) -> str:

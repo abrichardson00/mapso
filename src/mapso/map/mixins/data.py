@@ -551,7 +551,7 @@ class DataSourcesMixin:
         if not isinstance(self.sources[name], ParquetSource):
             raise ValueError(f"{name} is not a built (add_data) source, so it has no layer data to replace.")
 
-        self.sources[name].set_geojson_frame(data.pl())
+        self.sources[name].set_geojson_data(data)
         self._push_source_data(name)
 
     def _push_world_cache(self, name):

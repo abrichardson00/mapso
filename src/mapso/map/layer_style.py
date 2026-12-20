@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
-import matplotlib.colors as mcolors
-
 from mapso.config import DUCKDB_NUMERIC_TYPES
+from mapso.map import colors as mcolors
 from mapso.map.config import COLORMAPS
 from mapso.map.helpers import resolve_cmap
 from mapso.map.layers import (

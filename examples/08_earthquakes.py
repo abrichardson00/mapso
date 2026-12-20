@@ -119,8 +119,17 @@ def _(m, mo):
 
 @app.cell
 def selection(m, magnitude_histogram, mode, time_histogram):
-    # every raw quake in the selection, filtered; re-runs on map moves, brushes and mode
-    selected = m.get_selection("quakes", mode.value).pl()
+    # every raw quake in the selection, filtered, summed up in SQL (a lazy relation:
+    # nothing is read until fetchone); re-runs on map moves, brushes and mode
+    selected = m.get_selection("quakes", mode.value).aggregate("""
+        count(*) AS count,
+        max(Magnitude) AS max_magnitude,
+        avg(Magnitude) AS mean_magnitude,
+        avg(Depth) AS mean_depth_km,
+        min(DateTime) AS first,
+        max(DateTime) AS last
+    """)
+    selected = dict(zip(selected.columns, selected.fetchone()))
     filtered = time_histogram.value is not None or magnitude_histogram.value is not None
     return filtered, selected
 
@@ -129,18 +138,18 @@ def selection(m, magnitude_histogram, mode, time_histogram):
 def summary(filtered, m, mo, mode, selected):
     # a plain dict: the dashboard reads it as JSON for its summary cards
     total = m.feature_count("quakes")
-    n = len(selected)
+    n = selected["count"]
     selection_summary = {
         "scope": mode.value,
         "count": n,
         "total": total,
         "share": n / total,
         "filtered": filtered,
-        "max_magnitude": selected["Magnitude"].max() if n else None,
-        "mean_magnitude": selected["Magnitude"].mean() if n else None,
-        "mean_depth_km": selected["Depth"].mean() if n else None,
-        "first": selected["DateTime"].min().isoformat() if n else None,
-        "last": selected["DateTime"].max().isoformat() if n else None,
+        "max_magnitude": selected["max_magnitude"],
+        "mean_magnitude": selected["mean_magnitude"],
+        "mean_depth_km": selected["mean_depth_km"],
+        "first": selected["first"].isoformat() if n else None,
+        "last": selected["last"].isoformat() if n else None,
     }
     mo.md(f"**{n:,}** of {total:,} quakes in the **{mode.value}** selection")
     return

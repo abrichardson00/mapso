@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from mapso.config import DUCKDB_NUMERIC_TYPES, DUCKDB_TIMESTAMP_TYPES, RESERVED_COLUMNS
 from mapso.logs import LOGGER
+from mapso.map.sources.parquet.stats import fetch_columns
 
 # finest -> coarsest
 TIME_GRANULARITIES = ("second", "minute", "hour", "day", "month", "year")
@@ -28,15 +29,14 @@ class ClassifyMixin:
 
     def _classify_columns(self):
         """Probe the base table to sort its columns into roles (see module docstring)."""
-        described = self.con.sql(f"DESCRIBE {self.name}").pl()
+        described = fetch_columns(self.con.sql(f"DESCRIBE {self.name}"))
+        described = list(zip(described["column_name"], described["column_type"], strict=True))
         if self._partition_columns:
             # pin partition columns' types for the hive read
-            self.layout.partition_types = {row["column_name"]: row["column_type"]
-                                           for row in described.iter_rows(named=True)
-                                           if row["column_name"] in self._partition_columns}
+            self.layout.partition_types = {col: dtype for col, dtype in described
+                                           if col in self._partition_columns}
         dims, measures, passthrough, time_bucket = [], [], [], {}
-        for row in described.iter_rows(named=True):
-            col, dtype = row["column_name"], row["column_type"]
+        for col, dtype in described:
             if col in RESERVED_COLUMNS:
                 continue
             is_time = dtype in DUCKDB_TIMESTAMP_TYPES

@@ -127,14 +127,16 @@ def time_window(con, synced_range, timedelta):
     activity = con.sql("""
         SELECT TIMESTAMP '2023-06-01' + hours * INTERVAL 1 HOUR AS hour, vessels
         FROM activity ORDER BY hours
-    """).pl()
+    """).fetchall()
+    hours = [row[0] for row in activity]
+    vessels_per_hour = [row[1] for row in activity]
     ALL_VESSELS = "Vessels broadcasting per hour (UTC)"
-    window = synced_range(activity["hour"], activity["vessels"], width=timedelta(hours=1),
+    window = synced_range(hours, vessels_per_hour, width=timedelta(hours=1),
                           label=ALL_VESSELS, height=80, snap=True)
     # so the cell setting the bars needn't name `window` (it would re-run on every brush)
     set_bars = window.set_bars
     window
-    return ALL_VESSELS, activity, set_bars, window
+    return ALL_VESSELS, set_bars, vessels_per_hour, window
 
 
 @app.cell
@@ -157,15 +159,18 @@ def _(m, mo):
 
 
 @app.cell
-def clicked_vessel(ALL_VESSELS, activity, clicked, con, set_bars):
+def clicked_vessel(ALL_VESSELS, clicked, con, set_bars, vessels_per_hour):
     # Re-runs on each click. Pieces near the click come nearest first; open water finds none.
-    near_click = clicked().data.pl()
+    clicked().data.create_view("near_click")
+    nearest = con.sql("SELECT mmsi FROM near_click LIMIT 1").fetchone()
     vessel = None
-    if near_click.is_empty():
-        set_bars(activity["vessels"], label=ALL_VESSELS)
+    if nearest is None:
+        set_bars(vessels_per_hour, label=ALL_VESSELS)
     else:
-        mmsi = near_click["mmsi"][0]
-        vessel = con.sql(f"SELECT * FROM vessels WHERE mmsi = {mmsi}").pl().to_dicts()[0]
+        mmsi = nearest[0]
+        # the vessel's row, as a dict of column -> value
+        vessel_row = con.sql(f"SELECT * FROM vessels WHERE mmsi = {mmsi}")
+        vessel = dict(zip(vessel_row.columns, vessel_row.fetchone()))
         # copy its five days into a table, so the time window filters them without refetching
         con.execute(f"""
             CREATE OR REPLACE TABLE vessel_trajectory AS
@@ -176,8 +181,8 @@ def clicked_vessel(ALL_VESSELS, activity, clicked, con, set_bars):
             SELECT a.hours, coalesce(sum(t.distance_km), 0) AS km
             FROM activity a LEFT JOIN vessel_trajectory t USING (hours)
             GROUP BY a.hours ORDER BY a.hours
-        """).pl()
-        set_bars(km_per_hour["km"], label=f"km sailed per hour by {vessel['name']}")
+        """).fetchall()
+        set_bars([row[1] for row in km_per_hour], label=f"km sailed per hour by {vessel['name']}")
     return (vessel,)
 
 

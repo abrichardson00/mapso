@@ -47,7 +47,7 @@ def test_controls_start_as_noops_from_the_scanned_histogram(m):
 
     col = m.sources["ev"].columns["ts"]
     assert t.kind == "time" and t.domain == [to_wire(col["min"], True), to_wire(col["max"], True)]
-    assert len(t.bins["x"]) == len(col["histogram"]) and t.bins["width"] > 0
+    assert len(t.bins["x"]) == len(col["histogram"]["count"]) and t.bins["width"] > 0
     assert t.selection is None  # no brush = keeps every row
     assert c.options[0]["value"] == "alpha" and sorted(c.selected) == sorted(c.options[i]["value"] for i in range(4))
     # merely displaying a control must not count as filtering (no raw full-res fallback)
@@ -126,7 +126,7 @@ def test_a_numeric_column_with_nulls_gets_a_range_control():
     m.add_layer("d", "circle")
     m.add_filter("d", "speed")
     histogram = m.sources["d"].columns["speed"]["histogram"]
-    assert histogram["speed"].null_count() == 0
+    assert None not in histogram["speed"]
     assert m.controls()[("d", "speed")].domain[1] == 499.0
 
 
@@ -171,10 +171,10 @@ def test_a_column_with_few_values_gets_one_bar_per_value():
     m.add_layer("ev", "circle")
     for col, n in (("hour", 24), ("score", 4)):
         info = m.sources["ev"].columns[col]
-        assert info["histogram_per_value"] and len(info["histogram"]) <= n
+        assert info["histogram_per_value"] and len(info["histogram"]["count"]) <= n
         m.add_filter("ev", col)
         bins = m.controls()[("ev", col)].bins
-        assert len(bins["x"]) == len(info["histogram"]) and sum(bins["count"]) == 2400
+        assert len(bins["x"]) == len(info["histogram"]["count"]) and sum(bins["count"]) == 2400
     assert "histogram_per_value" not in m.sources["ev"].columns["ts"]  # 2400 distinct
 
 
@@ -187,7 +187,7 @@ def test_timestamp_histogram_bins_ignore_the_session_time_zone():
               if "TIMESTAMP" in str(v.get("data_type")) and "histogram" in v)
     info = m.sources["ev"].columns[ts]
     bins = info["histogram"][ts]
-    assert bins.min() == info["min"] and bins.max() <= info["max"]
+    assert min(bins) == info["min"] and max(bins) <= info["max"]
 
 
 def test_category_clicks_filter_and_everything_selected_is_a_noop(m):

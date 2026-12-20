@@ -315,3 +315,30 @@ def test_what_a_tile_set_cannot_do(tmp_path):
     part.add_data("p", clustered_points(1_000), partitions=["category"])
     with pytest.raises(NotImplementedError):
         part.export_tiles("p", tmp_path / "p")
+
+
+def test_a_tile_set_map_imports_neither_polars_nor_matplotlib(tmp_path):
+    # in Pyodide each costs hundreds of MB of tab memory (polars ~330, matplotlib ~70)
+    import subprocess
+    import sys
+
+    _, out = _export(tmp_path, timestamped_points(n=2_000))
+    code = f"""
+import sys
+from mapso.map import Map
+m = Map()
+m.add_tiles("pts", {str(out)!r}, selected_by=["bounds", "click"], render="geojson")
+m.add_circle_layer("pts", color_by="category", size_by="value")
+m.add_heatmap_layer("pts", name="heat", colormap=["#00796b", "orange"])
+m.add_filter("pts", "category", filter_type="multiselect")
+m.add_filter("pts", "ts")
+m.controls()
+m.show()
+m._handle_update({{"type": "change", "name": "view_state",
+                  "new": {{"zoom": 5, "bounds": {EUROPE!r}}}}})
+heavy = sorted({{name.split(".")[0] for name in sys.modules}} & {{"polars", "matplotlib"}})
+print(",".join(heavy))
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", result.stdout

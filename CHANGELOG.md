@@ -7,6 +7,14 @@ a patch release (0.1.1) only fixes. Changes to the tile-set format (`Map.export_
 
 ## Unreleased
 
+- Lighter in WebAssembly: a tile-set map no longer imports polars or matplotlib (in
+  Pyodide each costs tens to hundreds of MB of browser memory). matplotlib is no longer a
+  dependency; colours and colormaps are computed by mapso itself, with the same values.
+- Internal column stats (`source.columns[...]["histogram"]`, `distinct_values`) are plain
+  lists rather than polars frames/series.
+- Docs site: the notebook demos run read-only (code shown), with an editable copy linked
+  from each.
+
 ## 0.1.0
 
 First release.

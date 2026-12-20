@@ -11,7 +11,7 @@ class MultiSelectFilter(Filter):
         super().__init__(source, column, filter_name)
         self.filter_type = 'multiselect'
         distinct = source.columns[column].get('distinct_values')
-        self.options = list(distinct.to_list()) if distinct is not None else []
+        self.options = list(distinct) if distinct is not None else []
         self.selected = list(self.options)
 
     def is_noop(self) -> bool:
